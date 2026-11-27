@@ -1,0 +1,3 @@
+--@var dt 2026-11-28
+--@save out/t1.sql
+SELECT dt FROM t1;

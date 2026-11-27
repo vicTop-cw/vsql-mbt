@@ -1,0 +1,3 @@
+--@var schema dwh
+--@sql 08_frag.sql
+SELECT 'done';

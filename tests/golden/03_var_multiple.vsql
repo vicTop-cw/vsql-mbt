@@ -1,0 +1,5 @@
+--@var schema dwh
+--@var dt 2026-11-28
+INSERT OVERWRITE TABLE ${schema}.t2
+SELECT * FROM ${schema}.t1
+WHERE dt = '${dt}' AND source = '${schema}';

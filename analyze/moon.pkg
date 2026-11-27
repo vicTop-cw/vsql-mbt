@@ -1,0 +1,7 @@
+import {
+  "vicTop-cw/vsql-mbt/core",
+}
+
+import {
+  "vicTop-cw/vsql-mbt/core",
+} for "test"

@@ -1,0 +1,19 @@
+name = "vicTop-cw/vsql-mbt"
+
+version = "0.1.0"
+
+readme = "README.md"
+
+repository = ""
+
+license = "Apache-2.0"
+
+keywords = [ "sql", "compiler", "dialect", "moonbit", "data-engineering" ]
+
+preferred_target = "wasm"
+
+description = "vsql-mbt: an annotated-SQL workflow compiler frontend in MoonBit. --@var / --@check / --@sql / --@save annotations in, target-dialect SQL out. No executor, no database connections, dual js/native backends."
+
+import {
+  "moonbitlang/x@0.5.9",
+}

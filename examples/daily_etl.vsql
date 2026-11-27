@@ -1,0 +1,15 @@
+--@var dt 2026-11-28
+--@var schema dwh
+--@sql fragments/order_items.sql
+--@check rows_loaded > 0
+--@save out/daily_etl.sql
+
+INSERT OVERWRITE TABLE ${schema}.order_items PARTITION (dt='${dt}')
+SELECT item_id, order_id, qty
+FROM ${schema}.order_items_stg
+WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.orders_daily PARTITION (dt='${dt}')
+SELECT order_id, customer_id, total_amount
+FROM ${schema}.order_items
+WHERE dt = '${dt}'

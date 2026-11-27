@@ -1,0 +1,4 @@
+--@var table ods_orders_raw
+SELECT order_id
+FROM ${table}
+LIMIT 10;

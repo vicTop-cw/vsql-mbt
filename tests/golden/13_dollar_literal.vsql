@@ -1,0 +1,2 @@
+--@var price 9.99
+SELECT $5 AS usd, '${price}' AS p, 'unclosed ${x';

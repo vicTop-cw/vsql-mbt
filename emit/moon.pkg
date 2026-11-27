@@ -1,0 +1,9 @@
+import {
+  "vicTop-cw/vsql-mbt/core",
+  "vicTop-cw/vsql-mbt/dialect",
+}
+
+import {
+  "vicTop-cw/vsql-mbt/core",
+  "vicTop-cw/vsql-mbt/dialect",
+} for "test"

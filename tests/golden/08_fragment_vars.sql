@@ -1,0 +1,3 @@
+INSERT INTO dwh.t1
+VALUES (1, 2);
+SELECT 'done';

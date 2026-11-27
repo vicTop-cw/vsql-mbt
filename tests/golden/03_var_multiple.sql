@@ -1,0 +1,3 @@
+INSERT OVERWRITE TABLE dwh.t2
+SELECT * FROM dwh.t1
+WHERE dt = '2026-11-28' AND source = 'dwh';

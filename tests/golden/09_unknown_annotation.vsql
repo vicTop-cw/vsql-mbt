@@ -1,0 +1,3 @@
+--@loop x in 1..3
+--@var dt 2026-11-28
+SELECT '${dt}' AS dt;

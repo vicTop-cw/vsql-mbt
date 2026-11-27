@@ -1,0 +1,2 @@
+SELECT * FROM t1
+WHERE dt = '2026-11-28';

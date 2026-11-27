@@ -1,0 +1,9 @@
+import {
+  "vicTop-cw/vsql-mbt/core",
+  "vicTop-cw/vsql-mbt/dialect",
+  "vicTop-cw/vsql-mbt/emit",
+  "moonbitlang/core/env" @env,
+  "moonbitlang/x/fs" @xfs,
+}
+
+pkgtype(kind: "executable")
