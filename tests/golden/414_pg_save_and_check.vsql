@@ -1,0 +1,4 @@
+--@var dt 2026-11-28
+--@check rows_loaded > 0
+--@save out/pg_final.sql
+SELECT id FROM ods.orders WHERE dt = '${dt}';

@@ -1,1 +1,3 @@
-
+import {
+  "vicTop-cw/vsql-mbt/core",
+}

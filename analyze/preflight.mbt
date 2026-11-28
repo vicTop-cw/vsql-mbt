@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: Apache-2.0
+// vsql-mbt analyze: preflight (W3) — annotation/dependency gate for consumers.
+//
+// `preflight` is the package-level gate that orchestration tools (fist-mbt)
+// call on a SQL task payload before publish/execute:
+//
+// - scan errors (bad annotation syntax) fail the gate with the scanner's
+//   structured error (stable code + 1-based line);
+// - any lint finding at error level fails the gate (E_VAR_UNDEFINED,
+//   E_LOOP_UNCLOSED, E_LOOP_DANGLING);
+// - warnings (W_DANGEROUS, W_FULL_TABLE_SCAN, W_MISSING_ANNOTATION) are
+//   reported but do NOT fail the gate (advisory, same as the lint CLI);
+// - `deps` is extracted from the rendered SQL (best-effort render: on a
+//   render error the pass-through text is used, mirroring the lint CLI),
+//   so a failed gate still carries the readable tables the task touches.
+//
+// Pure analysis: no IO, no execution, no dialect.
+
+///|
+/// One structured preflight finding (same shape as a lint finding).
+pub struct PreflightFinding {
+  code : String
+  level : String // "error" | "warning"
+  line : Int32
+  message : String
+}
+
+///|
+pub fn PreflightFinding::PreflightFinding(
+  code : String,
+  level : String,
+  line : Int32,
+  message : String,
+) -> PreflightFinding {
+  { code, level, line, message, }
+}
+
+///|
+/// The structured preflight result for one SQL task payload.
+pub struct PreflightReport {
+  ok : Bool
+  scan_error : @core.VsqlError?
+  findings : Array[PreflightFinding]
+  errors : Int32
+  warnings : Int32
+  deps : DepsReport
+}
+
+///|
+pub fn PreflightReport::PreflightReport(
+  ok : Bool,
+  scan_error : @core.VsqlError?,
+  findings : Array[PreflightFinding],
+  errors : Int32,
+  warnings : Int32,
+  deps : DepsReport,
+) -> PreflightReport {
+  { ok, scan_error, findings, errors, warnings, deps, }
+}
+
+///|
+/// True when the task payload passes preflight (gate: no scan error and no
+/// error-level lint finding).
+pub fn PreflightReport::ok(self : PreflightReport) -> Bool {
+  self.ok
+}
+
+///|
+/// Runs the preflight gate over one SQL task payload (annotated-SQL text).
+pub fn preflight(template : String) -> PreflightReport {
+  match @core.scan(template) {
+    Err(e) =>
+      PreflightReport(
+        false,
+        Some(e),
+        [PreflightFinding(e.code, "error", e.line, e.message)],
+        1,
+        0,
+        extract_deps(""),
+      )
+    Ok(doc) => {
+      let rendered = match @core.render(doc, fn(_ : String) { Err("no fragment") }) {
+        Ok(s) => s
+        Err(_) => @core.pass_through_text(doc)
+      }
+      let lint = lint(doc, rendered)
+      let findings : Array[PreflightFinding] = []
+      let mut errors : Int32 = 0
+      let mut warnings : Int32 = 0
+      for f in lint.findings {
+        findings.push(PreflightFinding(f.code, f.level, f.line, f.message))
+        if f.level == "error" {
+          errors = errors + 1
+        } else {
+          warnings = warnings + 1
+        }
+      }
+      PreflightReport(
+        errors == 0,
+        None,
+        findings,
+        errors,
+        warnings,
+        extract_deps(rendered),
+      )
+    }
+  }
+}
+
+///|
+/// Renders the report for CLI / agent consumption, one finding per line
+/// (`E:` / `W:` prefix, same format as the lint CLI); an empty report
+/// renders as `ok`.
+pub fn render_preflight_text(r : PreflightReport) -> String {
+  if r.findings.length() == 0 {
+    return "ok"
+  }
+  let sb = StringBuilder()
+  for f in r.findings {
+    let prefix = if f.level == "error" { "E" } else { "W" }
+    sb.write_stringview(
+      prefix + ":" + f.line.to_string() + " " + f.code + " " + f.message + "\n",
+    )
+  }
+  sb.to_string()
+}

@@ -1,0 +1,2 @@
+--@var s ods
+SELECT `order_id`, `user_id` FROM ${s}.orders;

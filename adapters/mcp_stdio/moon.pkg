@@ -1,0 +1,6 @@
+import {
+  "vicTop-cw/vsql-mbt/adapters/mcp",
+  "moonbitlang/async/stdio",
+}
+
+pkgtype(kind: "executable")

@@ -1,0 +1,4 @@
+-- comment: PG dialect golden 412 (comments preserved)
+--@var dt 2026-11-28
+SELECT id FROM ods.orders WHERE dt = '${dt}';
+-- trailing comment kept

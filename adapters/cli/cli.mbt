@@ -32,19 +32,22 @@ fn main {
   }
 
   let (cmd, rest) = split_command(args)
-  let usage = "usage: vsql <emit-sql|emit-plan|deps|graph|lint> <template.vsql> [-o out]  (default: emit-sql)"
-  if rest.length() < 1 {
+  let usage = "usage: vsql <emit-sql|emit-plan|deps|graph|lint|dialect|dialect-diff|preflight> <template.vsql> [-o out] [--dialect spark|postgres]  (default: emit-sql)"
+  let (template_path, out_path) = locate_template(rest)
+  if template_path == None {
     eprintln(usage)
     abort(usage)
   }
-  let template_path = rest[0]
-  let out_path = optional_out(rest)
+  let template_path = match template_path {
+    Some(p) => p
+    None => abort("unreachable")
+  }
 
   let template_text = read_or_die(template_path)
-  let doc = scan_or_die(template_text)
 
   match cmd {
     "emit-sql" => {
+      let doc = scan_or_die(template_text)
       let render = render_or_die(doc, template_path)
       let dialect = @dialect.SparkDialect() as &@dialect.Dialect
       let sql = dialect.transform_statement(render)
@@ -57,7 +60,36 @@ fn main {
         None => println(sql)
       }
     }
+    "dialect" => {
+      let doc = scan_or_die(template_text)
+      let render = render_or_die(doc, template_path)
+      let d = dialect_by_name(dialect_flag(rest))
+      match out_path {
+        Some(p) => write_or_die(p, d.transform_statement(render))
+        None => println(d.transform_statement(render))
+      }
+    }
+    "dialect-diff" => {
+      let report = @dialect.render_diff_report(template_text)
+      match out_path {
+        Some(p) => write_or_die(p, report)
+        None => println(report)
+      }
+    }
+    "preflight" => {
+      // W3: reports scan errors structurally (no abort on scan), so it runs
+      // on the raw text; the gate is exit 1 on error-level findings only.
+      let report = @analyze.preflight(template_text)
+      match out_path {
+        Some(p) => write_or_die(p, @analyze.render_preflight_text(report))
+        None => println(@analyze.render_preflight_text(report))
+      }
+      if !report.ok() {
+        abort("preflight: " + report.errors.to_string() + " error(s) found")
+      }
+    }
     "emit-plan" => {
+      let doc = scan_or_die(template_text)
       let render = render_or_die(doc, template_path)
       let plan = @emit.build_plan(doc, render, template_path)
       match out_path {
@@ -66,6 +98,7 @@ fn main {
       }
     }
     "deps" => {
+      let doc = scan_or_die(template_text)
       let render = render_or_die(doc, template_path)
       let deps = @analyze.extract_deps(render)
       let text = @analyze.render_deps_text(deps)
@@ -75,6 +108,7 @@ fn main {
       }
     }
     "graph" => {
+      let doc = scan_or_die(template_text)
       let render = render_or_die(doc, template_path)
       let deps = @analyze.extract_deps(render)
       let text = @emit.emit_mermaid(deps)
@@ -84,6 +118,7 @@ fn main {
       }
     }
     "lint" => {
+      let doc = scan_or_die(template_text)
       let render_for_lint = render_best_effort(doc, template_path)
       let report = @analyze.lint(doc, render_for_lint)
       match out_path {
@@ -111,7 +146,10 @@ fn split_command(args : Array[String]) -> (String, Array[String]) {
       a == "emit-plan" ||
       a == "deps" ||
       a == "graph" ||
-      a == "lint" {
+      a == "lint" ||
+      a == "dialect" ||
+      a == "dialect-diff" ||
+      a == "preflight" {
       let rest : Array[String] = []
       let mut i : Int32 = 1
       while i < args.length() {
@@ -128,16 +166,58 @@ fn split_command(args : Array[String]) -> (String, Array[String]) {
 }
 
 ///|
-/// Extracts `-o <path>` from rest (when present).
-fn optional_out(rest : Array[String]) -> String? {
+/// Reads `--dialect <name>` from rest (W3). Defaults to "spark".
+fn dialect_flag(rest : Array[String]) -> String {
   let mut i : Int32 = 1
   while i < rest.length() - 1 {
-    if rest[i] == "-o" {
-      return Some(rest[i + 1])
+    if rest[i] == "--dialect" {
+      return rest[i + 1]
     }
     i = i + 1
   }
-  None
+  "spark"
+}
+
+///|
+/// Selects the dialect reference by name (spark default; unknown -> spark).
+fn dialect_by_name(name : String) -> &@dialect.Dialect {
+  if name == "postgres" {
+    @dialect.PostgresDialect() as &@dialect.Dialect
+  } else {
+    @dialect.SparkDialect() as &@dialect.Dialect
+  }
+}
+
+///|
+/// Locates the template path and `-o <path>` in `rest`, skipping flags
+/// (`--dialect <name>`) so flag order does not matter.
+fn locate_template(rest : Array[String]) -> (String?, String?) {
+  let mut tmpl : String? = None
+  let mut out : String? = None
+  let mut i : Int32 = 0
+  while i < rest.length() {
+    match rest[i] {
+      "-o" => {
+        if i + 1 < rest.length() {
+          out = Some(rest[i + 1])
+          i = i + 2
+        } else {
+          i = i + 1
+        }
+      }
+      "--dialect" => i = i + 2 // skip flag + value
+      a if a.has_suffix(".vsql") =>
+        match tmpl {
+          Some(_) => i = i + 1
+          None => {
+            tmpl = Some(a)
+            i = i + 1
+          }
+        }
+      _ => i = i + 1
+    }
+  }
+  (tmpl, out)
 }
 
 ///|

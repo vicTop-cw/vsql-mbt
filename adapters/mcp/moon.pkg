@@ -1,0 +1,13 @@
+import {
+  "vicTop-cw/vsql-mbt/core",
+  "vicTop-cw/vsql-mbt/dialect",
+  "vicTop-cw/vsql-mbt/emit",
+  "vicTop-cw/vsql-mbt/analyze",
+  "moonbitlang/core/json",
+}
+
+import {
+  "vicTop-cw/vsql-mbt/core",
+  "vicTop-cw/vsql-mbt/emit",
+  "vicTop-cw/vsql-mbt/analyze",
+} for "test"

@@ -1,0 +1,3 @@
+--@var dt 2026-11-28
+--@var dt2 2026-11-29
+SELECT '${dt}' AS a, '${dt2}' AS b;

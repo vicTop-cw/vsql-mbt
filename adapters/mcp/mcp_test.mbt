@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: Apache-2.0
+// vsql-mbt adapters/mcp: protocol + tool-dispatch tests (MCP serialization).
+//
+// The stdio transport is a thin IO bridge; these tests lock the wire format
+// (JSON-RPC 2.0 frames) and the four tools' serialization end-to-end:
+// `handle_line` in, exact frame out. Tool content is composed from the same
+// pure emit/analyze functions that the golden files already lock byte-for-byte,
+// so the frame structure and escaping are asserted exactly.
+// Runs on both js and native backends.
+
+///|
+fn has_sub(s : String, sub : String) -> Bool {
+  s.find(sub) != None
+}
+
+///|
+test "mcp initialize response frame" {
+  let got = @mcp.initialize_response(1)
+  let want =
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2024-11-05\"," +
+    "\"capabilities\":{\"tools\":{\"listChanged\":false}}," +
+    "\"serverInfo\":{\"name\":\"vsql-mbt\",\"version\":\"0.3.0\"}}}"
+  assert_eq(got, want)
+}
+
+///|
+test "mcp tools list advertises the four vsql tools" {
+  let got = @mcp.tools_list_response(2)
+  assert_true(got.has_prefix("{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":["))
+  for t in ["vsql_emit", "vsql_plan", "vsql_deps", "vsql_lint"] {
+    assert_true(has_sub(got, "\"name\":\"" + t + "\""))
+  }
+  assert_true(has_sub(got, "\"required\":[\"template\"]"))
+}
+
+///|
+test "mcp tools/call vsql_emit spark frame" {
+  let params =
+    "{\"name\":\"vsql_emit\",\"arguments\":{\"template\":\"--@var dt 2026-11-28\\nSELECT id FROM ods.orders WHERE dt = '${dt}';\\n\"}}"
+  let got = @mcp.tools_call_response(3, params)
+  let want =
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"content\":[{\"type\":\"text\"," +
+    "\"text\":\"SELECT id FROM ods.orders WHERE dt = '2026-11-28';\\n\"}]}}"
+  assert_eq(got, want)
+}
+
+///|
+test "mcp tools/call vsql_emit postgres frame (W3 identity transform)" {
+  let params =
+    "{\"name\":\"vsql_emit\",\"arguments\":{\"template\":\"SELECT 1;\\n\",\"dialect\":\"postgres\"}}"
+  let got = @mcp.tools_call_response(4, params)
+  let want =
+    "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"content\":[{\"type\":\"text\"," +
+    "\"text\":\"SELECT 1;\\n\"}]}}"
+  assert_eq(got, want)
+}
+
+///|
+test "mcp tools/call vsql_emit inline fragments" {
+  let params =
+    "{\"name\":\"vsql_emit\",\"arguments\":{\"template\":\"--@var s ods\\n--@sql f.sql\\nSELECT 2;\\n\"," +
+    "\"fragments\":{\"f.sql\":\"SELECT 1 FROM ${s}.t;\\n\"}}}"
+  let got = @mcp.tools_call_response(5, params)
+  let want =
+    "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"content\":[{\"type\":\"text\"," +
+    "\"text\":\"SELECT 1 FROM ods.t;\\nSELECT 2;\\n\"}]}}"
+  assert_eq(got, want)
+}
+
+///|
+test "mcp tools/call vsql_plan frame" {
+  let params =
+    "{\"name\":\"vsql_plan\",\"arguments\":{\"template\":\"--@var dt 2026-11-28\\nSELECT '${dt}';\\n\"}}"
+  let got = @mcp.tools_call_response(6, params)
+  let doc = match @core.scan(params_template()) {
+    Err(_) => abort("test scan failed")
+    Ok(d) => d
+  }
+  let rendered = match @core.render(doc, fn(_ : String) { Err("none") }) {
+    Err(_) => abort("test render failed")
+    Ok(s) => s
+  }
+  let plan_text = @emit.emit_plan(@emit.build_plan(doc, rendered, "<mcp>"))
+  let want =
+    "{\"jsonrpc\":\"2.0\",\"id\":6,\"result\":{\"content\":[{\"type\":\"text\"," +
+    "\"text\":\"" +
+    @mcp.json_escape(plan_text) +
+    "\"}]}}"
+  assert_eq(got, want)
+}
+
+///|
+test "mcp tools/call vsql_deps frame" {
+  let params =
+    "{\"name\":\"vsql_deps\",\"arguments\":{\"template\":\"--@var dt 2026-11-28\\nINSERT OVERWRITE TABLE dwh.t1 PARTITION (dt='${dt}')\\nSELECT * FROM ods.t0 WHERE dt = '${dt}';\\n\"}}"
+  let got = @mcp.tools_call_response(7, params)
+  let deps_text =
+    @analyze.render_deps_text(
+      @analyze.extract_deps(
+        "INSERT OVERWRITE TABLE dwh.t1 PARTITION (dt='2026-11-28')\n" +
+        "SELECT * FROM ods.t0 WHERE dt = '2026-11-28';\n",
+      ),
+    )
+  let want =
+    "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"content\":[{\"type\":\"text\"," +
+    "\"text\":\"" +
+    @mcp.json_escape(deps_text) +
+    "\"}]}}"
+  assert_eq(got, want)
+  // The statement starts at line 1 of the rendered text (the --@var line
+  // is consumed), so the label is S1.
+  assert_true(has_sub(got, "S1 -> ods.t0 [read]"))
+  assert_true(has_sub(got, "S1 -> dwh.t1 [write]"))
+}
+
+///|
+test "mcp tools/call vsql_lint frame (ok report)" {
+  let params =
+    "{\"name\":\"vsql_lint\",\"arguments\":{\"template\":\"--@var dt 2026-11-28\\nSELECT id FROM ods.orders WHERE dt = '${dt}';\\n\"}}"
+  let got = @mcp.tools_call_response(8, params)
+  // A clean lint report renders as "ok" (no trailing newline); the frame
+  // omits `isError` when the tool succeeds.
+  let want =
+    "{\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"content\":[{\"type\":\"text\"," +
+    "\"text\":\"ok\"}]}}"
+  assert_eq(got, want)
+}
+
+///|
+test "mcp tools/call vsql_lint frame (findings)" {
+  let params =
+    "{\"name\":\"vsql_lint\",\"arguments\":{\"template\":\"SELECT ${nope};\\n\"}}"
+  let got = @mcp.tools_call_response(9, params)
+  // Lint findings are advisory: the tool succeeds (no isError field) and the
+  // findings ride in the text content, line-numbered.
+  assert_true(has_sub(got, "E:1 E_VAR_UNDEFINED"))
+  assert_false(has_sub(got, "isError"))
+}
+
+///|
+test "mcp tools/call missing template -> isError" {
+  let got = @mcp.tools_call_response(10, "{\"name\":\"vsql_emit\"}")
+  let want =
+    "{\"jsonrpc\":\"2.0\",\"id\":10,\"result\":{\"content\":[{\"type\":\"text\"," +
+    "\"text\":\"missing required argument: template\"}],\"isError\":true}}"
+  assert_eq(got, want)
+}
+
+///|
+test "mcp tools/call scan error -> isError with structured reason" {
+  let params =
+    "{\"name\":\"vsql_emit\",\"arguments\":{\"template\":\"--@var dt\\n\"}}"
+  let got = @mcp.tools_call_response(11, params)
+  assert_true(has_sub(got, "scan error at line 1: [E_VAR_MISSING]"))
+  assert_true(has_sub(got, "isError\":true"))
+}
+
+///|
+test "mcp tools/call unknown tool -> isError" {
+  let got = @mcp.tools_call_response(
+    12,
+    "{\"name\":\"vsql_nope\",\"arguments\":{\"template\":\"SELECT 1;\\n\"}}",
+  )
+  assert_true(has_sub(got, "unknown tool: vsql_nope"))
+  assert_true(has_sub(got, "isError\":true"))
+}
+
+///|
+test "mcp handle_line initialize round trip" {
+  let req =
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"0\"}}}"
+  let got = @mcp.handle_line(req)
+  assert_eq(got, @mcp.initialize_response(1))
+}
+
+///|
+test "mcp handle_line tools/list round trip" {
+  let req = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}"
+  let got = @mcp.handle_line(req)
+  assert_eq(got, @mcp.tools_list_response(2))
+}
+
+///|
+test "mcp handle_line tools/call round trip" {
+  let req =
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"vsql_emit\",\"arguments\":{\"template\":\"SELECT 1;\\n\"}}}"
+  let got = @mcp.handle_line(req)
+  assert_eq(
+    got,
+    @mcp.tools_call_response(
+      3,
+      "{\"name\":\"vsql_emit\",\"arguments\":{\"template\":\"SELECT 1;\\n\"}}",
+    ),
+  )
+}
+
+///|
+test "mcp handle_line notification yields no response" {
+  let req =
+    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+  assert_eq(@mcp.handle_line(req), "")
+  assert_eq(@mcp.handle_line(""), "")
+}
+
+///|
+test "mcp handle_line unknown method with id -> error frame" {
+  let req = "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"resources/list\"}"
+  let got = @mcp.handle_line(req)
+  let want =
+    "{\"jsonrpc\":\"2.0\",\"id\":42,\"error\":{\"code\":-32601,\"message\":\"method not found: resources/list\"}}"
+  assert_eq(got, want)
+}
+
+///|
+test "mcp json escape" {
+  assert_eq(@mcp.json_escape("a\"b"), "a\\\"b")
+  assert_eq(@mcp.json_escape("a\\b"), "a\\\\b")
+  assert_eq(@mcp.json_escape("a\nb"), "a\\nb")
+  assert_eq(@mcp.json_escape("a\tb"), "a\\tb")
+  assert_eq(@mcp.json_escape("ok"), "ok")
+}
+
+///|
+test "mcp server constants" {
+  assert_eq(@mcp.SERVER_NAME, "vsql-mbt")
+  assert_eq(@mcp.PROTOCOL_VERSION, "2024-11-05")
+}
+
+///|
+fn params_template() -> String {
+  "--@var dt 2026-11-28\nSELECT '${dt}';\n"
+}

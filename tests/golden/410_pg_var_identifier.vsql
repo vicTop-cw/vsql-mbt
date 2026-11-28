@@ -1,0 +1,4 @@
+--@var order_id 42
+--@var user_id 7
+-- comment line kept
+SELECT order_id FROM ods.orders WHERE id = ${order_id};

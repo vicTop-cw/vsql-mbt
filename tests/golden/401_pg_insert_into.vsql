@@ -1,0 +1,3 @@
+--@var dt 2026-11-28
+INSERT INTO TABLE dwd.orders_daily (id, name, dt)
+SELECT id, name, '${dt}' FROM ods.orders WHERE dt = '${dt}';

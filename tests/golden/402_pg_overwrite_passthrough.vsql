@@ -1,0 +1,3 @@
+--@var dt 2026-11-28
+INSERT OVERWRITE TABLE dwd.orders_daily PARTITION (dt='${dt}')
+SELECT id, name FROM ods.orders WHERE dt = '${dt}';
