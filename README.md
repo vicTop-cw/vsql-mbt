@@ -1,43 +1,110 @@
 # vsql-mbt
 
-> Annotated SQL → Plan. 方言无关的 SQL 工作流编译前端（MoonBit 实现）。
+> **Annotated SQL → Plan.** AI 时代的数据工作流里，SQL 不是"一条裸 SQL"——它带变量、循环、到达检查、落盘路径，还要在 Spark / PostgreSQL 等方言之间迁移。vsql-mbt 把这些语义收敛成一层**注解 DSL**，用 [MoonBit](https://moonbitlang.com) 实现一个纯编译前端：注解 SQL 进，目标方言 SQL / 执行计划 JSON / 表级依赖 / 血缘图 / lint 诊断出。
 
-**vsql-mbt** 把带注解的 SQL 工作流（`--@var` / `--@check` / `--@sql` / `--@save`）
-编译成目标方言 SQL。**不做执行器、不连接数据库**：执行由下游 runtime 负责。
+- **不做执行器、不连数据库**：零执行、零连接、零私有数据进仓；执行与编排交给下游 runtime（如 fist-mbt）。
+- **core 零第三方依赖**：`js` 与 `native` 双后端可编（另兼容 wasm / wasm-gc）；对外交付 JS CLI、浏览器 playground 与 MCP server，对内作为 fist-mbt 的包级依赖。
+- **透传原则**：未识别语句原样输出并打 `pass_through` 标记——宁可少解析，不可阻断真实工作流。
+- **示例全部脱敏**；许可证 Apache-2.0；`v0.1.0` 已发布 [mooncakes](https://mooncakes.io/packages/vicTop-cw/vsql-mbt)。
 
-- **core** 零第三方依赖，`js` 与 `native` 双后端可编（另见 wasm/wasm-gc）。
-- 未识别语句原样透传（`pass_through`），宁可少解析，不可阻断真实工作流。
-- 示例数据全部脱敏；许可证 Apache-2.0。
-
-## 状态（W1，2026-11-28）
-
-- [x] 行级注解扫描器（`@var` / `@check` / `@sql` / `@save`，行号与错误定位）
-- [x] `@var` 字符串替换渲染 + `@check` 透传渲染
-- [x] `Dialect` trait + `SparkDialect`（默认方言）
-- [x] CLI `emit-sql`（JS 后端，node 可跑）
-- [x] golden case 起步 ≥10，双后端 `moon test` 全绿
-- [ ] `@loop` 单层展开（W2）
-- [ ] 表级依赖抽取 / `plan.json`（W2）
-- [ ] `PostgresDialect` / MCP server（W3）
-
-## 快速开始
+## 快速开始（quickstart）
 
 ```sh
-moon test --target js --target native   # 双后端测试
+moon test --target js --target native   # 双后端全量测试（含 golden 80 条）
 moon build --target js                  # 构建 JS CLI
-node _build/js/adapters/cli/cli.mjs examples/daily_etl.vsql   # 见 USAGE
+node _build/js/debug/build/adapters/cli/cli.js emit-sql examples/daily_etl.vsql
+```
+
+浏览器 playground（零构建依赖，纯静态页 + moon 产出的 js）：
+
+```sh
+cd playground && ./build.sh   # = moon build --target js + 拷贝 bundle
+# 然后用浏览器打开 playground/index.html，或 python -m http.server
+```
+
+粘贴 `.vsql` 即可实时查看 Spark / PostgreSQL 双侧 emit、deps、mermaid 依赖图、plan.json 与 lint。
+
+## 子命令一览
+
+`emit-sql` / `emit-plan` / `deps` / `graph` / `lint` / `dialect` / `dialect-diff` / `preflight`
+（直接传 `.vsql` 路径时默认走 `emit-sql`，保持 W1 兼容）。完整参数与示例见 [USAGE.md](USAGE.md)。
+
+```sh
+node _build/js/debug/build/adapters/cli/cli.js emit-sql  examples/daily_etl.vsql -o out.sql
+node _build/js/debug/build/adapters/cli/cli.js emit-plan examples/daily_etl.vsql
+node _build/js/debug/build/adapters/cli/cli.js deps      examples/daily_etl.vsql
+node _build/js/debug/build/adapters/cli/cli.js graph     examples/daily_etl.vsql
+node _build/js/debug/build/adapters/cli/cli.js lint      examples/daily_etl.vsql
+node _build/js/debug/build/adapters/cli/cli.js dialect   examples/daily_etl.vsql --dialect postgres
+```
+
+## 注解 DSL
+
+| 注解 | 语义 |
+|---|---|
+| `--@var name value` | 定义变量，SQL 中以 `${name}` 引用 |
+| `--@loop name in start..end` / `--@endloop` | 单层循环展开 |
+| `--@check spec` | 到达检查（透传渲染，结构化进 plan 与 lint） |
+| `--@sql path` | 内联 SQL 片段（相对模板目录） |
+| `--@save path` | 渲染结果落盘路径 |
+
+## 方言支持矩阵
+
+| 方言 | 状态 | 标识符转义 | 分区语法 | INSERT OVERWRITE | 占位符约定 |
+|---|---|---|---|---|---|
+| Spark SQL | 默认 | 反引号 | `PARTITION (k='v')` | 支持（透传） | `${name}` 渲染期替换 |
+| PostgreSQL | W3 可插拔实现 | 双引号（内嵌翻倍） | 透传 | 无 → 透传并标注 | 位置参数 `$1…`（文档化差异） |
+
+W3 的 `transform_statement` 对两方言均为恒等（透传原则），差异锁定在**标识符转义 / 占位符约定 / 类型映射**三处，由 `dialect-diff` 子命令输出对照报告（golden 415 锁定）。新增方言只需实现 `Dialect` trait，不动 core。
+
+## 架构一页图
+
+```mermaid
+graph TD
+  T[.vsql 模板<br/>--@var/--@loop/--@check/--@sql/--@save] --> S[core.scan<br/>行级注解扫描 → Document]
+  S --> R[core.render<br/>变量替换 · 循环展开 · 片段内联 · pass_through]
+  R --> D1[SparkDialect]
+  R --> D2[PostgresDialect]
+  R --> A[analyze<br/>extract_deps · lint · preflight]
+  D1 --> E1[emit: 目标方言 SQL]
+  D2 --> E1
+  R --> P[emit.build_plan<br/>plan.json schema v1]
+  A --> E2[deps 文本报告]
+  A --> E3[emit_mermaid 依赖图]
+  A --> E4[lint 诊断]
+  E1 & P & E2 & E3 & E4 --> AD[adapters]
+  AD --> C1[JS CLI · 8 子命令]
+  AD --> C2[MCP server · vsql_* 四工具 stdio]
+  AD --> C3[playground · 浏览器单页]
+  AD --> C4[fist-mbt 包级 import · preflight 门]
 ```
 
 ## 目录结构
 
 | 目录 | 职责 |
 |---|---|
-| `core/` | 注解词法、AST、render、错误定位（零依赖） |
-| `dialect/` | `Dialect` trait + `SparkDialect` |
-| `analyze/` | pass-through 报告（W2：依赖反演、血缘） |
-| `emit/` | `emit-sql` 管线（W2：plan / mermaid / dot） |
-| `adapters/cli/` | JS/native CLI 入口 |
+| `core/` | 注解词法 / AST / render / 错误定位（零第三方依赖，双后端） |
+| `dialect/` | `Dialect` trait + `SparkDialect` + `PostgresDialect` + 差异报告 |
+| `analyze/` | 依赖反演（deps）/ lint v0 / preflight / 透传报告 |
+| `emit/` | emit-sql 管线 / plan.json / mermaid 输出 |
+| `adapters/cli/` | JS/native CLI（8 子命令） |
+| `adapters/mcp/` | MCP 协议层（纯函数，双后端可测）+ `mcp_stdio` stdio 入口 |
+| `adapters/playground/` | 浏览器 JS API（JS-only 包，`supported_targets = "js"`） |
+| `playground/` | 静态单页（粘贴 `.vsql` → Spark/PG 对照 + lint） |
 | `examples/` | 脱敏模板 |
-| `tests/golden/` | golden case（`.vsql` + 期望 `.sql`） |
+| `tests/golden/` | golden 80 条（`.vsql` + 期望输出） |
+| `docs/` | 架构说明 / 演示脚本 |
 
-详见 `PLAN.md` 与 `项目立项卡.md`。
+依赖方向单向：`core` 不 import `cli` / `mcp`，方言实现只依赖 trait 与 core 类型；详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
+## 状态（W4，2026-11-28）
+
+- [x] W1：注解扫描器 + Spark emit-sql + CLI
+- [x] W2：plan IR + 依赖反演 + lint v0 + mermaid
+- [x] W3：PostgresDialect + 方言差异 + MCP server + fist-mbt preflight spike
+- [x] W4：README / USAGE / 架构说明 / 演示脚本 + 浏览器 playground（W4 发布项 v0.1.0 已提前完成）
+- [ ] 后续：dot 输出、语句级方言改写（INSERT OVERWRITE → PG 等价式）、MCP HTTP/SSE 传输层
+
+## 许可
+
+[Apache-2.0](LICENSE)。

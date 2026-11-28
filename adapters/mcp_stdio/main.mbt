@@ -28,7 +28,9 @@ async fn write_frame(text : String) -> Unit {
 #cfg(any(target="native", target="wasm"))
 /// Reads one line from stdin; `None` on EOF (loop ends).
 async fn read_line() -> String? {
-  @stdio.stdin.read_until("\n") catch { _ => None }
+  @stdio.stdin.read_until("\n") catch {
+    _ => None
+  }
 }
 
 ///|

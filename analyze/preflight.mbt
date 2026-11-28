@@ -79,7 +79,8 @@ pub fn preflight(template : String) -> PreflightReport {
         extract_deps(""),
       )
     Ok(doc) => {
-      let rendered = match @core.render(doc, fn(_ : String) { Err("no fragment") }) {
+      let rendered = match
+        @core.render(doc, fn(_ : String) { Err("no fragment") }) {
         Ok(s) => s
         Err(_) => @core.pass_through_text(doc)
       }

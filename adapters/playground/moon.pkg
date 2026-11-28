@@ -1,0 +1,10 @@
+pkgtype(kind: "executable")
+
+supported_targets = "js"
+
+import {
+  "vicTop-cw/vsql-mbt/core",
+  "vicTop-cw/vsql-mbt/dialect",
+  "vicTop-cw/vsql-mbt/emit",
+  "vicTop-cw/vsql-mbt/analyze",
+}

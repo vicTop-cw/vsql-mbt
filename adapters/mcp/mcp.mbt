@@ -35,8 +35,7 @@ pub const SERVER_VERSION : String = "0.3.0"
 /// Builds the `initialize` response frame (no id in the request -> the
 /// response id is supplied by the caller).
 pub fn initialize_response(id : Int32) -> String {
-  let params =
-    "{\"protocolVersion\":\"" +
+  let params = "{\"protocolVersion\":\"" +
     PROTOCOL_VERSION +
     "\",\"capabilities\":{\"tools\":{\"listChanged\":false}}," +
     "\"serverInfo\":{\"name\":\"" +
@@ -50,8 +49,7 @@ pub fn initialize_response(id : Int32) -> String {
 ///|
 /// Builds the `tools/list` response frame advertising the four vsql tools.
 pub fn tools_list_response(id : Int32) -> String {
-  let tools =
-    "[{\"name\":\"vsql_emit\"," +
+  let tools = "[{\"name\":\"vsql_emit\"," +
     "\"description\":\"Render an annotated-SQL template to target-dialect SQL (spark default, postgres).\"," +
     "\"inputSchema\":{\"type\":\"object\",\"properties\":{\"template\":{\"type\":\"string\"},\"dialect\":{\"type\":\"string\"},\"fragments\":{\"type\":\"object\"}},\"required\":[\"template\"]}}," +
     "{\"name\":\"vsql_plan\"," +
@@ -297,9 +295,7 @@ fn get_str(j : @json.Json, key : String) -> String? {
 ///|
 /// Parses `{"name":"...","arguments":{...}}` into (tool name, arguments).
 fn parse_call_params(params_json : String) -> (String, @json.Json) {
-  let j = @json.parse(params_json) catch {
-    _ => return ("", @json.null)
-  }
+  let j = @json.parse(params_json) catch { _ => return ("", @json.null) }
   let name = match j {
     { "name": String(n), .. } => n
     _ => ""
@@ -332,8 +328,11 @@ fn rpc_response(id : Int32, result_json : String) -> String {
 fn content_response(id : Int32, is_error : Bool, text : String) -> String {
   let esc = json_escape(text)
   let err_field = if is_error { ",\"isError\":true" } else { "" }
-  let result =
-    "{\"content\":[{\"type\":\"text\",\"text\":\"" + esc + "\"}]" + err_field + "}"
+  let result = "{\"content\":[{\"type\":\"text\",\"text\":\"" +
+    esc +
+    "\"}]" +
+    err_field +
+    "}"
   rpc_response(id, result)
 }
 
@@ -392,5 +391,10 @@ fn scan_error_text(e : @core.VsqlError) -> String {
 ///|
 /// Formats a render error into tool text.
 fn render_error_text(e : @core.VsqlError) -> String {
-  "render error at line " + e.line.to_string() + ": [" + e.code + "] " + e.message
+  "render error at line " +
+  e.line.to_string() +
+  ": [" +
+  e.code +
+  "] " +
+  e.message
 }

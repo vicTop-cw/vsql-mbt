@@ -41,9 +41,7 @@ fn run_pg_golden(name : String) -> Unit {
   let input = read_golden3("tests/golden/" + name + ".vsql")
   let doc = match @core.scan(input) {
     Err(e) =>
-      abort(
-        "scan failed for \{name}: [\{e.code}] line \{e.line}: \{e.message}",
-      )
+      abort("scan failed for \{name}: [\{e.code}] line \{e.line}: \{e.message}")
     Ok(d) => d
   }
   let rendered = match @core.render(doc, resolve3) {
@@ -92,7 +90,9 @@ fn run_preflight_golden(name : String) -> Unit {
   // or `W:`-only => gate passed (warnings are advisory).
   let want_ok = !want.has_prefix("E:")
   if report.ok() != want_ok {
-    abort("preflight gate mismatch for \{name}: report.ok=\{report.ok()} golden says \{want_ok}")
+    abort(
+      "preflight gate mismatch for \{name}: report.ok=\{report.ok()} golden says \{want_ok}",
+    )
   }
 }
 

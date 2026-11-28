@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>vsql-mbt playground</title>
+<style>
+  :root {
+    --bg: #0f1420; --panel: #161d2e; --panel2: #1b2438; --line: #2a3654;
+    --fg: #dce4f5; --dim: #8492b4; --acc: #5aa9ff; --ok: #57d9a3; --err: #ff7a90;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 14px 20px; border-bottom: 1px solid var(--line);
+           display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; }
+  header .sub { color: var(--dim); font-size: 12px; }
+  header .ver { margin-left: auto; color: var(--dim); font-size: 12px;
+                font-family: var(--mono); }
+  .wrap { display: grid; grid-template-columns: 1fr 1fr; gap: 0;
+          height: calc(100vh - 53px); }
+  @media (max-width: 860px) { .wrap { grid-template-columns: 1fr; height: auto; } }
+  .col { display: flex; flex-direction: column; min-width: 0; }
+  .col.left { border-right: 1px solid var(--line); }
+  .bar { padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line);
+         display: flex; align-items: center; gap: 10px; }
+  .bar label { font-size: 12px; color: var(--dim); }
+  select, button { background: var(--panel2); color: var(--fg); border: 1px solid var(--line);
+                   border-radius: 6px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
+  button.run { background: var(--acc); color: #04121f; border: none; font-weight: 600; }
+  button.run:hover { filter: brightness(1.1); }
+  button.ghost { background: transparent; color: var(--dim); }
+  #input { flex: 1; width: 100%; resize: none; border: none; outline: none;
+           background: var(--bg); color: var(--fg); padding: 14px 16px;
+           font: 12.5px/1.55 var(--mono); tab-size: 2; }
+  .out { flex: 1; overflow: auto; background: var(--bg); padding: 14px 16px;
+         font: 12.5px/1.55 var(--mono); white-space: pre-wrap; word-break: break-word; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tabs button { padding: 4px 10px; font-size: 12px; border-radius: 5px; }
+  .tabs button.on { background: var(--acc); color: #04121f; font-weight: 600; }
+  .tag { font-size: 11px; color: var(--dim); }
+  .ok { color: var(--ok); } .err { color: var(--err); }
+  footer { padding: 8px 20px; border-top: 1px solid var(--line);
+           color: var(--dim); font-size: 11.5px; }
+  code { font-family: var(--mono); background: var(--panel2); padding: 1px 5px;
+         border-radius: 4px; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>vsql-mbt playground</h1>
+  <span class="sub">Annotated SQL → 方言 SQL / 依赖 / 血缘 / 计划 / lint（纯前端，零执行）</span>
+  <span class="ver" id="ver"></span>
+</header>
+
+<div class="wrap">
+  <div class="col left">
+    <div class="bar">
+      <label>模板 <span class="tag">.vsql</span></label>
+      <button class="ghost" id="btn-sample">载入样例</button>
+      <button class="ghost" id="btn-clear">清空</button>
+    </div>
+    <textarea id="input" spellcheck="false"
+placeholder="--@var dt 2026-11-28
+--@check rows_loaded > 0
+INSERT OVERWRITE TABLE dwh.t1 PARTITION (dt='${dt}')
+SELECT a FROM dwh.t0 WHERE dt = '${dt}';"></textarea>
+  </div>
+
+  <div class="col">
+    <div class="bar">
+      <div class="tabs" id="tabs">
+        <button data-tab="spark" class="on">Spark</button>
+        <button data-tab="pg">PostgreSQL</button>
+        <button data-tab="deps">deps</button>
+        <button data-tab="graph">graph</button>
+        <button data-tab="plan">plan</button>
+        <button data-tab="lint">lint</button>
+      </div>
+      <button class="run" id="btn-run">运行</button>
+    </div>
+    <div class="out" id="out"></div>
+  </div>
+</div>
+
+<footer>
+  vsql-mbt — 粘贴带注解 SQL（<code>--@var/--@loop/--@check/--@sql/--@save</code>），
+  实时看 Spark / PostgreSQL emit、表级依赖、mermaid 依赖图、plan.json 与 lint。
+  浏览器无文件系统，<code>--@sql</code> 片段无法解析；输入需自包含。
+</footer>
+
+<script src="playground.js"></script>
+<script>
+(function () {
+  var SAMPLE =
+    "--@var dt 2026-11-28\n" +
+    "--@var schema dwh\n" +
+    "--@check rows_loaded > 0\n" +
+    "\n" +
+    "INSERT OVERWRITE TABLE ${schema}.order_items PARTITION (dt='${dt}')\n" +
+    "SELECT item_id, order_id, qty\n" +
+    "FROM ${schema}.order_items_stg\n" +
+    "WHERE dt = '${dt}'\n" +
+    "\n" +
+    "INSERT OVERWRITE TABLE ${schema}.orders_daily PARTITION (dt='${dt}')\n" +
+    "SELECT order_id, customer_id, total_amount\n" +
+    "FROM ${schema}.order_items\n" +
+    "WHERE dt = '${dt}'";
+
+  var input = document.getElementById('input');
+  var out = document.getElementById('out');
+  var ver = document.getElementById('ver');
+  var tabs = document.getElementById('tabs');
+  var tab = 'spark';
+  input.value = SAMPLE;
+
+  try { ver.textContent = 'v' + globalThis.vsqlVersion('', ''); } catch (e) {}
+
+  function isErr(s) { return s.indexOf('error') === 0; }
+
+  function run() {
+    var t = input.value;
+    var res = '';
+    switch (tab) {
+      case 'spark':   res = globalThis.vsqlEmit(t, 'spark'); break;
+      case 'pg':      res = globalThis.vsqlEmit(t, 'postgres'); break;
+      case 'deps':    res = globalThis.vsqlDeps(t, ''); break;
+      case 'graph':   res = globalThis.vsqlGraph(t, ''); break;
+      case 'plan':    res = globalThis.vsqlPlan(t, ''); break;
+      case 'lint':    res = globalThis.vsqlLint(t, ''); break;
+    }
+    out.textContent = res;
+    out.classList.toggle('err', isErr(res));
+  }
+
+  tabs.addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-tab]');
+    if (!b) return;
+    tab = b.getAttribute('data-tab');
+    Array.prototype.forEach.call(tabs.querySelectorAll('button'), function (x) {
+      x.classList.toggle('on', x === b);
+    });
+    run();
+  });
+
+  document.getElementById('btn-run').addEventListener('click', run);
+  document.getElementById('btn-sample').addEventListener('click', function () {
+    input.value = SAMPLE; run();
+  });
+  document.getElementById('btn-clear').addEventListener('click', function () {
+    input.value = ''; out.textContent = '';
+  });
+  input.addEventListener('keydown', function (e) {
+    if (e.ctrlKey || e.metaKey) {
+      if (e.key === 'Enter') { e.preventDefault(); run(); }
+    }
+  });
+
+  run();
+})();
+</script>
+</body>
+</html>

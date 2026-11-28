@@ -197,14 +197,13 @@ fn locate_template(rest : Array[String]) -> (String?, String?) {
   let mut i : Int32 = 0
   while i < rest.length() {
     match rest[i] {
-      "-o" => {
+      "-o" =>
         if i + 1 < rest.length() {
           out = Some(rest[i + 1])
           i = i + 2
         } else {
           i = i + 1
         }
-      }
       "--dialect" => i = i + 2 // skip flag + value
       a if a.has_suffix(".vsql") =>
         match tmpl {

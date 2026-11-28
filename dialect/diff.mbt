@@ -39,7 +39,8 @@ fn ident_rows() -> Array[(String, String, String)] {
 /// Type mapping rows (Spark SQL, PostgreSQL).
 fn type_rows() -> Array[(String, String)] {
   let src = [
-    "string", "int", "bigint", "double", "boolean", "decimal", "timestamp", "date", "binary",
+    "string", "int", "bigint", "double", "boolean", "decimal", "timestamp", "date",
+    "binary",
   ]
   let out : Array[(String, String)] = []
   for t in src {
@@ -53,7 +54,9 @@ fn type_rows() -> Array[(String, String)] {
 pub fn render_diff_report(template : String) -> String {
   let spark = SparkDialect() as &Dialect
   let pg = PostgresDialect() as &Dialect
-  let resolve = fn(_ : String) { Err("diff report takes self-contained templates") }
+  let resolve = fn(_ : String) {
+    Err("diff report takes self-contained templates")
+  }
   let s_sql = render_under(template, spark, resolve)
   let p_sql = render_under(template, pg, resolve)
   let sb = StringBuilder()
@@ -80,9 +83,7 @@ pub fn render_diff_report(template : String) -> String {
     sb.write_stringview("| " + s + " | " + p + " |\n")
   }
   sb.write_stringview("\n")
-  sb.write_stringview(
-    "## 4. Same template, both dialects\n\n",
-  )
+  sb.write_stringview("## 4. Same template, both dialects\n\n")
   sb.write_stringview(
     "W3: `transform_statement` is identity for both dialects (pass-through principle), so the emit outputs below are identical — the difference lives in escaping / placeholders / types above. Statement-level transforms (e.g. `INSERT OVERWRITE`) land with statement splitting.\n\n",
   )

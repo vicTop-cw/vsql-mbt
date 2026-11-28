@@ -62,7 +62,10 @@ pub impl Dialect for PostgresDialect with fn escape_ident(_, id : String) {
 /// Identity in W3: the pass-through principle (no statement-level rewriting
 /// until statement splitting lands). See the file header for the difference
 /// points that a future transform pass must handle.
-pub impl Dialect for PostgresDialect with fn transform_statement(_, stmt : String) {
+pub impl Dialect for PostgresDialect with fn transform_statement(
+  _,
+  stmt : String,
+) {
   stmt
 }
 
