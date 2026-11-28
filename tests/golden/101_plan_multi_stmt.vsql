@@ -1,0 +1,7 @@
+--@var dt 2026-11-28
+--@var schema dwh
+INSERT OVERWRITE TABLE ${schema}.a PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.a_stg WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.b PARTITION (dt='${dt}')
+SELECT y FROM ${schema}.a WHERE dt = '${dt}';

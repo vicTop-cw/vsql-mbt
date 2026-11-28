@@ -1,0 +1,4 @@
+--@var dt 2026-11-28
+--@check rows_loaded > 0
+--@check max_dt >= 2026-01-01
+SELECT x FROM dwh.k1 WHERE dt = '${dt}';

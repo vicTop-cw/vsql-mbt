@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "template": "tests/golden/109_plan_dollar_passthrough.vsql",
+  "vars": [
+    {
+      "name": "dt",
+      "value": "2026-11-28",
+      "line": 1
+    }
+  ],
+  "loops": [],
+  "checks": [],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "dwh.d1",
+          "line": 1
+        }
+      ],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "SELECT $5 AS usd, '2026-11-28' AS p FROM dwh.d1 WHERE dt = '2026-11-28';\nSELECT '${x' AS raw;"
+    },
+    {
+      "line": 2,
+      "deps": [],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "SELECT '${x' AS raw;"
+    }
+  ],
+  "saves": []
+}
+

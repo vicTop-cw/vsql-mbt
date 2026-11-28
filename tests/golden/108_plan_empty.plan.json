@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "template": "tests/golden/108_plan_empty.vsql",
+  "vars": [],
+  "loops": [],
+  "checks": [],
+  "statements": [],
+  "saves": []
+}
+

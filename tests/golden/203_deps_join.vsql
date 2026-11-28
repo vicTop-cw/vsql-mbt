@@ -1,0 +1,3 @@
+--@var dt 2026-11-28
+INSERT OVERWRITE TABLE dwh.jout PARTITION (dt='${dt}')
+SELECT a.x, b.y FROM dwh.ja a JOIN dwh.jb b ON a.id = b.id WHERE a.dt = '${dt}';

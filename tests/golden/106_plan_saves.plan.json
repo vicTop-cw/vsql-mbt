@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "template": "tests/golden/106_plan_saves.vsql",
+  "vars": [
+    {
+      "name": "dt",
+      "value": "2026-11-28",
+      "line": 1
+    }
+  ],
+  "loops": [],
+  "checks": [],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "dwh.s1",
+          "line": 1
+        }
+      ],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "SELECT x FROM dwh.s1 WHERE dt = '2026-11-28';"
+    }
+  ],
+  "saves": [
+    {
+      "path": "out/a.sql",
+      "line": 2
+    },
+    {
+      "path": "out/b.sql",
+      "line": 3
+    }
+  ]
+}
+

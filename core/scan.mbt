@@ -13,17 +13,17 @@
 /// Everything else — SQL, comments, blank lines, unknown `--@x` —
 /// becomes a `Raw` pass-through segment, kept verbatim. Scanning is
 /// pure text processing: no IO, no execution.
-pub fn scan(text: String) -> Result[Document, VsqlError] {
+pub fn scan(text : String) -> Result[Document, VsqlError] {
   let ends_nl = text.has_suffix("\n")
-  let mut lines: Array[String] = []
+  let mut lines : Array[String] = []
   for v in text.split("\n") {
     lines.push(v.to_owned())
   }
   // A trailing newline produces one extra empty element; drop it so the
   // line numbers match what a human sees.
   if ends_nl && lines.length() > 0 && lines[lines.length() - 1].is_empty() {
-    let dropped: Array[String] = []
-    let mut k: Int = 0
+    let dropped : Array[String] = []
+    let mut k : Int32 = 0
     while k < lines.length() - 1 {
       dropped.push(lines[k])
       k = k + 1
@@ -31,29 +31,82 @@ pub fn scan(text: String) -> Result[Document, VsqlError] {
     lines = dropped
   }
 
-  let segments: Array[Segment] = []
-  let vars: Array[(String, VarDef)] = []
-  let checks: Array[CheckSpec] = []
-  let includes: Array[SqlInclude] = []
-  let saves: Array[SaveSpec] = []
+  let segments : Array[Segment] = []
+  let vars : Array[(String, VarDef)] = []
+  let checks : Array[CheckSpec] = []
+  let includes : Array[SqlInclude] = []
+  let saves : Array[SaveSpec] = []
+  let loops : Array[LoopSpec] = []
 
-  let mut i: Int = 0
+  let mut i : Int32 = 0
+  let open_stack : Array[Int32] = []
   for line in lines {
-    let line_no: Int = i + 1
+    let line_no : Int32 = i + 1
     let trimmed = line.trim().to_owned()
-    if is_annotation(trimmed, "--@var") {
+    if is_annotation(trimmed, "--@loop") {
+      let rest = trimmed[7:].trim().to_owned()
+      let (name, range) = split_once_str(rest, " in ")
+      let (start, end) = split_once_str(range, "..")
+      if name.is_empty() || range.is_empty() {
+        return Err(
+          VsqlError(
+            "E_LOOP_SYNTAX", line_no, "loop syntax: `--@loop <name> in <start>..<end>`",
+          ),
+        )
+      }
+      if !is_ident(name) {
+        return Err(
+          VsqlError("E_LOOP_NAME", line_no, "invalid loop name: " + name),
+        )
+      }
+      if start.is_empty() || end.is_empty() {
+        return Err(
+          VsqlError(
+            "E_LOOP_RANGE",
+            line_no,
+            "loop range must be `<start>..<end>`: " + range,
+          ),
+        )
+      }
+      open_stack.push(loops.length())
+      loops.push(LoopSpec(name, start, end, line_no, -1))
+      segments.push(LoopStart(name, start, end, line_no, line))
+    } else if is_annotation(trimmed, "--@endloop") {
+      if open_stack.length() > 0 {
+        let idx : Int32 = open_stack[open_stack.length() - 1]
+        let _ = open_stack.pop()
+        let l = loops[idx]
+        loops[idx] = LoopSpec(l.name, l.start, l.end, l.line, line_no)
+      }
+      segments.push(LoopEnd(line, line_no))
+    } else if is_annotation(trimmed, "--@var") {
       let rest = trimmed[6:].trim().to_owned()
       let (name, value) = split_once_space(rest)
       if name.is_empty() || value.is_empty() {
-        return Err(VsqlError("E_VAR_MISSING", line_no, "--@var requires `name` and `value`"))
+        return Err(
+          VsqlError(
+            "E_VAR_MISSING", line_no, "--@var requires `name` and `value`",
+          ),
+        )
       }
       if !is_ident(name) {
-        return Err(VsqlError("E_VAR_NAME", line_no, "invalid variable name: " + name))
+        return Err(
+          VsqlError("E_VAR_NAME", line_no, "invalid variable name: " + name),
+        )
       }
       match find_var(vars, name) {
-        Some(prev) => {
-          return Err(VsqlError("E_VAR_REDEFINE", line_no, "variable " + name + " redefined (first defined at line " + prev.line.to_string() + ")"))
-        }
+        Some(prev) =>
+          return Err(
+            VsqlError(
+              "E_VAR_REDEFINE",
+              line_no,
+              "variable " +
+              name +
+              " redefined (first defined at line " +
+              prev.line.to_string() +
+              ")",
+            ),
+          )
         None => ()
       }
       vars.push((name, VarDef(name, value, line_no)))
@@ -61,7 +114,9 @@ pub fn scan(text: String) -> Result[Document, VsqlError] {
     } else if is_annotation(trimmed, "--@check") {
       let spec = trimmed[8:].trim().to_owned()
       if spec.is_empty() {
-        return Err(VsqlError("E_CHECK_EMPTY", line_no, "--@check requires a spec"))
+        return Err(
+          VsqlError("E_CHECK_EMPTY", line_no, "--@check requires a spec"),
+        )
       }
       checks.push(CheckSpec(spec, line_no))
       segments.push(Check(spec, line_no, line))
@@ -75,7 +130,9 @@ pub fn scan(text: String) -> Result[Document, VsqlError] {
     } else if is_annotation(trimmed, "--@save") {
       let path = trimmed[7:].trim().to_owned()
       if path.is_empty() {
-        return Err(VsqlError("E_SAVE_EMPTY", line_no, "--@save requires a path"))
+        return Err(
+          VsqlError("E_SAVE_EMPTY", line_no, "--@save requires a path"),
+        )
       }
       saves.push(SaveSpec(path, line_no))
       segments.push(Save(path, line_no, line))
@@ -85,13 +142,22 @@ pub fn scan(text: String) -> Result[Document, VsqlError] {
     i = i + 1
   }
 
-  Ok(Document(segments, vars, checks, includes, saves, ends_nl))
+  Ok(Document(segments, vars, checks, includes, saves, loops, ends_nl))
+}
+
+///|
+/// Splits `s` on the first occurrence of `sep` into (before, after).
+fn split_once_str(s : String, sep : String) -> (String, String) {
+  match s.find(sep) {
+    None => (s, "")
+    Some(p) => (s[0:p].to_owned(), s[p + sep.length():].to_owned())
+  }
 }
 
 ///|
 /// True when `trimmed` (already left-trimmed) is the annotation `tag`
 /// followed by end-of-line or whitespace: `--@var` matches, `--@varx` does not.
-fn is_annotation(trimmed: String, tag: String) -> Bool {
+fn is_annotation(trimmed : String, tag : String) -> Bool {
   if !trimmed.has_prefix(tag) {
     return false
   }
@@ -101,7 +167,7 @@ fn is_annotation(trimmed: String, tag: String) -> Bool {
 
 ///|
 /// Splits on the first space: (head, trimmed tail); no space -> (whole, "").
-fn split_once_space(s: String) -> (String, String) {
+fn split_once_space(s : String) -> (String, String) {
   match s.find(" ") {
     Some(p) => (s[0:p].to_owned(), s[p + 1:].trim().to_owned())
     None => (s, "")
@@ -110,7 +176,7 @@ fn split_once_space(s: String) -> (String, String) {
 
 ///|
 /// Finds a variable by name (definition order).
-pub fn find_var(vars: Array[(String, VarDef)], name: String) -> Option[VarDef] {
+pub fn find_var(vars : Array[(String, VarDef)], name : String) -> VarDef? {
   for (n, def) in vars {
     if n == name {
       return Some(def)
@@ -121,17 +187,21 @@ pub fn find_var(vars: Array[(String, VarDef)], name: String) -> Option[VarDef] {
 
 ///|
 /// True for a valid variable name: [A-Za-z_][A-Za-z0-9]* (ASCII).
-pub fn is_ident(s: String) -> Bool {
+pub fn is_ident(s : String) -> Bool {
   if s.is_empty() {
     return false
   }
   let n = s.length()
-  let mut i: Int = 0
+  let mut i : Int32 = 0
   while i < n {
     let c = s[i]
     let alpha = (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A)
     let digit = c >= 0x30 && c <= 0x39
-    let ok = if i == 0 { alpha || c == 0x5F } else { alpha || digit || c == 0x5F }
+    let ok = if i == 0 {
+      alpha || c == 0x5F
+    } else {
+      alpha || digit || c == 0x5F
+    }
     if !ok {
       return false
     }

@@ -1,0 +1,3 @@
+--@var dt 2026-11-28
+SELECT x FROM dwh.f1;
+SELECT y FROM dwh.f2;

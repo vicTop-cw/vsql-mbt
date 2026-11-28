@@ -1,0 +1,7 @@
+S1: read dwh.ja
+S1: read dwh.jb
+S1: write dwh.jout (dt='2026-11-28')
+S1 -> dwh.ja [read]
+S1 -> dwh.jb [read]
+S1 -> dwh.jout [write]
+

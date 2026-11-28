@@ -1,0 +1,4 @@
+--@var dt 2026-11-28
+--@save out/a.sql
+--@save out/b.sql
+SELECT x FROM dwh.s1 WHERE dt = '${dt}';

@@ -1,0 +1,5 @@
+--@var dt 2026-11-28
+SELECT a.x, a.y, a.z
+FROM dwh.ml1 a
+WHERE a.dt = '${dt}'
+  AND a.region = 'cn';

@@ -1,0 +1,3 @@
+--@var dt 2026-11-28
+INSERT OVERWRITE TABLE dwh.p1 PARTITION (dt='${dt}', region='cn')
+SELECT x FROM dwh.p1_stg WHERE dt = '${dt}'

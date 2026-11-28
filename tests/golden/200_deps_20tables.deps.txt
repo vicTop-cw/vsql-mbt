@@ -1,0 +1,77 @@
+S1: read dwh.t01_src
+S1: write dwh.t02 (dt='2026-11-28')
+S4: read dwh.t02
+S4: write dwh.t03 (dt='2026-11-28')
+S7: read dwh.t03
+S7: write dwh.t04 (dt='2026-11-28')
+S10: read dwh.t04
+S10: write dwh.t05 (dt='2026-11-28')
+S13: read dwh.t05
+S13: write dwh.t06 (dt='2026-11-28')
+S16: read dwh.t06
+S16: write dwh.t07 (dt='2026-11-28')
+S19: read dwh.t07
+S19: write dwh.t08 (dt='2026-11-28')
+S22: read dwh.t08
+S22: write dwh.t09 (dt='2026-11-28')
+S25: read dwh.t09
+S25: write dwh.t10 (dt='2026-11-28')
+S28: read dwh.t10
+S28: write dwh.t11 (dt='2026-11-28')
+S31: read dwh.t11
+S31: write dwh.t12 (dt='2026-11-28')
+S34: read dwh.t12
+S34: write dwh.t13 (dt='2026-11-28')
+S37: read dwh.t13
+S37: write dwh.t14 (dt='2026-11-28')
+S40: read dwh.t14
+S40: write dwh.t15 (dt='2026-11-28')
+S43: read dwh.t15
+S43: write dwh.t16 (dt='2026-11-28')
+S46: read dwh.t16
+S46: write dwh.t17 (dt='2026-11-28')
+S49: read dwh.t17
+S49: write dwh.t18 (dt='2026-11-28')
+S52: read dwh.t18
+S52: write dwh.t19 (dt='2026-11-28')
+S55: read dwh.t19
+S55: write dwh.t20 (dt='2026-11-28')
+S1 -> dwh.t01_src [read]
+S1 -> dwh.t02 [write]
+S4 -> dwh.t02 [read]
+S4 -> dwh.t03 [write]
+S7 -> dwh.t03 [read]
+S7 -> dwh.t04 [write]
+S10 -> dwh.t04 [read]
+S10 -> dwh.t05 [write]
+S13 -> dwh.t05 [read]
+S13 -> dwh.t06 [write]
+S16 -> dwh.t06 [read]
+S16 -> dwh.t07 [write]
+S19 -> dwh.t07 [read]
+S19 -> dwh.t08 [write]
+S22 -> dwh.t08 [read]
+S22 -> dwh.t09 [write]
+S25 -> dwh.t09 [read]
+S25 -> dwh.t10 [write]
+S28 -> dwh.t10 [read]
+S28 -> dwh.t11 [write]
+S31 -> dwh.t11 [read]
+S31 -> dwh.t12 [write]
+S34 -> dwh.t12 [read]
+S34 -> dwh.t13 [write]
+S37 -> dwh.t13 [read]
+S37 -> dwh.t14 [write]
+S40 -> dwh.t14 [read]
+S40 -> dwh.t15 [write]
+S43 -> dwh.t15 [read]
+S43 -> dwh.t16 [write]
+S46 -> dwh.t16 [read]
+S46 -> dwh.t17 [write]
+S49 -> dwh.t17 [read]
+S49 -> dwh.t18 [write]
+S52 -> dwh.t18 [read]
+S52 -> dwh.t19 [write]
+S55 -> dwh.t19 [read]
+S55 -> dwh.t20 [write]
+

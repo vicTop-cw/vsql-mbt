@@ -1,0 +1,3 @@
+--@var dt 2026-11-28
+SELECT $5 AS usd, '${dt}' AS p FROM dwh.d1 WHERE dt = '${dt}';
+SELECT '${x' AS raw;

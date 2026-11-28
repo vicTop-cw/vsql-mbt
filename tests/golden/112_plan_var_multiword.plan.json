@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "template": "tests/golden/112_plan_var_multiword.vsql",
+  "vars": [
+    {
+      "name": "dt",
+      "value": "2026 11 28",
+      "line": 1
+    }
+  ],
+  "loops": [],
+  "checks": [],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "dwh.m1",
+          "line": 1
+        }
+      ],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "SELECT x FROM dwh.m1 WHERE dt = '2026 11 28';"
+    }
+  ],
+  "saves": []
+}
+

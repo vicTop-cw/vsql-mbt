@@ -1,0 +1,2 @@
+--@var dt 2026-11-28
+CREATE TABLE dwh.c1 AS SELECT x FROM dwh.c1_src WHERE dt = '${dt}';

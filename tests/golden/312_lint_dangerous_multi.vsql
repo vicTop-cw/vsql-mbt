@@ -1,0 +1,3 @@
+--@var dt 2026-11-28
+DROP TABLE dwh.m3;
+DELETE FROM dwh.m4 WHERE 1 = 1;

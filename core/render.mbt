@@ -16,32 +16,35 @@
 /// `resolve_fragment` is the only IO escape hatch; core itself is pure.
 /// Errors carry the 1-based line of the offending segment.
 pub fn render(
-  doc: Document,
-  resolve_fragment: (String) -> Result[String, String]
+  doc : Document,
+  resolve_fragment : (String) -> Result[String, String],
 ) -> Result[String, VsqlError] {
-  let parts: Array[String] = []
+  let parts : Array[String] = []
   for seg in doc.segments {
     match seg {
       Var(_, _, _, _) => ()
       Save(_, _, _) => ()
+      LoopStart(_, _, _, _, raw) => parts.push(raw)
+      LoopEnd(raw, _) => parts.push(raw)
       Check(_, _, raw) => parts.push(raw)
-      Sql(path, line, _) => {
+      Sql(path, line, _) =>
         match resolve_fragment(path) {
-          Err(msg) => return Err(VsqlError("E_SQL_NO_FILE", line, "fragment not found: " + msg))
-          Ok(content) => {
-            match substitute_vars(strip_trailing_newlines(content), doc.vars, line) {
+          Err(msg) =>
+            return Err(
+              VsqlError("E_SQL_NO_FILE", line, "fragment not found: " + msg),
+            )
+          Ok(content) =>
+            match
+              substitute_vars(strip_trailing_newlines(content), doc.vars, line) {
               Err(e) => return Err(e)
               Ok(c) => parts.push(c)
             }
-          }
         }
-      }
-      Raw(text, line) => {
+      Raw(text, line) =>
         match substitute_vars(text, doc.vars, line) {
           Err(e) => return Err(e)
           Ok(c) => parts.push(c)
         }
-      }
     }
   }
   let body = join_by(parts, "\n")
@@ -61,12 +64,12 @@ pub fn render(
 /// - A `$` not opening `${...}` and an unterminated `${` are kept
 ///   literal (pass-through principle).
 pub fn substitute_vars(
-  text: String,
-  vars: Array[(String, VarDef)],
-  line: Int
+  text : String,
+  vars : Array[(String, VarDef)],
+  line : Int32,
 ) -> Result[String, VsqlError] {
   let sb = StringBuilder()
-  let mut rest: StringView = text
+  let mut rest : StringView = text
   while rest.length() > 0 {
     match rest.find("${") {
       None => {
@@ -84,15 +87,24 @@ pub fn substitute_vars(
           Some(j) => {
             let name = after[0:j].to_owned()
             if !is_ident(name) {
-              return Err(VsqlError("E_VAR_BAD_NAME", line, "invalid variable name in substitution: " + name))
+              return Err(
+                VsqlError(
+                  "E_VAR_BAD_NAME",
+                  line,
+                  "invalid variable name in substitution: " + name,
+                ),
+              )
             }
             match find_var(vars, name) {
-              None => {
-                return Err(VsqlError("E_VAR_UNDEFINED", line, "variable " + name + " is not defined by any --@var"))
-              }
-              Some(def) => {
-                sb.write_stringview(def.value)
-              }
+              None =>
+                return Err(
+                  VsqlError(
+                    "E_VAR_UNDEFINED",
+                    line,
+                    "variable " + name + " is not defined by any --@var",
+                  ),
+                )
+              Some(def) => sb.write_stringview(def.value)
             }
             rest = after[j + 1:]
           }
@@ -104,9 +116,36 @@ pub fn substitute_vars(
 }
 
 ///|
+/// Renders only the pass-through lines without variable substitution.
+///
+/// Used by lint when the full render fails (e.g. an undefined variable):
+/// consumed `Var` / `Save` lines are dropped, everything else — SQL,
+/// `--@check` / `--@sql` / loop lines, comments — is kept verbatim.
+pub fn pass_through_text(doc : Document) -> String {
+  let parts : Array[String] = []
+  for seg in doc.segments {
+    match seg {
+      Var(_, _, _, _) => ()
+      Save(_, _, _) => ()
+      Check(_, _, raw) => parts.push(raw)
+      LoopStart(_, _, _, _, raw) => parts.push(raw)
+      LoopEnd(raw, _) => parts.push(raw)
+      Sql(_, _, raw) => parts.push(raw)
+      Raw(text, _) => parts.push(text)
+    }
+  }
+  let body = join_by(parts, "\n")
+  if doc.ends_with_newline && !body.has_suffix("\n") {
+    body + "\n"
+  } else {
+    body
+  }
+}
+
+///|
 /// Drops trailing newline characters (fragment inlining must not add
 /// blank lines between segments).
-fn strip_trailing_newlines(s: String) -> String {
+fn strip_trailing_newlines(s : String) -> String {
   let mut t = s
   while t.has_suffix("\n") {
     t = t[0:t.length() - 1].to_owned()
@@ -115,7 +154,7 @@ fn strip_trailing_newlines(s: String) -> String {
 }
 
 ///|
-fn join_by(parts: Array[String], sep: String) -> String {
+fn join_by(parts : Array[String], sep : String) -> String {
   let sb = StringBuilder()
   let mut first = true
   for p in parts {

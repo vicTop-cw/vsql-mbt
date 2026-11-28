@@ -12,11 +12,11 @@ pub trait Dialect {
   fn name(Self) -> String
 
   /// Quotes an identifier for this dialect (e.g. backticks for Spark).
-  fn escape_ident(Self, id: String) -> String
+  fn escape_ident(Self, id : String) -> String
 
   /// Transforms rendered SQL text for this dialect.
   ///
   /// W1: applied to the whole rendered document; per-statement
   /// transforms arrive with statement splitting in W2.
-  fn transform_statement(Self, stmt: String) -> String
+  fn transform_statement(Self, stmt : String) -> String
 }

@@ -3,7 +3,10 @@
 
 ///|
 test "scan recognizes all four annotations" {
-  match @core.scan("--@var a 1\n--@check c > 0\n--@sql f.sql\n--@save out.sql\nSELECT 1;\n") {
+  match
+    @core.scan(
+      "--@var a 1\n--@check c > 0\n--@sql f.sql\n--@save out.sql\nSELECT 1;\n",
+    ) {
     Err(e) => abort("unexpected scan error: \{e.code}")
     Ok(doc) => {
       assert_eq(doc.vars.length(), 1)
@@ -19,12 +22,11 @@ test "scan recognizes all four annotations" {
 test "scan line numbers are 1-based" {
   match @core.scan("SELECT 1;\n--@var a 1\nSELECT 2;\n") {
     Err(_) => abort("unexpected scan error")
-    Ok(doc) => {
+    Ok(doc) =>
       match @core.find_var(doc.vars, "a") {
         Some(def) => assert_eq(def.line, 2)
         None => abort("var a not found")
       }
-    }
   }
 }
 
@@ -98,7 +100,9 @@ test "scan empty save path" {
 
 ///|
 test "substitute vars basic" {
-  let vars: Array[(String, @core.VarDef)] = [("dt", @core.VarDef("dt", "2026-11-28", 1))]
+  let vars : Array[(String, @core.VarDef)] = [
+    ("dt", @core.VarDef("dt", "2026-11-28", 1)),
+  ]
   match @core.substitute_vars("WHERE dt = '${dt}' AND x = '${dt}'", vars, 2) {
     Ok(s) => assert_eq(s, "WHERE dt = '2026-11-28' AND x = '2026-11-28'")
     Err(e) => abort("unexpected: \{e.code}")
@@ -107,7 +111,7 @@ test "substitute vars basic" {
 
 ///|
 test "substitute undefined var" {
-  let vars: Array[(String, @core.VarDef)] = []
+  let vars : Array[(String, @core.VarDef)] = []
   match @core.substitute_vars("SELECT ${nope}", vars, 1) {
     Err(e) => {
       assert_eq(e.code, "E_VAR_UNDEFINED")
@@ -119,7 +123,7 @@ test "substitute undefined var" {
 
 ///|
 test "substitute bad name" {
-  let vars: Array[(String, @core.VarDef)] = []
+  let vars : Array[(String, @core.VarDef)] = []
   match @core.substitute_vars("SELECT ${1bad}", vars, 1) {
     Err(e) => assert_eq(e.code, "E_VAR_BAD_NAME")
     Ok(_) => abort("expected E_VAR_BAD_NAME")
@@ -128,7 +132,7 @@ test "substitute bad name" {
 
 ///|
 test "substitute keeps dollar and unterminated literals" {
-  let vars: Array[(String, @core.VarDef)] = [("x", @core.VarDef("x", "V", 1))]
+  let vars : Array[(String, @core.VarDef)] = [("x", @core.VarDef("x", "V", 1))]
   match @core.substitute_vars("a $5 b ${x c", vars, 1) {
     Ok(s) => assert_eq(s, "a $5 b ${x c")
     Err(e) => abort("unexpected: \{e.code}")
@@ -137,7 +141,8 @@ test "substitute keeps dollar and unterminated literals" {
 
 ///|
 test "render consumes var and save, passes check through" {
-  match @core.scan("--@var dt 1\n--@check ok > 0\n--@save o.sql\nSELECT '${dt}';\n") {
+  match
+    @core.scan("--@var dt 1\n--@check ok > 0\n--@save o.sql\nSELECT '${dt}';\n") {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
       let resolve = fn(_ : String) { Err("should not resolve") }

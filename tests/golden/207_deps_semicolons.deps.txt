@@ -1,0 +1,5 @@
+S1: read dwh.s1
+S2: read dwh.s2
+S1 -> dwh.s1 [read]
+S2 -> dwh.s2 [read]
+

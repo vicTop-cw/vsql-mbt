@@ -1,0 +1,2 @@
+--@var dt 2026-11-28
+ALTER TABLE dwh.l7 ADD COLUMN c INT;

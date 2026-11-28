@@ -1,0 +1,2 @@
+--@var dt 2026-11-28
+SELECT a.x, b.y FROM dwh.j1 a JOIN dwh.j2 b ON a.id = b.id WHERE a.dt = '${dt}';

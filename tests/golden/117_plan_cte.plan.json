@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "template": "tests/golden/117_plan_cte.vsql",
+  "vars": [
+    {
+      "name": "dt",
+      "value": "2026-11-28",
+      "line": 1
+    }
+  ],
+  "loops": [],
+  "checks": [],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "dwh.cte1",
+          "line": 1
+        },
+        {
+          "kind": "read",
+          "table": "base",
+          "line": 2
+        }
+      ],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "WITH base AS (SELECT x FROM dwh.cte1 WHERE dt = '2026-11-28')\nSELECT y FROM base;"
+    }
+  ],
+  "saves": []
+}
+

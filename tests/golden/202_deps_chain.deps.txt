@@ -1,0 +1,13 @@
+S1: read dwh.a0
+S1: write dwh.a1 (dt='2026-11-28')
+S4: read dwh.a1
+S4: write dwh.b1 (dt='2026-11-28')
+S7: read dwh.b1
+S7: write dwh.c1 (dt='2026-11-28')
+S1 -> dwh.a0 [read]
+S1 -> dwh.a1 [write]
+S4 -> dwh.a1 [read]
+S4 -> dwh.b1 [write]
+S7 -> dwh.b1 [read]
+S7 -> dwh.c1 [write]
+

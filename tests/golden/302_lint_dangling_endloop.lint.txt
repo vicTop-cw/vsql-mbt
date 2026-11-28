@@ -1,0 +1,2 @@
+E:2 E_LOOP_DANGLING --@endloop has no matching --@loop
+

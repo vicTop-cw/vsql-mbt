@@ -34,3 +34,41 @@ test "is_annotation requires boundary" {
   assert_false(is_annotation("--@varx dt", "--@var"))
   assert_false(is_annotation("--check x", "--@var"))
 }
+
+///|
+test "loop annotation recognized and closed" {
+  match
+    scan("--@loop i in 1..3\n--@var dt 2026-11-28\n--@endloop\nSELECT 1;\n") {
+    Err(e) => abort("unexpected scan error: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.loops.length(), 1)
+      assert_eq(doc.loops[0].name, "i")
+      assert_eq(doc.loops[0].start, "1")
+      assert_eq(doc.loops[0].end, "3")
+      assert_eq(doc.loops[0].line, 1)
+      assert_eq(doc.loops[0].end_line, 3)
+    }
+  }
+}
+
+///|
+test "loop without endloop keeps error-free scan but open end" {
+  match scan("--@loop i in 1..3\nSELECT 1;\n") {
+    Err(e) => abort("unexpected scan error: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.loops.length(), 1)
+      assert_eq(doc.loops[0].end_line, -1)
+    }
+  }
+}
+
+///|
+test "loop invalid range rejected" {
+  match scan("--@loop i in 3\nSELECT 1;\n") {
+    Err(e) => {
+      assert_eq(e.code, "E_LOOP_RANGE")
+      assert_eq(e.line, 1)
+    }
+    Ok(_) => abort("expected E_LOOP_RANGE")
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "template": "tests/golden/103_plan_create.vsql",
+  "vars": [
+    {
+      "name": "dt",
+      "value": "2026-11-28",
+      "line": 1
+    }
+  ],
+  "loops": [],
+  "checks": [],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "dwh.c1_src",
+          "line": 1
+        },
+        {
+          "kind": "write",
+          "table": "dwh.c1",
+          "line": 1
+        }
+      ],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "CREATE TABLE dwh.c1 AS SELECT x FROM dwh.c1_src WHERE dt = '2026-11-28';"
+    }
+  ],
+  "saves": []
+}
+

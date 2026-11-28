@@ -4,13 +4,16 @@
 ///|
 /// Result of emitting a scanned document to a target dialect.
 pub struct EmitResult {
-  sql: String
-  saves: Array[@core.SaveSpec]
+  sql : String
+  saves : Array[@core.SaveSpec]
 }
 
 ///|
-pub fn EmitResult::EmitResult(sql: String, saves: Array[@core.SaveSpec]) -> EmitResult {
-  { sql, saves }
+pub fn EmitResult::EmitResult(
+  sql : String,
+  saves : Array[@core.SaveSpec],
+) -> EmitResult {
+  { sql, saves, }
 }
 
 ///|
@@ -21,14 +24,12 @@ pub fn EmitResult::EmitResult(sql: String, saves: Array[@core.SaveSpec]) -> Emit
 /// `resolve_fragment` loads `--@sql` fragment content; core stays
 /// IO-free, the adapter supplies the loader.
 pub fn emit_sql(
-  doc: @core.Document,
-  dialect: &@dialect.Dialect,
-  resolve_fragment: (String) -> Result[String, String]
+  doc : @core.Document,
+  dialect : &@dialect.Dialect,
+  resolve_fragment : (String) -> Result[String, String],
 ) -> Result[EmitResult, @core.VsqlError] {
   match @core.render(doc, resolve_fragment) {
     Err(e) => Err(e)
-    Ok(text) => {
-      Ok(EmitResult(dialect.transform_statement(text), doc.saves))
-    }
+    Ok(text) => Ok(EmitResult(dialect.transform_statement(text), doc.saves))
   }
 }

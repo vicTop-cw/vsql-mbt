@@ -1,0 +1,9 @@
+--@var dt 2026-11-28
+INSERT OVERWRITE TABLE dwh.a1 PARTITION (dt='${dt}')
+SELECT x FROM dwh.a0 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE dwh.b1 PARTITION (dt='${dt}')
+SELECT y FROM dwh.a1 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE dwh.c1 PARTITION (dt='${dt}')
+SELECT z FROM dwh.b1 WHERE dt = '${dt}';

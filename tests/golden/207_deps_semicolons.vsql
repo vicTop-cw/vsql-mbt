@@ -1,0 +1,3 @@
+--@var dt 2026-11-28
+SELECT a FROM dwh.s1 WHERE dt = '${dt}';
+SELECT b FROM dwh.s2 WHERE dt = '${dt}';

@@ -1,0 +1,3 @@
+--@var dt 2026-11-28
+WITH base AS (SELECT x FROM dwh.cte1 WHERE dt = '${dt}')
+SELECT y FROM base;

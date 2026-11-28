@@ -1,0 +1,3 @@
+--@var dt 2026-11-28
+--@loop i in 1..3
+SELECT x FROM dwh.l1 WHERE dt = '${dt}';

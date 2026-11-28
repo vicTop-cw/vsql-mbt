@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "template": "tests/golden/120_plan_check_opaque.vsql",
+  "vars": [],
+  "loops": [],
+  "checks": [
+    {
+      "rule": "",
+      "target": "",
+      "op": "",
+      "expected": "",
+      "spec": "something weird here",
+      "line": 1
+    }
+  ],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "dwh.op1",
+          "line": 2
+        }
+      ],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "--@check something weird here\nSELECT x FROM dwh.op1 WHERE dt = '2026-11-28';"
+    }
+  ],
+  "saves": []
+}
+

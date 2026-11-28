@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "template": "tests/golden/101_plan_multi_stmt.vsql",
+  "vars": [
+    {
+      "name": "dt",
+      "value": "2026-11-28",
+      "line": 1
+    },
+    {
+      "name": "schema",
+      "value": "dwh",
+      "line": 2
+    }
+  ],
+  "loops": [],
+  "checks": [],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "dwh.a_stg",
+          "line": 2
+        },
+        {
+          "kind": "write",
+          "table": "dwh.a",
+          "line": 1
+        }
+      ],
+      "partitions": [
+        {
+          "column": "dt",
+          "value": "2026-11-28"
+        }
+      ],
+      "full_table_scan": false,
+      "text": "INSERT OVERWRITE TABLE dwh.a PARTITION (dt='2026-11-28')\nSELECT x FROM dwh.a_stg WHERE dt = '2026-11-28'"
+    },
+    {
+      "line": 4,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "dwh.a",
+          "line": 5
+        },
+        {
+          "kind": "write",
+          "table": "dwh.b",
+          "line": 4
+        }
+      ],
+      "partitions": [
+        {
+          "column": "dt",
+          "value": "2026-11-28"
+        }
+      ],
+      "full_table_scan": false,
+      "text": "INSERT OVERWRITE TABLE dwh.b PARTITION (dt='2026-11-28')\nSELECT y FROM dwh.a WHERE dt = '2026-11-28';"
+    }
+  ],
+  "saves": []
+}
+

@@ -1,0 +1,59 @@
+--@var dt 2026-11-28
+--@var schema dwh
+INSERT OVERWRITE TABLE ${schema}.t02 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t01_src WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t03 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t02 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t04 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t03 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t05 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t04 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t06 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t05 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t07 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t06 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t08 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t07 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t09 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t08 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t10 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t09 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t11 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t10 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t12 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t11 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t13 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t12 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t14 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t13 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t15 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t14 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t16 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t15 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t17 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t16 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t18 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t17 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t19 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t18 WHERE dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t20 PARTITION (dt='${dt}')
+SELECT x FROM ${schema}.t19 WHERE dt = '${dt}'
+

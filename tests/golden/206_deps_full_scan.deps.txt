@@ -1,0 +1,6 @@
+S1: read dwh.fs1_src
+S1: write dwh.fs1 (dt='2026-11-28')
+S1: full_table_scan
+S1 -> dwh.fs1_src [read]
+S1 -> dwh.fs1 [write]
+

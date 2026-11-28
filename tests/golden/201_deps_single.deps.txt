@@ -1,0 +1,5 @@
+S1: read dwh.d1_src
+S1: write dwh.d1 (dt='2026-11-28')
+S1 -> dwh.d1_src [read]
+S1 -> dwh.d1 [write]
+

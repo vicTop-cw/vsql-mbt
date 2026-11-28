@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "template": "tests/golden/116_plan_insert_into.vsql",
+  "vars": [
+    {
+      "name": "dt",
+      "value": "2026-11-28",
+      "line": 1
+    }
+  ],
+  "loops": [],
+  "checks": [],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "dwh.i1_src",
+          "line": 2
+        },
+        {
+          "kind": "write",
+          "table": "dwh.i1",
+          "line": 1
+        }
+      ],
+      "partitions": [
+        {
+          "column": "dt",
+          "value": "2026-11-28"
+        }
+      ],
+      "full_table_scan": false,
+      "text": "INSERT INTO TABLE dwh.i1 PARTITION (dt='2026-11-28')\nSELECT x FROM dwh.i1_src WHERE dt = '2026-11-28';"
+    }
+  ],
+  "saves": []
+}
+

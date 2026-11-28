@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "template": "tests/golden/121_plan_mixed.vsql",
+  "vars": [
+    {
+      "name": "dt",
+      "value": "2026-11-28",
+      "line": 1
+    },
+    {
+      "name": "schema",
+      "value": "dwh",
+      "line": 2
+    }
+  ],
+  "loops": [
+    {
+      "name": "i",
+      "start": "1",
+      "end": "2",
+      "line": 5,
+      "end_line": 8
+    }
+  ],
+  "checks": [
+    {
+      "rule": "",
+      "target": "rows_loaded",
+      "op": ">",
+      "expected": "0",
+      "spec": "rows_loaded > 0",
+      "line": 3
+    }
+  ],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "dwh.mx1_src",
+          "line": 4
+        },
+        {
+          "kind": "write",
+          "table": "dwh.mx1",
+          "line": 3
+        }
+      ],
+      "partitions": [
+        {
+          "column": "dt",
+          "value": "2026-11-28"
+        }
+      ],
+      "full_table_scan": false,
+      "text": "--@check rows_loaded > 0\n--@loop i in 1..2\nINSERT OVERWRITE TABLE dwh.mx1 PARTITION (dt='2026-11-28')\nSELECT x FROM dwh.mx1_src WHERE dt = '2026-11-28'\n--@endloop"
+    }
+  ],
+  "saves": [
+    {
+      "path": "out/mixed.sql",
+      "line": 4
+    }
+  ]
+}
+

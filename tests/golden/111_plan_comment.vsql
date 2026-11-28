@@ -1,0 +1,5 @@
+--@var dt 2026-11-28
+-- top-level comment
+SELECT x
+FROM dwh.cmt1
+WHERE dt = '${dt}';

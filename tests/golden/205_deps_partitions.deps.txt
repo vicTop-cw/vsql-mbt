@@ -1,0 +1,5 @@
+S1: read dwh.pp1_src
+S1: write dwh.pp1 (dt='2026-11-28', region='cn')
+S1 -> dwh.pp1_src [read]
+S1 -> dwh.pp1 [write]
+

@@ -1,0 +1,1000 @@
+--@var dt 2026-11-28
+--@var schema dwh
+--@save out/perf.sql
+
+INSERT OVERWRITE TABLE ${schema}.t002 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t001 x JOIN ${schema}.t001 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t003 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t002 x JOIN ${schema}.t002 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t004 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t003 x JOIN ${schema}.t003 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t005 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t004 x JOIN ${schema}.t004 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t006 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t005 x JOIN ${schema}.t005 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t007 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t006 x JOIN ${schema}.t006 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t008 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t007 x JOIN ${schema}.t007 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t009 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t008 x JOIN ${schema}.t008 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t010 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t009 x JOIN ${schema}.t009 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t011 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t010 x JOIN ${schema}.t010 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t012 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t011 x JOIN ${schema}.t011 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t013 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t012 x JOIN ${schema}.t012 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t014 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t013 x JOIN ${schema}.t013 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t015 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t014 x JOIN ${schema}.t014 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t016 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t015 x JOIN ${schema}.t015 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t017 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t016 x JOIN ${schema}.t016 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t018 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t017 x JOIN ${schema}.t017 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t019 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t018 x JOIN ${schema}.t018 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t020 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t019 x JOIN ${schema}.t019 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t021 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t020 x JOIN ${schema}.t020 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t022 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t021 x JOIN ${schema}.t021 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t023 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t022 x JOIN ${schema}.t022 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t024 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t023 x JOIN ${schema}.t023 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t025 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t024 x JOIN ${schema}.t024 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t026 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t025 x JOIN ${schema}.t025 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t027 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t026 x JOIN ${schema}.t026 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t028 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t027 x JOIN ${schema}.t027 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t029 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t028 x JOIN ${schema}.t028 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t030 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t029 x JOIN ${schema}.t029 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t031 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t030 x JOIN ${schema}.t030 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t032 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t031 x JOIN ${schema}.t031 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t033 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t032 x JOIN ${schema}.t032 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t034 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t033 x JOIN ${schema}.t033 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t035 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t034 x JOIN ${schema}.t034 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t036 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t035 x JOIN ${schema}.t035 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t037 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t036 x JOIN ${schema}.t036 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t038 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t037 x JOIN ${schema}.t037 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t039 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t038 x JOIN ${schema}.t038 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t040 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t039 x JOIN ${schema}.t039 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t041 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t040 x JOIN ${schema}.t040 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t042 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t041 x JOIN ${schema}.t041 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t043 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t042 x JOIN ${schema}.t042 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t044 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t043 x JOIN ${schema}.t043 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t045 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t044 x JOIN ${schema}.t044 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t046 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t045 x JOIN ${schema}.t045 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t047 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t046 x JOIN ${schema}.t046 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t048 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t047 x JOIN ${schema}.t047 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t049 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t048 x JOIN ${schema}.t048 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t050 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t049 x JOIN ${schema}.t049 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t051 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t050 x JOIN ${schema}.t050 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t052 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t051 x JOIN ${schema}.t051 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t053 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t052 x JOIN ${schema}.t052 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t054 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t053 x JOIN ${schema}.t053 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t055 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t054 x JOIN ${schema}.t054 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t056 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t055 x JOIN ${schema}.t055 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t057 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t056 x JOIN ${schema}.t056 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t058 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t057 x JOIN ${schema}.t057 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t059 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t058 x JOIN ${schema}.t058 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t060 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t059 x JOIN ${schema}.t059 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t061 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t060 x JOIN ${schema}.t060 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t062 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t061 x JOIN ${schema}.t061 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t063 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t062 x JOIN ${schema}.t062 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t064 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t063 x JOIN ${schema}.t063 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t065 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t064 x JOIN ${schema}.t064 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t066 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t065 x JOIN ${schema}.t065 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t067 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t066 x JOIN ${schema}.t066 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t068 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t067 x JOIN ${schema}.t067 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t069 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t068 x JOIN ${schema}.t068 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t070 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t069 x JOIN ${schema}.t069 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t071 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t070 x JOIN ${schema}.t070 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t072 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t071 x JOIN ${schema}.t071 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t073 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t072 x JOIN ${schema}.t072 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t074 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t073 x JOIN ${schema}.t073 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t075 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t074 x JOIN ${schema}.t074 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t076 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t075 x JOIN ${schema}.t075 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t077 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t076 x JOIN ${schema}.t076 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t078 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t077 x JOIN ${schema}.t077 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t079 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t078 x JOIN ${schema}.t078 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t080 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t079 x JOIN ${schema}.t079 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t081 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t080 x JOIN ${schema}.t080 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t082 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t081 x JOIN ${schema}.t081 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t083 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t082 x JOIN ${schema}.t082 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t084 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t083 x JOIN ${schema}.t083 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t085 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t084 x JOIN ${schema}.t084 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t086 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t085 x JOIN ${schema}.t085 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t087 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t086 x JOIN ${schema}.t086 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t088 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t087 x JOIN ${schema}.t087 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t089 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t088 x JOIN ${schema}.t088 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t090 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t089 x JOIN ${schema}.t089 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t091 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t090 x JOIN ${schema}.t090 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t092 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t091 x JOIN ${schema}.t091 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t093 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t092 x JOIN ${schema}.t092 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t094 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t093 x JOIN ${schema}.t093 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t095 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t094 x JOIN ${schema}.t094 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t096 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t095 x JOIN ${schema}.t095 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t097 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t096 x JOIN ${schema}.t096 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t098 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t097 x JOIN ${schema}.t097 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t099 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t098 x JOIN ${schema}.t098 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t100 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t099 x JOIN ${schema}.t099 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t101 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t100 x JOIN ${schema}.t100 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t102 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t101 x JOIN ${schema}.t101 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t103 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t102 x JOIN ${schema}.t102 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t104 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t103 x JOIN ${schema}.t103 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t105 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t104 x JOIN ${schema}.t104 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t106 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t105 x JOIN ${schema}.t105 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t107 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t106 x JOIN ${schema}.t106 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t108 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t107 x JOIN ${schema}.t107 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t109 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t108 x JOIN ${schema}.t108 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t110 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t109 x JOIN ${schema}.t109 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t111 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t110 x JOIN ${schema}.t110 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t112 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t111 x JOIN ${schema}.t111 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t113 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t112 x JOIN ${schema}.t112 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t114 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t113 x JOIN ${schema}.t113 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t115 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t114 x JOIN ${schema}.t114 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t116 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t115 x JOIN ${schema}.t115 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t117 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t116 x JOIN ${schema}.t116 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t118 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t117 x JOIN ${schema}.t117 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t119 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t118 x JOIN ${schema}.t118 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t120 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t119 x JOIN ${schema}.t119 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t121 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t120 x JOIN ${schema}.t120 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t122 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t121 x JOIN ${schema}.t121 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t123 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t122 x JOIN ${schema}.t122 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t124 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t123 x JOIN ${schema}.t123 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t125 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t124 x JOIN ${schema}.t124 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t126 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t125 x JOIN ${schema}.t125 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t127 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t126 x JOIN ${schema}.t126 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t128 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t127 x JOIN ${schema}.t127 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t129 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t128 x JOIN ${schema}.t128 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t130 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t129 x JOIN ${schema}.t129 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t131 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t130 x JOIN ${schema}.t130 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t132 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t131 x JOIN ${schema}.t131 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t133 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t132 x JOIN ${schema}.t132 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t134 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t133 x JOIN ${schema}.t133 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t135 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t134 x JOIN ${schema}.t134 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t136 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t135 x JOIN ${schema}.t135 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t137 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t136 x JOIN ${schema}.t136 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t138 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t137 x JOIN ${schema}.t137 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t139 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t138 x JOIN ${schema}.t138 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t140 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t139 x JOIN ${schema}.t139 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t141 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t140 x JOIN ${schema}.t140 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t142 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t141 x JOIN ${schema}.t141 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t143 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t142 x JOIN ${schema}.t142 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t144 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t143 x JOIN ${schema}.t143 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t145 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t144 x JOIN ${schema}.t144 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t146 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t145 x JOIN ${schema}.t145 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t147 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t146 x JOIN ${schema}.t146 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t148 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t147 x JOIN ${schema}.t147 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t149 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t148 x JOIN ${schema}.t148 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t150 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t149 x JOIN ${schema}.t149 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t151 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t150 x JOIN ${schema}.t150 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t152 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t151 x JOIN ${schema}.t151 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t153 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t152 x JOIN ${schema}.t152 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t154 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t153 x JOIN ${schema}.t153 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t155 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t154 x JOIN ${schema}.t154 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t156 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t155 x JOIN ${schema}.t155 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t157 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t156 x JOIN ${schema}.t156 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t158 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t157 x JOIN ${schema}.t157 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t159 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t158 x JOIN ${schema}.t158 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t160 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t159 x JOIN ${schema}.t159 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t161 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t160 x JOIN ${schema}.t160 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t162 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t161 x JOIN ${schema}.t161 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t163 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t162 x JOIN ${schema}.t162 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t164 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t163 x JOIN ${schema}.t163 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t165 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t164 x JOIN ${schema}.t164 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t166 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t165 x JOIN ${schema}.t165 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t167 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t166 x JOIN ${schema}.t166 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t168 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t167 x JOIN ${schema}.t167 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t169 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t168 x JOIN ${schema}.t168 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t170 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t169 x JOIN ${schema}.t169 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t171 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t170 x JOIN ${schema}.t170 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t172 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t171 x JOIN ${schema}.t171 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t173 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t172 x JOIN ${schema}.t172 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t174 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t173 x JOIN ${schema}.t173 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t175 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t174 x JOIN ${schema}.t174 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t176 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t175 x JOIN ${schema}.t175 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t177 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t176 x JOIN ${schema}.t176 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t178 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t177 x JOIN ${schema}.t177 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t179 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t178 x JOIN ${schema}.t178 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t180 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t179 x JOIN ${schema}.t179 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t181 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t180 x JOIN ${schema}.t180 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t182 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t181 x JOIN ${schema}.t181 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t183 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t182 x JOIN ${schema}.t182 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t184 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t183 x JOIN ${schema}.t183 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t185 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t184 x JOIN ${schema}.t184 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t186 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t185 x JOIN ${schema}.t185 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t187 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t186 x JOIN ${schema}.t186 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t188 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t187 x JOIN ${schema}.t187 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t189 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t188 x JOIN ${schema}.t188 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t190 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t189 x JOIN ${schema}.t189 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t191 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t190 x JOIN ${schema}.t190 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t192 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t191 x JOIN ${schema}.t191 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t193 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t192 x JOIN ${schema}.t192 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t194 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t193 x JOIN ${schema}.t193 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t195 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t194 x JOIN ${schema}.t194 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t196 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t195 x JOIN ${schema}.t195 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t197 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t196 x JOIN ${schema}.t196 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t198 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t197 x JOIN ${schema}.t197 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t199 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t198 x JOIN ${schema}.t198 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t200 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t199 x JOIN ${schema}.t199 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t201 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t200 x JOIN ${schema}.t200 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t202 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t201 x JOIN ${schema}.t201 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t203 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t202 x JOIN ${schema}.t202 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t204 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t203 x JOIN ${schema}.t203 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t205 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t204 x JOIN ${schema}.t204 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t206 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t205 x JOIN ${schema}.t205 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t207 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t206 x JOIN ${schema}.t206 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t208 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t207 x JOIN ${schema}.t207 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t209 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t208 x JOIN ${schema}.t208 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t210 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t209 x JOIN ${schema}.t209 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t211 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t210 x JOIN ${schema}.t210 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t212 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t211 x JOIN ${schema}.t211 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t213 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t212 x JOIN ${schema}.t212 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t214 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t213 x JOIN ${schema}.t213 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t215 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t214 x JOIN ${schema}.t214 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t216 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t215 x JOIN ${schema}.t215 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t217 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t216 x JOIN ${schema}.t216 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t218 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t217 x JOIN ${schema}.t217 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t219 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t218 x JOIN ${schema}.t218 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t220 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t219 x JOIN ${schema}.t219 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t221 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t220 x JOIN ${schema}.t220 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t222 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t221 x JOIN ${schema}.t221 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t223 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t222 x JOIN ${schema}.t222 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t224 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t223 x JOIN ${schema}.t223 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t225 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t224 x JOIN ${schema}.t224 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t226 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t225 x JOIN ${schema}.t225 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t227 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t226 x JOIN ${schema}.t226 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t228 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t227 x JOIN ${schema}.t227 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t229 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t228 x JOIN ${schema}.t228 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t230 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t229 x JOIN ${schema}.t229 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t231 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t230 x JOIN ${schema}.t230 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t232 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t231 x JOIN ${schema}.t231 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t233 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t232 x JOIN ${schema}.t232 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t234 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t233 x JOIN ${schema}.t233 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t235 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t234 x JOIN ${schema}.t234 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t236 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t235 x JOIN ${schema}.t235 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t237 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t236 x JOIN ${schema}.t236 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t238 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t237 x JOIN ${schema}.t237 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t239 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t238 x JOIN ${schema}.t238 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t240 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t239 x JOIN ${schema}.t239 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t241 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t240 x JOIN ${schema}.t240 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t242 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t241 x JOIN ${schema}.t241 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t243 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t242 x JOIN ${schema}.t242 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t244 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t243 x JOIN ${schema}.t243 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t245 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t244 x JOIN ${schema}.t244 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t246 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t245 x JOIN ${schema}.t245 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t247 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t246 x JOIN ${schema}.t246 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t248 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t247 x JOIN ${schema}.t247 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t249 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t248 x JOIN ${schema}.t248 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t250 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t249 x JOIN ${schema}.t249 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t251 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t250 x JOIN ${schema}.t250 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t252 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t251 x JOIN ${schema}.t251 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t253 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t252 x JOIN ${schema}.t252 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t254 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t253 x JOIN ${schema}.t253 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t255 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t254 x JOIN ${schema}.t254 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t256 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t255 x JOIN ${schema}.t255 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t257 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t256 x JOIN ${schema}.t256 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t258 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t257 x JOIN ${schema}.t257 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t259 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t258 x JOIN ${schema}.t258 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t260 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t259 x JOIN ${schema}.t259 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t261 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t260 x JOIN ${schema}.t260 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t262 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t261 x JOIN ${schema}.t261 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t263 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t262 x JOIN ${schema}.t262 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t264 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t263 x JOIN ${schema}.t263 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t265 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t264 x JOIN ${schema}.t264 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t266 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t265 x JOIN ${schema}.t265 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t267 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t266 x JOIN ${schema}.t266 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t268 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t267 x JOIN ${schema}.t267 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t269 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t268 x JOIN ${schema}.t268 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t270 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t269 x JOIN ${schema}.t269 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t271 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t270 x JOIN ${schema}.t270 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t272 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t271 x JOIN ${schema}.t271 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t273 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t272 x JOIN ${schema}.t272 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t274 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t273 x JOIN ${schema}.t273 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t275 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t274 x JOIN ${schema}.t274 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t276 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t275 x JOIN ${schema}.t275 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t277 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t276 x JOIN ${schema}.t276 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t278 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t277 x JOIN ${schema}.t277 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t279 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t278 x JOIN ${schema}.t278 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t280 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t279 x JOIN ${schema}.t279 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t281 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t280 x JOIN ${schema}.t280 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t282 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t281 x JOIN ${schema}.t281 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t283 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t282 x JOIN ${schema}.t282 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t284 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t283 x JOIN ${schema}.t283 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t285 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t284 x JOIN ${schema}.t284 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t286 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t285 x JOIN ${schema}.t285 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t287 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t286 x JOIN ${schema}.t286 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t288 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t287 x JOIN ${schema}.t287 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t289 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t288 x JOIN ${schema}.t288 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t290 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t289 x JOIN ${schema}.t289 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t291 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t290 x JOIN ${schema}.t290 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t292 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t291 x JOIN ${schema}.t291 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t293 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t292 x JOIN ${schema}.t292 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t294 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t293 x JOIN ${schema}.t293 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t295 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t294 x JOIN ${schema}.t294 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t296 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t295 x JOIN ${schema}.t295 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t297 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t296 x JOIN ${schema}.t296 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t298 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t297 x JOIN ${schema}.t297 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t299 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t298 x JOIN ${schema}.t298 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t300 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t299 x JOIN ${schema}.t299 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t301 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t300 x JOIN ${schema}.t300 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t302 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t301 x JOIN ${schema}.t301 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t303 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t302 x JOIN ${schema}.t302 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t304 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t303 x JOIN ${schema}.t303 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t305 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t304 x JOIN ${schema}.t304 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t306 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t305 x JOIN ${schema}.t305 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t307 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t306 x JOIN ${schema}.t306 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t308 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t307 x JOIN ${schema}.t307 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t309 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t308 x JOIN ${schema}.t308 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t310 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t309 x JOIN ${schema}.t309 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t311 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t310 x JOIN ${schema}.t310 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t312 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t311 x JOIN ${schema}.t311 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t313 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t312 x JOIN ${schema}.t312 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t314 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t313 x JOIN ${schema}.t313 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t315 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t314 x JOIN ${schema}.t314 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t316 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t315 x JOIN ${schema}.t315 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t317 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t316 x JOIN ${schema}.t316 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t318 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t317 x JOIN ${schema}.t317 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t319 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t318 x JOIN ${schema}.t318 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t320 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t319 x JOIN ${schema}.t319 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t321 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t320 x JOIN ${schema}.t320 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t322 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t321 x JOIN ${schema}.t321 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t323 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t322 x JOIN ${schema}.t322 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t324 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t323 x JOIN ${schema}.t323 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t325 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t324 x JOIN ${schema}.t324 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t326 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t325 x JOIN ${schema}.t325 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t327 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t326 x JOIN ${schema}.t326 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t328 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t327 x JOIN ${schema}.t327 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t329 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t328 x JOIN ${schema}.t328 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t330 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t329 x JOIN ${schema}.t329 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t331 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t330 x JOIN ${schema}.t330 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t332 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t331 x JOIN ${schema}.t331 y ON x.id = y.id WHERE x.dt = '${dt}'
+
+INSERT OVERWRITE TABLE ${schema}.t333 PARTITION (dt='${dt}')
+SELECT x.y, x.z FROM ${schema}.t332 x JOIN ${schema}.t332 y ON x.id = y.id WHERE x.dt = '${dt}'
+

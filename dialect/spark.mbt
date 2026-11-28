@@ -12,7 +12,7 @@ pub struct SparkDialect {}
 
 ///|
 pub fn SparkDialect::SparkDialect() -> SparkDialect {
-  SparkDialect::{}
+  SparkDialect::{ }
 }
 
 ///|
@@ -21,10 +21,10 @@ pub impl Dialect for SparkDialect with fn name(_) {
 }
 
 ///|
-pub impl Dialect for SparkDialect with fn escape_ident(_, id: String) {
+pub impl Dialect for SparkDialect with fn escape_ident(_, id : String) {
   let sb = StringBuilder()
   sb.write_stringview("`")
-  let mut rest: StringView = id
+  let mut rest : StringView = id
   while rest.length() > 0 {
     match rest.find("`") {
       None => {
@@ -43,6 +43,6 @@ pub impl Dialect for SparkDialect with fn escape_ident(_, id: String) {
 }
 
 ///|
-pub impl Dialect for SparkDialect with fn transform_statement(_, stmt: String) {
+pub impl Dialect for SparkDialect with fn transform_statement(_, stmt : String) {
   stmt
 }

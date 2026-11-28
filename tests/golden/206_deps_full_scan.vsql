@@ -1,0 +1,3 @@
+--@var dt 2026-11-28
+INSERT OVERWRITE TABLE dwh.fs1 PARTITION (dt='${dt}')
+SELECT x FROM dwh.fs1_src;

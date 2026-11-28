@@ -1,0 +1,5 @@
+S1: read dwh.ct1_src
+S1: write dwh.ct1
+S1 -> dwh.ct1_src [read]
+S1 -> dwh.ct1 [write]
+

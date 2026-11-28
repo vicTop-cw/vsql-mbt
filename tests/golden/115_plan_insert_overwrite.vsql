@@ -1,0 +1,3 @@
+--@var dt 2026-11-28
+INSERT OVERWRITE TABLE dwh.ow1
+SELECT x FROM dwh.ow1_src WHERE dt = '${dt}';

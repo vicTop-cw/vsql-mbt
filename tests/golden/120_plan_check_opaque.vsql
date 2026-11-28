@@ -1,0 +1,2 @@
+--@check something weird here
+SELECT x FROM dwh.op1 WHERE dt = '2026-11-28';

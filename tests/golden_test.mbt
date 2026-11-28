@@ -5,27 +5,22 @@
 // PLAN.md §4: 逐字节比对（除空白规范化）.
 
 ///|
-fn read_golden(p: String) -> String {
+fn read_golden(p : String) -> String {
   @xfs.read_file_to_string(p) catch {
     _ => abort("cannot read golden file: " + p)
   }
 }
 
 ///|
-fn next_ws_pos(s: StringView) -> Option[Int] {
-  let mut best: Option[Int] = None
+fn next_ws_pos(s : StringView) -> Int32? {
+  let mut best : Int32? = None
   for sep in [" ", "\t", "\n", "\r"] {
     match s.find(sep) {
-      Some(p) => {
+      Some(p) =>
         match best {
-          Some(b) => {
-            if p < b {
-              best = Some(p)
-            }
-          }
+          Some(b) => if p < b { best = Some(p) }
           None => best = Some(p)
         }
-      }
       None => ()
     }
   }
@@ -33,10 +28,10 @@ fn next_ws_pos(s: StringView) -> Option[Int] {
 }
 
 ///|
-fn normalize_ws(s: String) -> String {
+fn normalize_ws(s : String) -> String {
   let out = StringBuilder()
   let mut cur = StringBuilder()
-  let mut rest: StringView = s
+  let mut rest : StringView = s
   let mut first_tok = true
   while rest.length() > 0 {
     match next_ws_pos(rest) {
@@ -70,24 +65,30 @@ fn normalize_ws(s: String) -> String {
 }
 
 ///|
-fn run_golden(case_name: String) -> Unit {
+fn run_golden(case_name : String) -> Unit {
   let base = "tests/golden/" + case_name
   let input = read_golden(base + ".vsql")
   let expected = read_golden(base + ".sql")
-  let resolve = fn(path: String) {
-    Ok(read_golden("tests/golden/" + path))
-  }
+  let resolve = fn(path : String) { Ok(read_golden("tests/golden/" + path)) }
   match @core.scan(input) {
-    Err(e) => abort("scan failed for \{case_name}: [\{e.code}] line \{e.line}: \{e.message}")
+    Err(e) =>
+      abort(
+        "scan failed for \{case_name}: [\{e.code}] line \{e.line}: \{e.message}",
+      )
     Ok(doc) => {
       let dialect = @dialect.SparkDialect() as &@dialect.Dialect
       match @emit.emit_sql(doc, dialect, resolve) {
-        Err(e) => abort("emit failed for \{case_name}: [\{e.code}] line \{e.line}: \{e.message}")
+        Err(e) =>
+          abort(
+            "emit failed for \{case_name}: [\{e.code}] line \{e.line}: \{e.message}",
+          )
         Ok(r) => {
           let actual = normalize_ws(r.sql)
           let want = normalize_ws(expected)
           if actual != want {
-            abort("golden mismatch for \{case_name}:\n  actual:   \{actual}\n  expected: \{want}")
+            abort(
+              "golden mismatch for \{case_name}:\n  actual:   \{actual}\n  expected: \{want}",
+            )
           }
         }
       }
@@ -96,43 +97,71 @@ fn run_golden(case_name: String) -> Unit {
 }
 
 ///|
-test "golden 01 passthrough" { run_golden("01_passthrough") }
+test "golden 01 passthrough" {
+  run_golden("01_passthrough")
+}
 
 ///|
-test "golden 02 var basic" { run_golden("02_var_basic") }
+test "golden 02 var basic" {
+  run_golden("02_var_basic")
+}
 
 ///|
-test "golden 03 var multiple" { run_golden("03_var_multiple") }
+test "golden 03 var multiple" {
+  run_golden("03_var_multiple")
+}
 
 ///|
-test "golden 04 var identifier" { run_golden("04_var_identifier") }
+test "golden 04 var identifier" {
+  run_golden("04_var_identifier")
+}
 
 ///|
-test "golden 05 check passthrough" { run_golden("05_check_passthrough") }
+test "golden 05 check passthrough" {
+  run_golden("05_check_passthrough")
+}
 
 ///|
-test "golden 06 save consumed" { run_golden("06_save_consumed") }
+test "golden 06 save consumed" {
+  run_golden("06_save_consumed")
+}
 
 ///|
-test "golden 07 sql inline" { run_golden("07_sql_inline") }
+test "golden 07 sql inline" {
+  run_golden("07_sql_inline")
+}
 
 ///|
-test "golden 08 fragment vars" { run_golden("08_fragment_vars") }
+test "golden 08 fragment vars" {
+  run_golden("08_fragment_vars")
+}
 
 ///|
-test "golden 09 unknown annotation" { run_golden("09_unknown_annotation") }
+test "golden 09 unknown annotation" {
+  run_golden("09_unknown_annotation")
+}
 
 ///|
-test "golden 10 comments preserved" { run_golden("10_comments_preserved") }
+test "golden 10 comments preserved" {
+  run_golden("10_comments_preserved")
+}
 
 ///|
-test "golden 11 indented annotations" { run_golden("11_indented_annotations") }
+test "golden 11 indented annotations" {
+  run_golden("11_indented_annotations")
+}
 
 ///|
-test "golden 12 var multiword" { run_golden("12_var_multiword") }
+test "golden 12 var multiword" {
+  run_golden("12_var_multiword")
+}
 
 ///|
-test "golden 13 dollar literal" { run_golden("13_dollar_literal") }
+test "golden 13 dollar literal" {
+  run_golden("13_dollar_literal")
+}
 
 ///|
-test "golden 14 blank lines" { run_golden("14_blank_lines") }
+test "golden 14 blank lines" {
+  run_golden("14_blank_lines")
+}

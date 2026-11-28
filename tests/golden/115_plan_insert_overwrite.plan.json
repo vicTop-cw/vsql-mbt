@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "template": "tests/golden/115_plan_insert_overwrite.vsql",
+  "vars": [
+    {
+      "name": "dt",
+      "value": "2026-11-28",
+      "line": 1
+    }
+  ],
+  "loops": [],
+  "checks": [],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "dwh.ow1_src",
+          "line": 2
+        },
+        {
+          "kind": "write",
+          "table": "dwh.ow1",
+          "line": 1
+        }
+      ],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "INSERT OVERWRITE TABLE dwh.ow1\nSELECT x FROM dwh.ow1_src WHERE dt = '2026-11-28';"
+    }
+  ],
+  "saves": []
+}
+

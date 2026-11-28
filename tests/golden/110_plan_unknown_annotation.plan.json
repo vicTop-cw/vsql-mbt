@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "template": "tests/golden/110_plan_unknown_annotation.vsql",
+  "vars": [
+    {
+      "name": "dt",
+      "value": "2026-11-28",
+      "line": 2
+    }
+  ],
+  "loops": [],
+  "checks": [],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "dwh.u1",
+          "line": 2
+        }
+      ],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "--@note this is unknown\nSELECT x FROM dwh.u1 WHERE dt = '2026-11-28';"
+    }
+  ],
+  "saves": []
+}
+

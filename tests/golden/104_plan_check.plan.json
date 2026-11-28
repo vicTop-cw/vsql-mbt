@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "template": "tests/golden/104_plan_check.vsql",
+  "vars": [
+    {
+      "name": "dt",
+      "value": "2026-11-28",
+      "line": 1
+    }
+  ],
+  "loops": [],
+  "checks": [
+    {
+      "rule": "",
+      "target": "rows_loaded",
+      "op": ">",
+      "expected": "0",
+      "spec": "rows_loaded > 0",
+      "line": 2
+    },
+    {
+      "rule": "",
+      "target": "max_dt",
+      "op": ">=",
+      "expected": "2026-01-01",
+      "spec": "max_dt >= 2026-01-01",
+      "line": 3
+    }
+  ],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "dwh.k1",
+          "line": 3
+        }
+      ],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "--@check rows_loaded > 0\n--@check max_dt >= 2026-01-01\nSELECT x FROM dwh.k1 WHERE dt = '2026-11-28';"
+    }
+  ],
+  "saves": []
+}
+
