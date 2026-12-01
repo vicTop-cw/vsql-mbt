@@ -304,3 +304,83 @@ test "segment model: --@after attaches to the next segment and stacks (W6)" {
     }
   }
 }
+
+// ── 边界审视叶（T0.2.3）：解析层输入域四问 ──
+//
+//   空输入   -> 用例 1/2（空文件；空段表与无名段查询）
+//   极值     -> 用例 3/4（50 项段号列表；超长段名）
+//   非法输入 -> 用例 5/6（`#0`/`#01` -> E_AFTER_SEG；`#a b`/`#[]` -> E_AFTER_SYNTAX）
+//   资源极限 -> 声明不适用（线性扫描，无递归/无分配放大；段表与输入行数同阶）
+
+///|
+test "boundary: empty document has no segments (W6)" {
+  match @core.scan("") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.doc_segs.length(), 0)
+      assert_eq(doc.afters.length(), 0)
+      assert_true(doc.seg_idx_of_name("") is None)
+    }
+  }
+}
+
+///|
+/// 悬挂 `--@after`（其后没有段可吸附）：当前行为 = 保留在 `doc.afters`、
+/// 不产生段。**登记为待裁定**：是否要补 `W_DANGLING_AFTER` 告警。
+test "boundary: dangling --@after keeps the entry, creates no segment (W6)" {
+  match @core.scan("--@after a.vsql\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.afters.length(), 1)
+      assert_eq(doc.doc_segs.length(), 0)
+    }
+  }
+}
+
+///|
+test "boundary: 50-element segment list (W6)" {
+  let mut list = ""
+  let mut i = 1
+  while i <= 50 {
+    if i > 1 {
+      list = list + ","
+    }
+    list = list + i.to_string()
+    i = i + 1
+  }
+  match @core.scan("--@after big.vsql#[" + list + "]\nSELECT 1;\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.afters[0].segs.length(), 50)
+      assert_eq(doc.afters[0].segs[49], "50")
+    }
+  }
+}
+
+///|
+test "boundary: long segment name (W6)" {
+  let mut name = ""
+  let mut i = 0
+  while i < 100 {
+    name = name + "a"
+    i = i + 1
+  }
+  match @core.scan("--@after d.vsql#" + name + "\nSELECT 1;\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => assert_eq(doc.afters[0].segs[0].length(), 100)
+  }
+}
+
+///|
+test "boundary: segment number must be >= 1 without leading zero (W6)" {
+  assert_true(@core.scan("--@after a.vsql#0\nSELECT 1;\n") is Err(_))
+  assert_true(@core.scan("--@after a.vsql#01\nSELECT 1;\n") is Err(_))
+  assert_true(@core.scan("--@after a.vsql#[-1]\nSELECT 1;\n") is Err(_))
+}
+
+///|
+test "boundary: malformed segment refs are rejected (W6)" {
+  assert_true(@core.scan("--@after a.vsql#a b\nSELECT 1;\n") is Err(_))
+  assert_true(@core.scan("--@after a.vsql#[]\nSELECT 1;\n") is Err(_))
+  assert_true(@core.scan("--@after a.vsql#[1,#2]\nSELECT 1;\n") is Err(_))
+}

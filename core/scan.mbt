@@ -212,6 +212,80 @@ fn split_comma(s : String) -> Array[String] {
 }
 
 ///|
+/// True for a 1-based segment number: digits only, no leading zero, not "0".
+/// (`--@after file#0` / `#01` are rejected as `E_AFTER_SEG`.)
+fn is_seq_num(s : String) -> Bool {
+  if s.is_empty() || (s[0] == 0x30 && s.length() > 1) {
+    return false
+  }
+  for i = 0; i < s.length(); i = i + 1 {
+    if s[i] < 0x30 || s[i] > 0x39 {
+      return false
+    }
+  }
+  s != "0"
+}
+
+///|
+/// Validates one segment reference (`N` or `<name>`) from `--@after`.
+///
+/// Returns `Ok(true)` when the ref is a segment number, `Ok(false)` for a
+/// name ref; `E_AFTER_SEG` for a malformed number (`0`, `01`);
+/// `E_AFTER_SYNTAX` for a name containing a space, bracket or `#`.
+fn check_seg_ref(
+  item : String,
+  line_no : Int32,
+  t : String,
+) -> Result[Bool, VsqlError] {
+  if item.is_empty() {
+    return Err(
+      VsqlError(
+        "E_AFTER_SYNTAX",
+        line_no,
+        "--@after has an empty segment ref: " + t,
+      ),
+    )
+  }
+  let has_bad = item.find(" ") is Some(_) ||
+    item.find("[") is Some(_) ||
+    item.find("]") is Some(_) ||
+    item.find("#") is Some(_)
+  if has_bad {
+    return Err(
+      VsqlError(
+        "E_AFTER_SYNTAX",
+        line_no,
+        "--@after segment ref is malformed: " + item,
+      ),
+    )
+  }
+  if item[0] == 0x2D || item[0] == 0x2B {
+    return Err(
+      VsqlError(
+        "E_AFTER_SEG",
+        line_no,
+        "--@after segment number must be >= 1 (sign not allowed): " + item,
+      ),
+    )
+  }
+  // digits-only (or leading zero) => must be a 1-based segment number
+  let starts_digit = item[0] >= 0x30 && item[0] <= 0x39
+  if starts_digit {
+    if is_seq_num(item) {
+      return Ok(true)
+    }
+    return Err(
+      VsqlError(
+        "E_AFTER_SEG",
+        line_no,
+        "--@after segment number must be >= 1 and have no leading zero: " + item,
+      ),
+    )
+  }
+  Ok(false)
+}
+
+///|
 /// Parses one `--@after` annotation into its targets (W6).
 ///
 /// `E_AFTER_SYNTAX` for malformed targets (empty target, dangling `#`,
@@ -297,19 +371,16 @@ fn parse_after(
           let inner = seg_ref[1:seg_ref.length() - 1].to_owned()
           for item in split_comma(inner) {
             let it = item.trim().to_owned()
-            if it.is_empty() {
-              return Err(
-                VsqlError(
-                  "E_AFTER_SYNTAX",
-                  line_no,
-                  "--@after has an empty segment number: " + t,
-                ),
-              )
+            match check_seg_ref(it, line_no, t) {
+              Err(e) => return Err(e)
+              Ok(_) => segs.push(it)
             }
-            segs.push(it)
           }
         } else {
-          segs.push(seg_ref)
+          match check_seg_ref(seg_ref, line_no, t) {
+            Err(e) => return Err(e)
+            Ok(_) => segs.push(seg_ref)
+          }
         }
       }
     }
@@ -350,6 +421,9 @@ fn group_segments(
   let mut body : Array[String] = []
   let mut body_line : Int32 = 0
   let mut body_end : Int32 = 0
+  // A segment only exists when the region carries at least one non-blank
+  // line (an empty / blank file yields zero segments).
+  let mut body_has_text : Bool = false
   let mut i : Int32 = 0
   while i < segs.length() {
     let s = segs[i]
@@ -365,6 +439,9 @@ fn group_segments(
           if body.length() == 0 {
             body_line = line
           }
+          if !t.trim().is_empty() {
+            body_has_text = true
+          }
           body.push(t)
           body_end = line
         }
@@ -374,7 +451,7 @@ fn group_segments(
       continue
     }
     // flush the accumulated sql segment
-    if body.length() > 0 {
+    if body_has_text {
       out.push(
         DocSeg(
           out.length() + 1,
@@ -387,7 +464,10 @@ fn group_segments(
         ),
       )
       pending = []
+    }
+    if body.length() > 0 {
       body = []
+      body_has_text = false
     }
     match s {
       After(_, line, _) =>
@@ -429,7 +509,7 @@ fn group_segments(
     }
     i = i + 1
   }
-  if body.length() > 0 {
+  if body_has_text {
     out.push(
       DocSeg(
         out.length() + 1,
