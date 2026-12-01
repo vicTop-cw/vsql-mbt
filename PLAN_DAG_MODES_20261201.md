@@ -163,7 +163,7 @@ seg_idx：按「非 @var」的段顺序从 1 计（语句段、block 段、loop 
 | `E_VAR_DUP` / `E_VAR_POS` / `E_VAR_UNCLOSED` | error | `@var` 重复 / 不在顶部 / 块未闭合 |
 | `E_LOOP_NESTED` / `E_LOOP_UNCLOSED` / `E_LOOP_PARAM` | error | 嵌套 / 未闭合 / 头部未知参数 |
 | `E_LOOP_LIMIT` | error | `mode=dynamic` 实例数 > 5000（静态展开 >100 不报错，自动降级 dynamic，见 §2.2） |
-| `E_BLOCK_NAME` / `E_BLOCK_NESTED` / `E_BLOCK_LOOP` / `E_BLOCK_UNCLOSED` | error | block 缺名 / 嵌套 / 含 loop / 未闭合 |
+| `E_BLOCK_NAME` / `E_BLOCK_SYNTAX` / `E_BLOCK_NESTED` / `E_BLOCK_LOOP` / `E_BLOCK_IN_LOOP` / `E_BLOCK_UNCLOSED` / `E_BLOCK_UNMATCHED` | error | block 缺名 / 头部缺 `{` / 嵌套 / 体内含 loop / 位于 loop 体内 / 未闭合 / `--}` 无匹配（T0r2.1 落地时补齐后三者） |
 | `E_DANGLING_MODIFIER` | error | 文件/块尾只有修饰符没有 SQL |
 | `E_SAVE_NO_WRITE` | error | `@save` 修饰 block 但块内无写表语句 |
 | `E_SQL_DUP` | error | `@sql` 名文件内重复 |

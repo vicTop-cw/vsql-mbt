@@ -122,6 +122,10 @@ pub enum Segment {
   Raw(String, Int32)
   /// `--@after <spec>` (W6): file-level dependency annotation.
   After(String, Int32, String)
+  /// `--@block <name> {` (W6): start of an atomic multi-statement block.
+  BlockStart(String, Int32, String)
+  /// `--}` (W6): the unified block terminator (closes `@block` / `@loop`).
+  BlockEnd(String, Int32)
 }
 
 ///|

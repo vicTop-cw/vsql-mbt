@@ -414,3 +414,114 @@ test "ruling: stmts counts only top-level semicolons (W6)" {
     Ok(doc) => assert_eq(doc.doc_segs[0].stmts, 3)
   }
 }
+
+// ── T0r2.1：块扫描（`--@block … --}`）与统一终结符 `--}` ──
+
+///|
+test "block: @block is one atomic segment with its own name (W6)" {
+  match @core.scan("--@block prep {\nSET a=1;\nSET b=2;\n--}\nSELECT 1;\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.doc_segs.length(), 2)
+      assert_eq(doc.doc_segs[0].kind, "block")
+      assert_eq(doc.doc_segs[0].name, "prep")
+      assert_eq(doc.doc_segs[0].stmts, 2)
+      assert_eq(doc.doc_segs[0].line, 1)
+      assert_eq(doc.doc_segs[0].end_line, 4)
+      assert_eq(doc.doc_segs[1].kind, "sql")
+      assert_eq(doc.doc_segs[1].idx, 2)
+      match doc.seg_idx_of_name("prep") {
+        Some(n) => assert_eq(n, 1)
+        None => abort("expected block name to address segment 1")
+      }
+    }
+  }
+}
+
+///|
+test "block: inline form on one line (W6)" {
+  match @core.scan("--@block prep { SET a=1; SET b=2; --}\nSELECT 1;\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.doc_segs.length(), 2)
+      assert_eq(doc.doc_segs[0].kind, "block")
+      assert_eq(doc.doc_segs[0].name, "prep")
+      assert_eq(doc.doc_segs[0].stmts, 2)
+      assert_eq(doc.doc_segs[0].line, 1)
+      assert_eq(doc.doc_segs[0].end_line, 1)
+    }
+  }
+}
+
+///|
+test "block: a loop may be closed by the unified --} (W6)" {
+  match @core.scan("--@loop i in 1..2 {\nSELECT 1;\n--}\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.doc_segs.length(), 1)
+      assert_eq(doc.doc_segs[0].kind, "loop")
+      assert_eq(doc.doc_segs[0].name, "i")
+      assert_eq(doc.loops.length(), 1)
+      assert_eq(doc.loops[0].end_line, 3)
+    }
+  }
+}
+
+///|
+test "block: --@endloop still closes a loop (backward compatible)" {
+  match @core.scan("--@loop i in 1..2\nSELECT 1;\n--@endloop\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.doc_segs.length(), 1)
+      assert_eq(doc.doc_segs[0].kind, "loop")
+      assert_eq(doc.loops[0].end_line, 3)
+    }
+  }
+}
+
+///|
+/// 边界（T0r2.1.3）：空块体 ⇒ stmts 0；块仍是原子段。
+test "block boundary: empty body counts zero statements (W6)" {
+  match @core.scan("--@block prep {\n--}\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.doc_segs.length(), 1)
+      assert_eq(doc.doc_segs[0].kind, "block")
+      assert_eq(doc.doc_segs[0].stmts, 0)
+      assert_eq(doc.doc_segs[0].line, 1)
+      assert_eq(doc.doc_segs[0].end_line, 2)
+    }
+  }
+}
+
+///|
+/// 边界（T0r2.1.3）：长块体（1000 条语句）——单遍扫描，无长度上限。
+test "block boundary: long body (1000 statements) (W6)" {
+  let mut body = ""
+  let mut k = 0
+  while k < 1000 {
+    body = body + "SELECT " + k.to_string() + ";\n"
+    k = k + 1
+  }
+  match @core.scan("--@block big {\n" + body + "--}\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => assert_eq(doc.doc_segs[0].stmts, 1000)
+  }
+}
+
+///|
+test "block: malformed / nested / misplaced blocks are rejected (W6)" {
+  assert_true(@core.scan("--@block {\nSELECT 1;\n--}\n") is Err(_)) // no name
+  assert_true(@core.scan("--@block 1bad {\nSELECT 1;\n--}\n") is Err(_)) // bad name
+  assert_true(
+    @core.scan("--@block a {\n--@block b {\n--}\n--}\n") is Err(_), // nested
+  )
+  assert_true(
+    @core.scan("--@block a {\n--@loop i in 1..2 {\n--}\n--}\n") is Err(_), // loop in block
+  )
+  assert_true(
+    @core.scan("--@loop i in 1..2 {\n--@block a {\n--}\n--}\n") is Err(_), // block in loop
+  )
+  assert_true(@core.scan("--@block a {\nSELECT 1;\n") is Err(_)) // unclosed
+  assert_true(@core.scan("SELECT 1;\n--}\n") is Err(_)) // stray terminator
+}

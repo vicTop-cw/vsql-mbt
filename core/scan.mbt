@@ -41,13 +41,83 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
   let saves : Array[SaveSpec] = []
   let loops : Array[LoopSpec] = []
   let afters : Array[AfterDep] = []
+  // `--@block` state (single level; nesting is rejected).
+  let mut block_open : Bool = false
+  let mut block_line : Int32 = 0
 
   let mut i : Int32 = 0
   let open_stack : Array[Int32] = []
   for line in lines {
     let line_no : Int32 = i + 1
     let trimmed = line.trim().to_owned()
-    if is_annotation(trimmed, "--@loop") {
+    if is_annotation(trimmed, "--@block") {
+      // W6: atomic multi-statement block `--@block <name> { … --}`.
+      // Rules: name required; no nesting; not inside a loop body; the body
+      // must not contain `--@loop`.
+      let rest = trimmed[8:].trim().to_owned()
+      match rest.find("{") {
+        None =>
+          return Err(
+            VsqlError(
+              "E_BLOCK_SYNTAX", line_no, "--@block requires `<name> { ... --}`",
+            ),
+          )
+        Some(brace) => {
+          let name = rest[0:brace].trim().to_owned()
+          if name.is_empty() {
+            return Err(
+              VsqlError("E_BLOCK_NAME", line_no, "--@block requires a name"),
+            )
+          }
+          if !is_ident(name) {
+            return Err(
+              VsqlError("E_BLOCK_NAME", line_no, "invalid block name: " + name),
+            )
+          }
+          if block_open {
+            return Err(
+              VsqlError(
+                "E_BLOCK_NESTED",
+                line_no,
+                "--@block cannot nest (previous block opened at line " +
+                block_line.to_string() +
+                ")",
+              ),
+            )
+          }
+          if open_stack.length() > 0 {
+            return Err(
+              VsqlError(
+                "E_BLOCK_IN_LOOP", line_no, "--@block is not allowed inside a loop body",
+              ),
+            )
+          }
+          segments.push(BlockStart(name, line_no, line))
+          block_open = true
+          block_line = line_no
+          if trimmed.has_suffix("--}") {
+            // Inline form: `--@block name { stmt; stmt --}`
+            let body = trimmed[brace + 1:trimmed.length() - 3].trim().to_owned()
+            if !body.is_empty() {
+              segments.push(Raw(body, line_no))
+            }
+            segments.push(BlockEnd(line, line_no))
+            block_open = false
+          }
+        }
+      }
+    } else if is_annotation(trimmed, "--@loop") {
+      if block_open {
+        return Err(
+          VsqlError(
+            "E_BLOCK_LOOP",
+            line_no,
+            "--@loop is not allowed inside --@block (opened at line " +
+            block_line.to_string() +
+            ")",
+          ),
+        )
+      }
       let rest = trimmed[7:].trim().to_owned()
       let (name, range) = split_once_str(rest, " in ")
       let (start, end) = split_once_str(range, "..")
@@ -168,10 +238,41 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
       }
       saves.push(SaveSpec(path, line_no))
       segments.push(Save(path, line_no, line))
+    } else if trimmed.has_suffix("--}") {
+      // Unified block terminator (W6): closes the open `--@block`, else the
+      // open `--@loop` (both `--@endloop` and `--}` are accepted for loops).
+      let body = trimmed[0:trimmed.length() - 3].trim().to_owned()
+      if !body.is_empty() {
+        segments.push(Raw(body, line_no))
+      }
+      if block_open {
+        segments.push(BlockEnd(line, line_no))
+        block_open = false
+      } else if open_stack.length() > 0 {
+        let idx : Int32 = open_stack[open_stack.length() - 1]
+        let _ = open_stack.pop()
+        let l = loops[idx]
+        loops[idx] = LoopSpec(l.name, l.start, l.end, l.line, line_no)
+        segments.push(LoopEnd(line, line_no))
+      } else {
+        return Err(
+          VsqlError(
+            "E_BLOCK_UNMATCHED", line_no, "--} has no matching --@block / --@loop",
+          ),
+        )
+      }
     } else {
       segments.push(Raw(line, line_no))
     }
     i = i + 1
+  }
+
+  if block_open {
+    return Err(
+      VsqlError(
+        "E_BLOCK_UNCLOSED", block_line, "--@block opened here is never closed with `--}`",
+      ),
+    )
   }
 
   let doc_segs = group_segments(segments, afters)
@@ -507,7 +608,8 @@ fn group_segments(
       Raw(_, _) => 0
       After(_, _, _) => 1
       LoopStart(_, _, _, _, _) => 2
-      _ => 3
+      BlockStart(_, _, _) => 3
+      _ => 4
     }
     if kind == 0 {
       match s {
@@ -557,6 +659,39 @@ fn group_segments(
         // `--@sql <path>`: fragment include that doubles as the segment name
         // (W6 裁定① 兼任；include 语义不变).
         pending_name = path
+      BlockStart(name, line, _braw) => {
+        // A whole `--@block … --}` region is one atomic segment.
+        let body : Array[String] = []
+        let mut j = i + 1
+        let mut end_line = line
+        let mut next_i = segs.length()
+        while j < segs.length() {
+          match segs[j] {
+            BlockEnd(_r, ln) => {
+              end_line = ln
+              next_i = j + 1
+              j = segs.length()
+            }
+            Raw(t, _ln) => body.push(t)
+            _ => ()
+          }
+          j = j + 1
+        }
+        out.push(
+          DocSeg(
+            out.length() + 1,
+            "block",
+            name,
+            line,
+            end_line,
+            count_top_semis(body),
+            pending,
+          ),
+        )
+        pending = []
+        i = next_i
+        continue
+      }
       LoopStart(name, _st, _en, line, _raw) => {
         let mut j = i + 1
         let mut depth : Int32 = 0
