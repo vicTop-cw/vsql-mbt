@@ -120,6 +120,8 @@ pub enum Segment {
   LoopStart(String, String, String, Int32, String)
   LoopEnd(String, Int32)
   Raw(String, Int32)
+  /// `--@after <spec>` (W6): file-level dependency annotation.
+  After(String, Int32, String)
 }
 
 ///|
@@ -136,6 +138,64 @@ pub struct Document {
   saves : Array[SaveSpec]
   loops : Array[LoopSpec]
   ends_with_newline : Bool
+  afters : Array[AfterDep]
+  doc_segs : Array[DocSeg]
+}
+
+///|
+/// One `--@after` entry (`W6`): the file-level dependency target.
+///
+/// `segs` holds the segment refs of that file: empty = the whole file
+/// (`--@after a.vsql`), otherwise each entry is either a 1-based segment
+/// number (`#2`, `#[1,3,5]` -> `["1","3","5"]`) or a segment name
+/// (`#agg_month`). Resolution against the target file belongs to the
+/// project-level builder (later W6 slice); this layer only parses.
+pub struct AfterDep {
+  file : String
+  segs : Array[String]
+  line : Int32
+  raw : String
+}
+
+///|
+pub fn AfterDep::AfterDep(
+  file : String,
+  segs : Array[String],
+  line : Int32,
+  raw : String,
+) -> AfterDep {
+  { file, segs, line, raw, }
+}
+
+///|
+/// One segment of the v2 node model: a modifier-bound SQL region
+/// (`kind = "sql"`) or a whole `@loop` block (`kind = "loop"`).
+///
+/// `idx` is 1-based and is what `--@after file#N` addresses. `name` is the
+/// segment name (`@loop` name; empty for unnamed SQL regions — display name
+/// then falls back to `file#idx`). `stmts` counts top-level `;` occurrences
+/// in the region body (raw count; string/comment awareness is a later slice).
+pub struct DocSeg {
+  idx : Int32
+  kind : String
+  name : String
+  line : Int32
+  end_line : Int32
+  stmts : Int32
+  afters : Array[AfterDep]
+}
+
+///|
+pub fn DocSeg::DocSeg(
+  idx : Int32,
+  kind : String,
+  name : String,
+  line : Int32,
+  end_line : Int32,
+  stmts : Int32,
+  afters : Array[AfterDep],
+) -> DocSeg {
+  { idx, kind, name, line, end_line, stmts, afters, }
 }
 
 ///|
@@ -147,6 +207,18 @@ pub fn Document::Document(
   saves : Array[SaveSpec],
   loops : Array[LoopSpec],
   ends_with_newline : Bool,
+  afters : Array[AfterDep],
+  doc_segs : Array[DocSeg],
 ) -> Document {
-  { segments, vars, checks, includes, saves, loops, ends_with_newline, }
+  {
+    segments,
+    vars,
+    checks,
+    includes,
+    saves,
+    loops,
+    ends_with_newline,
+    afters,
+    doc_segs,
+  }
 }

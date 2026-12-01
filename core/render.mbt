@@ -27,6 +27,7 @@ pub fn render(
       LoopStart(_, _, _, _, raw) => parts.push(raw)
       LoopEnd(raw, _) => parts.push(raw)
       Check(_, _, raw) => parts.push(raw)
+      After(_, _, raw) => parts.push(raw)
       Sql(path, line, _) =>
         match resolve_fragment(path) {
           Err(msg) =>
@@ -128,6 +129,7 @@ pub fn pass_through_text(doc : Document) -> String {
       Var(_, _, _, _) => ()
       Save(_, _, _) => ()
       Check(_, _, raw) => parts.push(raw)
+      After(_, _, raw) => parts.push(raw)
       LoopStart(_, _, _, _, raw) => parts.push(raw)
       LoopEnd(raw, _) => parts.push(raw)
       Sql(_, _, raw) => parts.push(raw)

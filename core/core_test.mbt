@@ -215,3 +215,92 @@ test "render missing fragment error carries line" {
     }
   }
 }
+
+// ── W6：`--@after` 解析 + 段模型（节点 = 段） ──
+
+///|
+test "--@after parses the four forms (W6)" {
+  match
+    @core.scan(
+      "--@after a.vsql\n--@after b.vsql#2, c.vsql#[1,3,5]\n--@after d.vsql#agg_month\nSELECT 1;\n",
+    ) {
+    Err(e) => abort("unexpected scan error: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.afters.length(), 4)
+      assert_eq(doc.afters[0].file, "a.vsql")
+      assert_eq(doc.afters[0].segs.length(), 0)
+      assert_eq(doc.afters[1].file, "b.vsql")
+      assert_eq(doc.afters[1].segs[0], "2")
+      assert_eq(doc.afters[2].file, "c.vsql")
+      assert_eq(doc.afters[2].segs.length(), 3)
+      assert_eq(doc.afters[2].segs[2], "5")
+      assert_eq(doc.afters[3].file, "d.vsql")
+      assert_eq(doc.afters[3].segs[0], "agg_month")
+    }
+  }
+}
+
+///|
+test "--@after rejects malformed targets (W6)" {
+  assert_true(@core.scan("--@after\nSELECT 1;\n") is Err(_))
+  assert_true(@core.scan("--@after a.vsql#\nSELECT 1;\n") is Err(_))
+  assert_true(@core.scan("--@after #2\nSELECT 1;\n") is Err(_))
+  assert_true(@core.scan("--@after a.vsql#[1,]\nSELECT 1;\n") is Err(_))
+  assert_true(@core.scan("--@after a.vsql > b\nSELECT 1;\n") is Err(_))
+}
+
+///|
+test "--@after rejects outside-project targets (W6)" {
+  assert_true(@core.scan("--@after /abs/x.vsql\nSELECT 1;\n") is Err(_))
+  assert_true(@core.scan("--@after C:\\\\abs\\\\x.vsql\nSELECT 1;\n") is Err(_))
+}
+
+///|
+test "segment model: consecutive body lines form one segment (W6)" {
+  match @core.scan("SELECT 1;\nSELECT 2;\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.doc_segs.length(), 1)
+      assert_eq(doc.doc_segs[0].idx, 1)
+      assert_eq(doc.doc_segs[0].kind, "sql")
+      assert_eq(doc.doc_segs[0].stmts, 2)
+      assert_eq(doc.doc_segs[0].line, 1)
+      assert_eq(doc.doc_segs[0].end_line, 2)
+    }
+  }
+}
+
+///|
+test "segment model: loop block is one atomic segment (W6)" {
+  match
+    @core.scan(
+      "SELECT 0;\n--@loop i in 1..2\nSELECT 1;\n--@endloop\nSELECT 9;\n",
+    ) {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.doc_segs.length(), 3)
+      assert_eq(doc.doc_segs[1].kind, "loop")
+      assert_eq(doc.doc_segs[1].name, "i")
+      assert_eq(doc.doc_segs[1].stmts, 1)
+      assert_eq(doc.doc_segs[2].idx, 3)
+      match doc.seg_idx_of_name("i") {
+        Some(n) => assert_eq(n, 2)
+        None => abort("expected segment 2 to carry the loop name")
+      }
+      assert_true(doc.seg_idx_of_name("nope") is None)
+    }
+  }
+}
+
+///|
+test "segment model: --@after attaches to the next segment and stacks (W6)" {
+  match @core.scan("--@after a.vsql\n--@after b.vsql#2\nSELECT 1;\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.doc_segs.length(), 1)
+      assert_eq(doc.doc_segs[0].afters.length(), 2)
+      assert_eq(doc.doc_segs[0].afters[0].file, "a.vsql")
+      assert_eq(doc.doc_segs[0].afters[1].file, "b.vsql")
+    }
+  }
+}

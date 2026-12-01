@@ -40,6 +40,7 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
   let includes : Array[SqlInclude] = []
   let saves : Array[SaveSpec] = []
   let loops : Array[LoopSpec] = []
+  let afters : Array[AfterDep] = []
 
   let mut i : Int32 = 0
   let open_stack : Array[Int32] = []
@@ -137,6 +138,20 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
       let parsed = parse_check_spec(spec, line_no)
       checks.push(parsed)
       segments.push(Check(spec, line_no, line))
+    } else if is_annotation(trimmed, "--@after") {
+      // W6: file-level dependency. Grammar: `--@after <target>[, <target>]*`
+      // with `target := file | file#N | file#[N,...] | file#<name>`.
+      // Parsing only — resolution against the target file and edge building
+      // happen in the project-level slice.
+      let rest = trimmed[8:].trim().to_owned()
+      match parse_after(rest, line_no, line) {
+        Err(e) => return Err(e)
+        Ok(deps) =>
+          for d in deps {
+            afters.push(d)
+          }
+      }
+      segments.push(After(rest, line_no, line))
     } else if is_annotation(trimmed, "--@sql") {
       let path = trimmed[6:].trim().to_owned()
       if path.is_empty() {
@@ -159,7 +174,287 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
     i = i + 1
   }
 
-  Ok(Document(segments, vars, checks, includes, saves, loops, ends_nl))
+  let doc_segs = group_segments(segments, afters)
+  Ok(
+    Document(
+      segments, vars, checks, includes, saves, loops, ends_nl, afters, doc_segs,
+    ),
+  )
+}
+
+///|
+/// Splits `s` on every **top-level** `,` (commas inside `[...]` belong to a
+/// segment list and are kept; no trimming — callers trim). Required for
+/// `--@after c.vsql#[1,3,5]`.
+fn split_comma(s : String) -> Array[String] {
+  let out : Array[String] = []
+  let mut cur = StringBuilder()
+  let mut depth : Int32 = 0
+  for i = 0; i < s.length(); i = i + 1 {
+    let c = s[i]
+    if c == 0x5B {
+      depth = depth + 1
+      cur.write_stringview(s[i:i + 1])
+    } else if c == 0x5D {
+      if depth > 0 {
+        depth = depth - 1
+      }
+      cur.write_stringview(s[i:i + 1])
+    } else if c == 0x2C && depth == 0 {
+      out.push(cur.to_string())
+      cur = StringBuilder()
+    } else {
+      cur.write_stringview(s[i:i + 1])
+    }
+  }
+  out.push(cur.to_string())
+  out
+}
+
+///|
+/// Parses one `--@after` annotation into its targets (W6).
+///
+/// `E_AFTER_SYNTAX` for malformed targets (empty target, dangling `#`,
+/// empty segment ref, space in the file part); `E_AFTER_OUTSIDE` when the
+/// target is not project-relative (leading `/` / `\` or a drive letter).
+fn parse_after(
+  rest : String,
+  line_no : Int32,
+  raw : String,
+) -> Result[Array[AfterDep], VsqlError] {
+  let out : Array[AfterDep] = []
+  if rest.is_empty() {
+    return Err(
+      VsqlError("E_AFTER_SYNTAX", line_no, "--@after requires a target"),
+    )
+  }
+  for t0 in split_comma(rest) {
+    let t = t0.trim().to_owned()
+    if t.is_empty() {
+      return Err(
+        VsqlError("E_AFTER_SYNTAX", line_no, "--@after has an empty target"),
+      )
+    }
+    let hash = t.find("#")
+    let (file, seg_ref) = match hash {
+      None => (t, "")
+      Some(p) => (t[0:p].trim().to_owned(), t[p + 1:].trim().to_owned())
+    }
+    if file.is_empty() {
+      return Err(
+        VsqlError(
+          "E_AFTER_SYNTAX",
+          line_no,
+          "--@after target needs a file: " + t,
+        ),
+      )
+    }
+    if file[0] == 0x2F ||
+      file[0] == 0x5C ||
+      (file.length() > 1 && file[1] == 0x3A) {
+      return Err(
+        VsqlError(
+          "E_AFTER_OUTSIDE",
+          line_no,
+          "--@after target must be project-relative: " + file,
+        ),
+      )
+    }
+    match file.find(" ") {
+      Some(_) =>
+        return Err(
+          VsqlError(
+            "E_AFTER_SYNTAX",
+            line_no,
+            "--@after file must not contain a space: " + t,
+          ),
+        )
+      None => ()
+    }
+    let segs : Array[String] = []
+    match hash {
+      None => ()
+      Some(_) => {
+        if seg_ref.is_empty() {
+          return Err(
+            VsqlError(
+              "E_AFTER_SYNTAX",
+              line_no,
+              "--@after `#` needs a segment ref: " + t,
+            ),
+          )
+        }
+        if seg_ref[0] == 0x5B {
+          if !seg_ref.has_suffix("]") {
+            return Err(
+              VsqlError(
+                "E_AFTER_SYNTAX",
+                line_no,
+                "--@after segment list must end with `]`: " + t,
+              ),
+            )
+          }
+          let inner = seg_ref[1:seg_ref.length() - 1].to_owned()
+          for item in split_comma(inner) {
+            let it = item.trim().to_owned()
+            if it.is_empty() {
+              return Err(
+                VsqlError(
+                  "E_AFTER_SYNTAX",
+                  line_no,
+                  "--@after has an empty segment number: " + t,
+                ),
+              )
+            }
+            segs.push(it)
+          }
+        } else {
+          segs.push(seg_ref)
+        }
+      }
+    }
+    out.push(AfterDep(file, segs, line_no, raw))
+  }
+  Ok(out)
+}
+
+///|
+/// Counts top-level `;` occurrences across the given lines (W6 raw count;
+/// string/comment awareness is a later slice).
+fn count_semis(lines : Array[String]) -> Int32 {
+  let mut n : Int32 = 0
+  for l in lines {
+    for i = 0; i < l.length(); i = i + 1 {
+      if l[i] == 0x3B {
+        n = n + 1
+      }
+    }
+  }
+  n
+}
+
+///|
+/// Builds the v2 segment list from the line-level segment stream (W6).
+///
+/// Rules: consecutive body lines (`Raw`) form one `sql` segment; a whole
+/// `@loop` … `--@endloop` block is one atomic `loop` segment; `--@after`
+/// entries attach to the **next** segment (stacked entries merge); other
+/// annotations (`@var` / `@check` / `@save` / `@sql` include) are
+/// modifiers and do not create segments themselves.
+fn group_segments(
+  segs : Array[Segment],
+  afters : Array[AfterDep],
+) -> Array[DocSeg] {
+  let out : Array[DocSeg] = []
+  let mut pending : Array[AfterDep] = []
+  let mut body : Array[String] = []
+  let mut body_line : Int32 = 0
+  let mut body_end : Int32 = 0
+  let mut i : Int32 = 0
+  while i < segs.length() {
+    let s = segs[i]
+    let kind = match s {
+      Raw(_, _) => 0
+      After(_, _, _) => 1
+      LoopStart(_, _, _, _, _) => 2
+      _ => 3
+    }
+    if kind == 0 {
+      match s {
+        Raw(t, line) => {
+          if body.length() == 0 {
+            body_line = line
+          }
+          body.push(t)
+          body_end = line
+        }
+        _ => ()
+      }
+      i = i + 1
+      continue
+    }
+    // flush the accumulated sql segment
+    if body.length() > 0 {
+      out.push(
+        DocSeg(
+          out.length() + 1,
+          "sql",
+          "",
+          body_line,
+          body_end,
+          count_semis(body),
+          pending,
+        ),
+      )
+      pending = []
+      body = []
+    }
+    match s {
+      After(_, line, _) =>
+        for a in afters {
+          if a.line == line {
+            pending.push(a)
+          }
+        }
+      LoopStart(name, _st, _en, line, _raw) => {
+        let mut j = i + 1
+        let mut depth : Int32 = 0
+        let mut end_line = line
+        // Index to resume from: just past the matching `--@endloop`
+        // (defaults to EOF when the block is unclosed).
+        let mut next_i = segs.length()
+        while j < segs.length() {
+          match segs[j] {
+            LoopStart(_, _, _, _, _) => depth = depth + 1
+            LoopEnd(_l, ln) =>
+              if depth == 0 {
+                end_line = ln
+                next_i = j + 1
+                j = segs.length()
+              } else {
+                depth = depth - 1
+              }
+            _ => ()
+          }
+          j = j + 1
+        }
+        out.push(
+          DocSeg(out.length() + 1, "loop", name, line, end_line, 1, pending),
+        )
+        pending = []
+        i = next_i
+        continue
+      }
+      _ => ()
+    }
+    i = i + 1
+  }
+  if body.length() > 0 {
+    out.push(
+      DocSeg(
+        out.length() + 1,
+        "sql",
+        "",
+        body_line,
+        body_end,
+        count_semis(body),
+        pending,
+      ),
+    )
+  }
+  out
+}
+
+///|
+/// 1-based index of the first segment carrying `name` (W6; `--@after`
+/// `#<段名>` addressing). `None` when no segment has that name.
+pub fn Document::seg_idx_of_name(self : Document, name : String) -> Int32? {
+  for s in self.doc_segs {
+    if s.name == name && !name.is_empty() {
+      return Some(s.idx)
+    }
+  }
+  None
 }
 
 ///|
