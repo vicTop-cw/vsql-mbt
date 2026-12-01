@@ -8,6 +8,7 @@
 // - W_DANGEROUS          dangerous DDL/DML in the rendered SQL (warning)
 // - W_FULL_TABLE_SCAN    a read statement filters no partition-like column (warning)
 // - W_MISSING_ANNOTATION the document has SQL but no vsql annotations (warning)
+// - W_DANGLING_AFTER     a `--@after` that attaches to no segment (warning)
 //
 // Lint is advisory for W2: the `lint` subcommand exits non-zero only on
 // errors. Pure analysis: no IO, no execution, no dialect.
@@ -63,11 +64,13 @@ pub fn lint(doc : @core.Document, rendered : String) -> LintReport {
   let f3 = dangerous_findings(rendered)
   let f4 = full_scan_findings(rendered)
   let f5 = missing_annotation_findings(doc, rendered)
+  let f6 = dangling_after_findings(doc)
   append_all(findings, f1)
   append_all(findings, f2)
   append_all(findings, f3)
   append_all(findings, f4)
   append_all(findings, f5)
+  append_all(findings, f6)
   let mut errors : Int32 = 0
   let mut warnings : Int32 = 0
   for f in findings {
@@ -78,6 +81,36 @@ pub fn lint(doc : @core.Document, rendered : String) -> LintReport {
     }
   }
   LintReport(findings, errors, warnings)
+}
+
+///|
+/// `--@after` entries that never attached to a segment (W6 裁定②): the
+/// annotation sits after the last segment, or the file has no segment at all.
+/// Dangling entries stay on `doc.afters`, so the graph builder would silently
+/// ignore them — hence this warning.
+fn dangling_after_findings(doc : @core.Document) -> Array[LintFinding] {
+  let out : Array[LintFinding] = []
+  for a in doc.afters {
+    let mut attached : Bool = false
+    for s in doc.doc_segs {
+      for sa in s.afters {
+        if sa.line == a.line && sa.file == a.file {
+          attached = true
+        }
+      }
+    }
+    if !attached {
+      out.push(
+        LintFinding(
+          "W_DANGLING_AFTER",
+          "warning",
+          a.line,
+          "--@after " + a.file + " attaches to no segment (dangling)",
+        ),
+      )
+    }
+  }
+  out
 }
 
 ///|
@@ -239,7 +272,10 @@ fn missing_annotation_findings(
   let v2 = doc.includes.length() == 0
   let v3 = doc.saves.length() == 0
   let v4 = doc.loops.length() == 0
-  let none = v0 && v1 && v2 && v3 && v4
+  // `--@after` counts as a vsql annotation too (W6): a file whose only
+  // annotation is a file-level dependency is not "plain SQL".
+  let v5 = doc.afters.length() == 0
+  let none = v0 && v1 && v2 && v3 && v4 && v5
   if !none {
     return out
   }

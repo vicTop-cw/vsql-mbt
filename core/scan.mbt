@@ -390,15 +390,88 @@ fn parse_after(
 }
 
 ///|
-/// Counts top-level `;` occurrences across the given lines (W6 raw count;
-/// string/comment awareness is a later slice).
-fn count_semis(lines : Array[String]) -> Int32 {
+/// Counts **top-level** `;` across the given lines (W6 finalized): `;` inside
+/// single/double-quoted strings, backtick identifiers, `--` line comments and
+/// `/* */` block comments is not counted. SQL's `''` escape is honoured.
+fn count_top_semis(lines : Array[String]) -> Int32 {
   let mut n : Int32 = 0
+  let mut sq : Bool = false // '...'
+  let mut dq : Bool = false // "..."
+  let mut bq : Bool = false // `...`
+  let mut blk : Bool = false // /* ... */
   for l in lines {
-    for i = 0; i < l.length(); i = i + 1 {
-      if l[i] == 0x3B {
+    let mut lc : Bool = false // -- ... (ends at EOL)
+    let len = l.length()
+    let mut i : Int32 = 0
+    while i < len {
+      let c = l[i]
+      if lc {
+        i = len
+        continue
+      }
+      if blk {
+        if c == 0x2A && i + 1 < len && l[i + 1] == 0x2F {
+          blk = false
+          i = i + 2
+        } else {
+          i = i + 1
+        }
+        continue
+      }
+      if sq {
+        if c == 0x27 {
+          if i + 1 < len && l[i + 1] == 0x27 {
+            i = i + 2
+            continue
+          }
+          sq = false
+        }
+        i = i + 1
+        continue
+      }
+      if dq {
+        if c == 0x22 {
+          dq = false
+        }
+        i = i + 1
+        continue
+      }
+      if bq {
+        if c == 0x60 {
+          bq = false
+        }
+        i = i + 1
+        continue
+      }
+      if c == 0x2D && i + 1 < len && l[i + 1] == 0x2D {
+        lc = true
+        i = len
+        continue
+      }
+      if c == 0x2F && i + 1 < len && l[i + 1] == 0x2A {
+        blk = true
+        i = i + 2
+        continue
+      }
+      if c == 0x27 {
+        sq = true
+        i = i + 1
+        continue
+      }
+      if c == 0x22 {
+        dq = true
+        i = i + 1
+        continue
+      }
+      if c == 0x60 {
+        bq = true
+        i = i + 1
+        continue
+      }
+      if c == 0x3B {
         n = n + 1
       }
+      i = i + 1
     }
   }
   n
@@ -424,6 +497,9 @@ fn group_segments(
   // A segment only exists when the region carries at least one non-blank
   // line (an empty / blank file yields zero segments).
   let mut body_has_text : Bool = false
+  // Segment name carried by a preceding `--@sql <name>` (W6 裁定①:
+  // `@sql` 兼任段命名；include 语义不变，段名取该注解的 path 文本).
+  let mut pending_name : String = ""
   let mut i : Int32 = 0
   while i < segs.length() {
     let s = segs[i]
@@ -456,14 +532,15 @@ fn group_segments(
         DocSeg(
           out.length() + 1,
           "sql",
-          "",
+          pending_name,
           body_line,
           body_end,
-          count_semis(body),
+          count_top_semis(body),
           pending,
         ),
       )
       pending = []
+      pending_name = ""
     }
     if body.length() > 0 {
       body = []
@@ -476,6 +553,10 @@ fn group_segments(
             pending.push(a)
           }
         }
+      Sql(path, _sline, _sraw) =>
+        // `--@sql <path>`: fragment include that doubles as the segment name
+        // (W6 裁定① 兼任；include 语义不变).
+        pending_name = path
       LoopStart(name, _st, _en, line, _raw) => {
         let mut j = i + 1
         let mut depth : Int32 = 0
@@ -514,10 +595,10 @@ fn group_segments(
       DocSeg(
         out.length() + 1,
         "sql",
-        "",
+        pending_name,
         body_line,
         body_end,
-        count_semis(body),
+        count_top_semis(body),
         pending,
       ),
     )

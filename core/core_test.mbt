@@ -384,3 +384,33 @@ test "boundary: malformed segment refs are rejected (W6)" {
   assert_true(@core.scan("--@after a.vsql#[]\nSELECT 1;\n") is Err(_))
   assert_true(@core.scan("--@after a.vsql#[1,#2]\nSELECT 1;\n") is Err(_))
 }
+
+// ── W6 裁定落地（T0r2.6）：@sql 兼任段命名 · stmts 顶层 `;` 切分 ──
+
+///|
+/// 裁定①：`--@sql <path>` 兼任段命名（include 语义不变）。
+test "ruling: @sql doubles as the segment name (W6)" {
+  match @core.scan("--@sql frag.sql\nSELECT 1;\nSELECT 2;\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.doc_segs.length(), 1)
+      assert_eq(doc.doc_segs[0].name, "frag.sql")
+      match doc.seg_idx_of_name("frag.sql") {
+        Some(n) => assert_eq(n, 1)
+        None => abort("expected the @sql name to address segment 1")
+      }
+    }
+  }
+}
+
+///|
+/// 裁定③：`;` 计数须剥字符串与注释（字符串/行注释/块注释里的 `;` 不计）。
+test "ruling: stmts counts only top-level semicolons (W6)" {
+  match
+    @core.scan(
+      "SELECT ';' AS a;\nSELECT 1; -- trailing ; not counted\n/* ; */ SELECT 2;\n",
+    ) {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => assert_eq(doc.doc_segs[0].stmts, 3)
+  }
+}
