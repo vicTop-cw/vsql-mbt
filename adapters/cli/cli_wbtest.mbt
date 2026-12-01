@@ -25,7 +25,10 @@ test "dirname_of: windows separator" {
 }
 
 ///|
-test "dirname_of: mixed separators" {
+/// Same-separator-family case where the tail component itself carries a
+/// forward slash (`...\examples/t.vsql`): the base must still come out of the
+/// last separator. Distinct name keeps `moon`'s duplicate-test check quiet.
+test "dirname_of: mixed separators (forward-slash tail)" {
   assert_eq(
     dirname_of("E:\\AI/vsql-mbt\\examples/t.vsql"),
     "E:\\AI/vsql-mbt\\examples",
