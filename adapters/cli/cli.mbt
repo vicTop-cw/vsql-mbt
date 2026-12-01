@@ -366,9 +366,15 @@ fn dirname_of(path : String) -> String {
 }
 
 ///|
+/// Joins `base` and `rel` with `/` (plan-side paths stay POSIX-shaped; Windows
+/// accepts the mixed form). Two boundary behaviours are pinned here:
+///   * empty base -> the relative path is returned unchanged (no leading `/`);
+///   * base already ending in a separator -> no doubled separator.
 fn join_path(base : String, rel : String) -> String {
   if base.is_empty() {
     rel
+  } else if base.has_suffix("/") || base.has_suffix("\\") {
+    base + rel
   } else {
     base + "/" + rel
   }

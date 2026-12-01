@@ -58,3 +58,64 @@ test "join_path: joins with forward slash" {
   assert_eq(join_path("E:\\dir", "frag.sql"), "E:\\dir/frag.sql")
   assert_eq(join_path("a/b", "c.sql"), "a/b/c.sql")
 }
+
+// ── 边界审视叶（T0.1.3）：空输入 / 极值 / 非法输入 / 资源极限 ──
+//
+// 输入域四问（逐项给出用例或显式声明不适用）：
+//   空输入   -> 用例 1/2（空串、空基 join）
+//   极值     -> 用例 3/4/5（UNC、盘根、千字符长路径）
+//   非法输入 -> 用例 6（只含分隔符；`..` 不归一——由调用方负责规范化）
+//   资源极限 -> 声明不适用：纯线性扫描 + 单次切片，无递归/无分配放大
+
+///|
+test "boundary: empty path has no directory" {
+  assert_eq(dirname_of(""), "")
+}
+
+///|
+test "boundary: empty base join keeps relative path" {
+  assert_eq(join_path("", ""), "")
+  assert_eq(join_path("", "f.sql"), "f.sql")
+}
+
+///|
+/// 极值：UNC 形态 `\\srv\share\dir\t.vsql` —— 取最后一个反斜杠为界，
+/// 前导双反斜杠原样保留（不做归一化）。
+test "boundary: unc path" {
+  assert_eq(dirname_of("\\\\srv\\share\\dir\\t.vsql"), "\\\\srv\\share\\dir")
+}
+
+///|
+/// 极值：盘根 `C:\t.vsql` -> 基为 `C:`；join 后为 `C:/f.sql`（POSIX 形态，Windows 可解析）。
+test "boundary: drive root" {
+  assert_eq(dirname_of("C:\\t.vsql"), "C:")
+  assert_eq(join_path(dirname_of("C:\\t.vsql"), "f.sql"), "C:/f.sql")
+}
+
+///|
+/// 极值：千字符级长路径 —— 线性扫描无长度上限；用「被切掉的后缀长度」做稳健断言
+/// （避免手算 400 字符基数出错）。
+test "boundary: long path" {
+  let mut seg = ""
+  let mut i = 0
+  while i < 100 {
+    seg = seg + "seg\\"
+    i = i + 1
+  }
+  let p = "E:\\" + seg + "t.vsql"
+  assert_eq(p.length() - dirname_of(p).length(), 7) // "\" + "t.vsql"
+}
+
+///|
+/// 非法输入：只含分隔符 -> 保留除最后一个分隔符外的部分（不抛错、不归一化）。
+test "boundary: only separators" {
+  assert_eq(dirname_of("\\\\"), "\\")
+  assert_eq(dirname_of("/"), "")
+}
+
+///|
+/// 尾分隔符：base 已带分隔符时不得产生双分隔符（本轮加固，见 T0.1.3 交付物）。
+test "boundary: join_path with trailing separator" {
+  assert_eq(join_path("E:\\dir\\", "f.sql"), "E:\\dir\\f.sql")
+  assert_eq(join_path("E:\\dir/", "f.sql"), "E:\\dir/f.sql")
+}
