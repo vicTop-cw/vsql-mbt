@@ -88,6 +88,8 @@ pub fn plan_to_json(plan : @core.Plan) -> @json.Json {
     p.push(("expected", @json.Json::string(c.expected)))
     p.push(("spec", @json.Json::string(c.spec)))
     p.push(("line", @json.Json::number(c.line.to_double())))
+    p.push(("mode", @json.Json::string(c.mode)))
+    p.push(("opts", opts_to_json(c.opts)))
     checks.push(obj(p))
   }
   let stmts : Array[@json.Json] = []
@@ -134,28 +136,54 @@ pub fn plan_to_json(plan : @core.Plan) -> @json.Json {
 }
 
 ///|
-/// Parses a `@check` spec `rule target <op> <expected>` into a structured
-/// `CheckPlan`. Specs that do not parse keep the whole spec in `spec` with
-/// the structured fields empty (pass-through principle).
+/// Parses a `@check` spec into a structured `CheckPlan`.
+///
+/// `parse_check_spec` (Clip `_parse_check` alignment, 2026-11-28) handles
+/// all four modes (`dep` / `assert` / `tb` / `result`) plus the `legacy`
+/// v0 `<target> <op> <expected>` grammar. The legacy fields `target` /
+/// `op` / `expected` are populated only when the spec matches the v0
+/// grammar and the mode head is not a known mode token; otherwise they
+/// stay empty (the spec is kept whole in `spec` for pass-through).
 pub fn check_plans(doc : @core.Document) -> Array[@core.CheckPlan] {
   let out : Array[@core.CheckPlan] = []
   for c in doc.checks {
-    out.push(parse_check(c.spec, c.line))
+    out.push(check_plan_of(c))
   }
   out
 }
 
 ///|
-/// Parses one check spec into a `CheckPlan`.
+/// Builds one `CheckPlan` from a scanned `CheckSpec`.
 ///
-/// Grammar (v0): `<target> <op> <expected>`. The operator is the first token
-/// (scanned left-to-right, skipping the leading target tokens) that is a
-/// recognized check operator. Tokens before it form the target, tokens after
-/// it form the expected. Specs with no operator keep the whole spec in `spec`
-/// with the structured fields empty (pass-through principle). The `rule` field
-/// is reserved for a future check-kind prefix and is always "" in v0.
-fn parse_check(spec : String, line : Int32) -> @core.CheckPlan {
-  let parts = split_words(spec)
+/// `CheckSpec` already carries `mode` / `opts` (set by
+/// `@core.parse_check_spec` during scanning). For `legacy` mode we
+/// recover the v0 `target` / `op` / `expected` fields by re-running the
+/// v0 token scan over the spec; for other modes those fields stay empty.
+fn check_plan_of(c : @core.CheckSpec) -> @core.CheckPlan {
+  let (target, op, expected) = legacy_triplet(c)
+  @core.CheckPlan::with_mode(
+    "",
+    target,
+    op,
+    expected,
+    c.spec,
+    c.line,
+    c.mode,
+    c.opts,
+  )
+}
+
+///|
+/// Extracts the v0 `target <op> <expected>` triplet from a spec. Only
+/// populated for `legacy` mode (mode head is not `dep` / `assert` /
+/// `result` / `tb`); returns empty fields for the structured modes.
+fn legacy_triplet(c : @core.CheckSpec) -> (String, String, String) {
+  if c.mode != "legacy" {
+    return ("", "", "")
+  }
+  // Re-run the v0 scan over the spec (the spec is the normalized form,
+  // which is identical to the raw annotation text for `--@check <rest>`).
+  let parts = split_words(c.spec)
   let n = parts.length()
   let mut op_pos : Int32 = -1
   let mut i : Int32 = 1
@@ -168,7 +196,7 @@ fn parse_check(spec : String, line : Int32) -> @core.CheckPlan {
     }
   }
   if op_pos < 1 {
-    return @core.CheckPlan("", "", "", "", spec, line)
+    return ("", "", "")
   }
   let target_parts : Array[String] = []
   let mut j : Int32 = 0
@@ -185,11 +213,11 @@ fn parse_check(spec : String, line : Int32) -> @core.CheckPlan {
     k = k + 1
   }
   let expected = join_words(expected_parts, " ")
-  @core.CheckPlan("", target, op, expected, spec, line)
+  (target, op, expected)
 }
 
 ///|
-/// True for recognized check operators.
+/// True for recognized check operators (v0 grammar).
 fn is_check_op(op : String) -> Bool {
   let a : Bool = op == ">" || op == "<" || op == ">=" || op == "<="
   let b : Bool = op == "==" || op == "!=" || op == "="
@@ -281,6 +309,17 @@ fn var_defs_of(doc : @core.Document) -> Array[@core.VarDef] {
     out.push(v)
   }
   out
+}
+
+///|
+/// Serializes the ordered `opts` pairs into a JSON object, preserving the
+/// parser's canonical insertion order (stable goldens).
+fn opts_to_json(opts : Array[(String, String)]) -> @json.Json {
+  let pairs : Array[(String, @json.Json)] = []
+  for (k, v) in opts {
+    pairs.push((k, @json.Json::string(v)))
+  }
+  obj(pairs)
 }
 
 ///|

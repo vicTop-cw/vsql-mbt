@@ -6,7 +6,10 @@
 ///
 /// Recognized annotations (after optional leading whitespace):
 /// - `--@var <name> <value>` — variable definition
-/// - `--@check <spec>`       — check spec (pass-through rendered)
+/// - `--@check <spec>`       — check spec (pass-through rendered);
+///                             bare `--@check` is the default depgate
+/// - `--@depgate [<spec>]`   — dependency gate (= `--@check dep <spec>`)
+/// - `--@resgate [<spec>]`   — result gate    (= `--@check result <spec>`)
 /// - `--@sql <path>`         — inline SQL fragment
 /// - `--@save <path>`        — save rendered output to path
 ///
@@ -111,14 +114,28 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
       }
       vars.push((name, VarDef(name, value, line_no)))
       segments.push(Var(name, value, line_no, line))
-    } else if is_annotation(trimmed, "--@check") {
-      let spec = trimmed[8:].trim().to_owned()
-      if spec.is_empty() {
-        return Err(
-          VsqlError("E_CHECK_EMPTY", line_no, "--@check requires a spec"),
-        )
+    } else if is_annotation(trimmed, "--@check") ||
+      is_annotation(trimmed, "--@depgate") ||
+      is_annotation(trimmed, "--@resgate") {
+      // `--@check` / `--@depgate` / `--@resgate` share one grammar
+      // (Clip `_parse_check`, 2026-11-28): the latter two are equivalent to
+      // `--@check dep <rest>` / `--@check result <rest>`. Bare `--@check`
+      // is the default depgate (Clip: mode defaults to meta/dep), so a
+      // missing spec is no longer an error. The normalized form is stored
+      // on `CheckSpec` (via `parse_check_spec`); `raw` keeps the original
+      // line for byte-for-byte pass-through.
+      let tag : String = if is_annotation(trimmed, "--@depgate") {
+        "--@depgate"
+      } else if is_annotation(trimmed, "--@resgate") {
+        "--@resgate"
+      } else {
+        "--@check"
       }
-      checks.push(CheckSpec(spec, line_no))
+      let len : Int32 = tag.length()
+      let rest = trimmed[len:].trim().to_owned()
+      let spec = check_spec(tag, rest)
+      let parsed = parse_check_spec(spec, line_no)
+      checks.push(parsed)
       segments.push(Check(spec, line_no, line))
     } else if is_annotation(trimmed, "--@sql") {
       let path = trimmed[6:].trim().to_owned()

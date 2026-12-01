@@ -33,14 +33,40 @@ pub fn VarDef::VarDef(name : String, value : String, line : Int32) -> VarDef {
 
 ///|
 /// A `--@check <spec>` check specification (pass-through rendered).
+///
+/// `mode` / `opts` / `codes` are the Clip-aligned (2026-11-28) structured
+/// fields. `mode` is `dep` / `assert` / `tb` / `result` / `legacy` (empty
+/// `""` for unparsed). `opts` holds the parsed options in canonical order
+/// (stringified; bools as `"1"` / `"0"`). `codes` records stable lint error
+/// codes detected while parsing (`E_CHECK_PARAM` / `E_CHECK_INT` /
+/// `E_CHECK_CONFLICT`) — scanning itself never fails on check spec content,
+/// it only records the codes for `@analyze.lint`.
 pub struct CheckSpec {
   spec : String
   line : Int32
+  mode : String
+  opts : Array[(String, String)]
+  codes : Array[String]
 }
 
 ///|
+/// Old-API constructor (kept for compatibility): unparsed check spec with
+/// empty `mode` / `opts` / `codes`. New callers should use
+/// `CheckSpec::with_mode` after `parse_check_spec`.
 pub fn CheckSpec::CheckSpec(spec : String, line : Int32) -> CheckSpec {
-  { spec, line, }
+  { spec, line, mode: "", opts: [], codes: [], }
+}
+
+///|
+/// Constructor that carries the Clip-aligned structured fields.
+pub fn CheckSpec::with_mode(
+  spec : String,
+  line : Int32,
+  mode : String,
+  opts : Array[(String, String)],
+  codes : Array[String],
+) -> CheckSpec {
+  { spec, line, mode, opts, codes, }
 }
 
 ///|

@@ -56,10 +56,13 @@ pub fn TableDep::TableDep(
 ///|
 /// A structured `@check` plan entry.
 ///
-/// `@check` specs are `rule target <op> <expected>`, e.g.
-/// `rows_loaded > 0` (target `rows_loaded`, op `>`, expected `0`).
-/// Specs that do not parse are kept whole in `spec` with `rule`/`op`/
-/// `expected` empty (pass-through principle).
+/// `mode` / `opts` are the Clip-aligned (2026-11-28) structured fields
+/// (`dep` / `assert` / `tb` / `result` / `legacy`). `rule` / `target` /
+/// `op` / `expected` are the v0 fields (the `target <op> <expected>`
+/// grammar); `target` / `op` / `expected` are populated for `legacy` mode
+/// and empty otherwise. `spec` keeps the normalized spec string for
+/// pass-through. `PLAN_VERSION` stays 1 — new fields are additive and
+/// consumers ignore unknown keys.
 pub struct CheckPlan {
   rule : String
   target : String
@@ -67,6 +70,8 @@ pub struct CheckPlan {
   expected : String
   spec : String
   line : Int32
+  mode : String
+  opts : Array[(String, String)]
 }
 
 ///|
@@ -78,7 +83,22 @@ pub fn CheckPlan::CheckPlan(
   spec : String,
   line : Int32,
 ) -> CheckPlan {
-  { rule, target, op, expected, spec, line, }
+  { rule, target, op, expected, spec, line, mode: "", opts: [], }
+}
+
+///|
+/// Constructor carrying the Clip-aligned `mode` / `opts` fields.
+pub fn CheckPlan::with_mode(
+  rule : String,
+  target : String,
+  op : String,
+  expected : String,
+  spec : String,
+  line : Int32,
+  mode : String,
+  opts : Array[(String, String)],
+) -> CheckPlan {
+  { rule, target, op, expected, spec, line, mode, opts, }
 }
 
 ///|
