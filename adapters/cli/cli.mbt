@@ -341,12 +341,20 @@ fn ensure_parent(path : String) -> Unit {
 }
 
 ///|
+/// Returns the directory part of `path`.
+///
+/// Treats **both** `/` (0x2F) and `\` (0x5C) as separators so that Windows
+/// paths are accepted verbatim — the W5 fix for the reported defect
+/// (`vsql emit-sql E:\...\daily_etl.vsql` used to resolve fragments against
+/// an empty base and abort with `fragment not found`). POSIX paths are
+/// unaffected: they only ever contain `/`.
 fn dirname_of(path : String) -> String {
   let n = path.length()
   let mut last : Int32? = None
   let mut j : Int32 = 0
   while j < n {
-    if path[j] == 0x2F {
+    let c = path[j]
+    if c == 0x2F || c == 0x5C {
       last = Some(j)
     }
     j = j + 1
