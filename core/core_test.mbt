@@ -72,13 +72,44 @@ test "scan var redefined" {
 }
 
 ///|
-test "scan empty check spec" {
+test "bare --@check is the default depgate (Clip semantics)" {
   match @core.scan("SELECT 1;\n--@check\n") {
-    Err(e) => {
-      assert_eq(e.code, "E_CHECK_EMPTY")
-      assert_eq(e.line, 2)
+    Err(e) => abort("bare --@check must be valid: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.checks.length(), 1)
+      assert_eq(doc.checks[0].mode, "dep")
+      assert_eq(doc.checks[0].opts.length(), 0)
     }
-    Ok(_) => abort("expected E_CHECK_EMPTY")
+  }
+}
+
+///|
+test "--@depgate / --@resgate enter checks (Clip 2026-11-28)" {
+  match
+    @core.scan(
+      "--@depgate need=20261112\nSELECT 1;\n--@resgate min=1\nSELECT 2;\n",
+    ) {
+    Err(e) => abort("unexpected scan error: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.checks.length(), 2)
+      assert_eq(doc.checks[0].mode, "dep")
+      assert_eq(doc.checks[0].spec, "dep need=20261112")
+      assert_eq(doc.checks[1].mode, "result")
+      assert_eq(doc.checks[1].spec, "result min=1")
+      // raw line is kept verbatim for byte-for-byte pass-through
+      // (T0.2 修复：原用例把同一批 raw 同时推进 seg1/seg2，导致 seg2[0] 永远
+      //  等于第一条；改为按顺序收集 Check 段 raw 再按下标断言。)
+      let raws : Array[String] = []
+      for seg in doc.segments {
+        match seg {
+          @core.Check(_spec, _l, raw) => raws.push(raw)
+          _ => ()
+        }
+      }
+      assert_eq(raws.length(), 2)
+      assert_eq(raws[0], "--@depgate need=20261112")
+      assert_eq(raws[1], "--@resgate min=1")
+    }
   }
 }
 

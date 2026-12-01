@@ -29,7 +29,9 @@
       "op": ">",
       "expected": "0",
       "spec": "rows_loaded > 0",
-      "line": 3
+      "line": 3,
+      "mode": "legacy",
+      "opts": {}
     }
   ],
   "statements": [

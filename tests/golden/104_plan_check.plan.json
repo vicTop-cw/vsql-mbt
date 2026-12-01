@@ -16,7 +16,9 @@
       "op": ">",
       "expected": "0",
       "spec": "rows_loaded > 0",
-      "line": 2
+      "line": 2,
+      "mode": "legacy",
+      "opts": {}
     },
     {
       "rule": "",
@@ -24,7 +26,9 @@
       "op": ">=",
       "expected": "2026-01-01",
       "spec": "max_dt >= 2026-01-01",
-      "line": 3
+      "line": 3,
+      "mode": "legacy",
+      "opts": {}
     }
   ],
   "statements": [

@@ -10,7 +10,9 @@
       "op": "",
       "expected": "",
       "spec": "something weird here",
-      "line": 1
+      "line": 1,
+      "mode": "legacy",
+      "opts": {}
     }
   ],
   "statements": [
