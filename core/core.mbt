@@ -24,11 +24,31 @@ pub struct VarDef {
   name : String
   value : String
   line : Int32
+  kind : String
+  dialect : String
+  run_form : String
 }
 
 ///|
+/// Legacy constructor (kept): a plain `str` variable, no run dialect.
 pub fn VarDef::VarDef(name : String, value : String, line : Int32) -> VarDef {
-  { name, value, line, }
+  { name, value, line, kind: "str", dialect: "", run_form: "", }
+}
+
+///|
+/// Full constructor (W6 T0r2.2): carries the v2 `kind` (`str` / `expr` /
+/// `file` / `run`), the run `dialect` (`sqlite` / `pg` / `mysql` /
+/// `oracle` / `spark`; empty = the configured default) and `run_form`
+/// (`sql` for `<-`, `file` for `<~`).
+pub fn VarDef::with_kind(
+  name : String,
+  value : String,
+  line : Int32,
+  kind : String,
+  dialect : String,
+  run_form : String,
+) -> VarDef {
+  { name, value, line, kind, dialect, run_form, }
 }
 
 ///|
@@ -144,6 +164,9 @@ pub struct Document {
   ends_with_newline : Bool
   afters : Array[AfterDep]
   doc_segs : Array[DocSeg]
+  /// Lines that used the deprecated line form `--@var name value`
+  /// (W6 T0r2.2: block form `--@var { ... --}` is the v2 grammar).
+  var_line_deprecated : Array[Int32]
 }
 
 ///|
@@ -213,6 +236,7 @@ pub fn Document::Document(
   ends_with_newline : Bool,
   afters : Array[AfterDep],
   doc_segs : Array[DocSeg],
+  var_line_deprecated : Array[Int32],
 ) -> Document {
   {
     segments,
@@ -224,5 +248,6 @@ pub fn Document::Document(
     ends_with_newline,
     afters,
     doc_segs,
+    var_line_deprecated,
   }
 }

@@ -41,14 +41,25 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
   let saves : Array[SaveSpec] = []
   let loops : Array[LoopSpec] = []
   let afters : Array[AfterDep] = []
+  let var_line_deprecated : Array[Int32] = []
   // `--@block` state (single level; nesting is rejected).
   let mut block_open : Bool = false
   let mut block_line : Int32 = 0
+  let mut var_block_seen : Bool = false
+  // Lines already consumed by a multi-line `--@var { … --}` block: the outer
+  // loop is a `for` over all lines, so it must skip them explicitly (their
+  // text is variable definitions, NOT SQL, and the terminator is already
+  // handled by the block scanner).
+  let mut skip_until : Int32 = 0
 
   let mut i : Int32 = 0
   let open_stack : Array[Int32] = []
   for line in lines {
     let line_no : Int32 = i + 1
+    if line_no <= skip_until {
+      i = i + 1
+      continue
+    }
     let trimmed = line.trim().to_owned()
     if is_annotation(trimmed, "--@block") {
       // W6: atomic multi-statement block `--@block <name> { … --}`.
@@ -155,36 +166,109 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
       segments.push(LoopEnd(line, line_no))
     } else if is_annotation(trimmed, "--@var") {
       let rest = trimmed[6:].trim().to_owned()
-      let (name, value) = split_once_space(rest)
-      if name.is_empty() || value.is_empty() {
-        return Err(
-          VsqlError(
-            "E_VAR_MISSING", line_no, "--@var requires `name` and `value`",
-          ),
-        )
-      }
-      if !is_ident(name) {
-        return Err(
-          VsqlError("E_VAR_NAME", line_no, "invalid variable name: " + name),
-        )
-      }
-      match find_var(vars, name) {
-        Some(prev) =>
+      if rest.has_prefix("{") {
+        // v2 block form (T0r2.2): `--@var { … --}`, at most one, at the top.
+        if has_non_var_segment(segments) {
           return Err(
             VsqlError(
-              "E_VAR_REDEFINE",
-              line_no,
-              "variable " +
-              name +
-              " redefined (first defined at line " +
-              prev.line.to_string() +
-              ")",
+              "E_VAR_POS", line_no, "--@var block must appear before any SQL / annotation",
             ),
           )
-        None => ()
+        }
+        if var_block_seen {
+          return Err(
+            VsqlError("E_VAR_DUP", line_no, "at most one --@var block per file"),
+          )
+        }
+        var_block_seen = true
+        let mut j = i + 1
+        let mut closed : Bool = false
+        if trimmed.has_suffix("--}") {
+          // inline form: `--@var { NAME <- 'x' --}`
+          let brace = rest.find("{")
+          match brace {
+            Some(b) => {
+              let body = rest[b + 1:rest.length() - 3].trim().to_owned()
+              match apply_var_entries(body, line_no, vars, segments) {
+                Err(e) => return Err(e)
+                Ok(_) => ()
+              }
+            }
+            None => ()
+          }
+          closed = true
+        } else {
+          while j < lines.length() {
+            let raw_j = lines[j]
+            let t = raw_j.trim().to_owned()
+            let ln_j : Int32 = j + 1
+            if t.has_suffix("--}") {
+              let body = t[0:t.length() - 3].trim().to_owned()
+              if !body.is_empty() {
+                match apply_var_entries(body, ln_j, vars, segments) {
+                  Err(e) => return Err(e)
+                  Ok(_) => ()
+                }
+              }
+              closed = true
+              j = j + 1
+              break
+            }
+            if !t.is_empty() {
+              match apply_var_entries(t, ln_j, vars, segments) {
+                Err(e) => return Err(e)
+                Ok(_) => ()
+              }
+            }
+            j = j + 1
+          }
+        }
+        if !closed {
+          return Err(
+            VsqlError(
+              "E_VAR_BLOCK_UNCLOSED", line_no, "--@var { is never closed with `--}`",
+            ),
+          )
+        }
+        // Lines [start+1 .. j] were consumed by the block scanner; the outer
+        // `for` still walks them, so mark the range to skip. Do NOT touch `i`
+        // here: it tracks line numbers for the remaining lines.
+        skip_until = j
+      } else {
+        // Deprecated line form (v0/v1): kept for compatibility so existing
+        // templates keep working; a lint warning points at the block form.
+        let (name, value) = split_once_space(rest)
+        if name.is_empty() || value.is_empty() {
+          return Err(
+            VsqlError(
+              "E_VAR_MISSING", line_no, "--@var requires `name` and `value`",
+            ),
+          )
+        }
+        if !is_ident(name) {
+          return Err(
+            VsqlError("E_VAR_NAME", line_no, "invalid variable name: " + name),
+          )
+        }
+        match find_var(vars, name) {
+          Some(prev) =>
+            return Err(
+              VsqlError(
+                "E_VAR_REDEFINE",
+                line_no,
+                "variable " +
+                name +
+                " redefined (first defined at line " +
+                prev.line.to_string() +
+                ")",
+              ),
+            )
+          None => ()
+        }
+        vars.push((name, VarDef(name, value, line_no)))
+        segments.push(Var(name, value, line_no, line))
+        var_line_deprecated.push(line_no)
       }
-      vars.push((name, VarDef(name, value, line_no)))
-      segments.push(Var(name, value, line_no, line))
     } else if is_annotation(trimmed, "--@check") ||
       is_annotation(trimmed, "--@depgate") ||
       is_annotation(trimmed, "--@resgate") {
@@ -279,8 +363,193 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
   Ok(
     Document(
       segments, vars, checks, includes, saves, loops, ends_nl, afters, doc_segs,
+      var_line_deprecated,
     ),
   )
+}
+
+///|
+/// True when the segment stream already contains anything other than `Var`
+/// segments (used to enforce "the `--@var` block sits at the top").
+fn has_non_var_segment(segs : Array[Segment]) -> Bool {
+  for s in segs {
+    match s {
+      Var(_, _, _, _) => ()
+      _ => return true
+    }
+  }
+  false
+}
+
+///|
+/// Splits on `;` (naive; used for the one-line `--@var { a <- 'x'; b <- 'y' --}` form).
+fn split_semis(s : String) -> Array[String] {
+  let out : Array[String] = []
+  let mut cur = StringBuilder()
+  for i = 0; i < s.length(); i = i + 1 {
+    if s[i] == 0x3B {
+      out.push(cur.to_string())
+      cur = StringBuilder()
+    } else {
+      cur.write_stringview(s[i:i + 1])
+    }
+  }
+  out.push(cur.to_string())
+  out
+}
+
+///|
+/// Parses one `--@var` block entry (T0r2.2).
+///
+/// Grammar: `NAME <- 'text'` (str) / `NAME <- expr` (expr) /
+/// `NAME <~ 'path'` (file), optionally prefixed by the run family
+/// `--@run` / `--@run_sqlite` / `--@run_pg` / `--@run_mysql` /
+/// `--@run_oracle` / `--@run_spark` (kind = run; dialect = the suffix,
+/// empty for plain `--@run` = configured default).
+fn parse_var_entry(
+  t : String,
+  line_no : Int32,
+) -> Result[(String, String, String, String, String), VsqlError] {
+  let mut body = t
+  let mut run : Bool = false
+  let mut dialect : String = ""
+  if body.has_prefix("--@run") {
+    run = true
+    let suffixes : Array[String] = [
+      "_sqlite", "_pg", "_mysql", "_oracle", "_spark",
+    ]
+    let mut matched : String = ""
+    for suf in suffixes {
+      if body.has_prefix("--@run" + suf) {
+        matched = suf
+      }
+    }
+    if matched.is_empty() {
+      if body.length() > 6 && body[6] != 0x20 {
+        let token = match split_once_space(body) {
+          (head, _rest) => head
+        }
+        return Err(
+          VsqlError(
+            "E_RUN_DIALECT",
+            line_no,
+            "--@run suffix is not a known dialect (sqlite|pg|mysql|oracle|spark): " +
+            token,
+          ),
+        )
+      }
+      body = body[6:].trim().to_owned()
+    } else {
+      dialect = matched[1:matched.length()].to_owned()
+      body = body[6 + matched.length():].trim().to_owned()
+    }
+    if body.is_empty() {
+      return Err(
+        VsqlError(
+          "E_VAR_ENTRY", line_no, "--@run requires `NAME <- 'sql'` / `NAME <~ 'path'`",
+        ),
+      )
+    }
+  }
+  let lt = body.find("<-")
+  let lf = body.find("<~")
+  let op : String = match (lt, lf) {
+    (Some(a), Some(b)) => if a < b { "<-" } else { "<~" }
+    (Some(_), None) => "<-"
+    (None, Some(_)) => "<~"
+    (None, None) =>
+      return Err(
+        VsqlError(
+          "E_VAR_ENTRY",
+          line_no,
+          "--@var entry must be `NAME <- 'value'` / `NAME <- expr` / `NAME <~ 'path'`: " +
+          t,
+        ),
+      )
+  }
+  let (name0, value0) = if op == "<-" {
+    match body.find("<-") {
+      Some(p) => (body[0:p], body[p + 2:])
+      None => (body, "")
+    }
+  } else {
+    match body.find("<~") {
+      Some(p) => (body[0:p], body[p + 2:])
+      None => (body, "")
+    }
+  }
+  let name = name0.trim().to_owned()
+  let raw = value0.trim().to_owned()
+  if name.is_empty() || !is_ident(name) {
+    return Err(
+      VsqlError("E_VAR_NAME", line_no, "invalid variable name: " + name),
+    )
+  }
+  if raw.is_empty() {
+    return Err(
+      VsqlError("E_VAR_ENTRY", line_no, "missing value for variable " + name),
+    )
+  }
+  let quoted = raw.length() >= 2 &&
+    raw[0] == 0x27 &&
+    raw[raw.length() - 1] == 0x27
+  let value = if quoted { raw[1:raw.length() - 1].to_owned() } else { raw }
+  let run_form : String = if op == "<~" { "file" } else { "sql" }
+  let kind : String = if run {
+    "run"
+  } else if op == "<~" {
+    "file"
+  } else if quoted {
+    "str"
+  } else {
+    "expr"
+  }
+  Ok((name, value, kind, dialect, run_form))
+}
+
+///|
+/// Applies one `--@var` block body chunk: splits on `;` and pushes the
+/// resulting variable definitions (errors on duplicate names).
+fn apply_var_entries(
+  body : String,
+  line_no : Int32,
+  vars : Array[(String, VarDef)],
+  segments : Array[Segment],
+) -> Result[Unit, VsqlError] {
+  for part in split_semis(body) {
+    let t = part.trim().to_owned()
+    if t.is_empty() {
+      continue
+    }
+    match parse_var_entry(t, line_no) {
+      Err(e) => return Err(e)
+      Ok((name, value, kind, dialect, run_form)) => {
+        match find_var(vars, name) {
+          Some(prev) =>
+            return Err(
+              VsqlError(
+                "E_VAR_REDEFINE",
+                line_no,
+                "variable " +
+                name +
+                " redefined (first defined at line " +
+                prev.line.to_string() +
+                ")",
+              ),
+            )
+          None => ()
+        }
+        vars.push(
+          (
+            name,
+            VarDef::with_kind(name, value, line_no, kind, dialect, run_form),
+          ),
+        )
+        segments.push(Var(name, value, line_no, t))
+      }
+    }
+  }
+  Ok(())
 }
 
 ///|

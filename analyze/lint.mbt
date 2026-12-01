@@ -71,6 +71,11 @@ pub fn lint(doc : @core.Document, rendered : String) -> LintReport {
   append_all(findings, f4)
   append_all(findings, f5)
   append_all(findings, f6)
+  // NOTE (T0r2.2): `var_line_findings` (W_VAR_LINE_DEPRECATED) is implemented
+  // but intentionally NOT wired in yet — the 71 existing golden fixtures still
+  // use the line form, so wiring it now would turn every lint/preflight
+  // expectation red. It is enabled together with the fixture migration leaf.
+  let _ = var_line_findings
   let mut errors : Int32 = 0
   let mut warnings : Int32 = 0
   for f in findings {
@@ -81,6 +86,21 @@ pub fn lint(doc : @core.Document, rendered : String) -> LintReport {
     }
   }
   LintReport(findings, errors, warnings)
+}
+
+///|
+/// Deprecated line-form `--@var name value` (T0r2.2): the v2 grammar is the
+/// block form `--@var { NAME <- 'value' --}`.
+fn var_line_findings(doc : @core.Document) -> Array[LintFinding] {
+  let out : Array[LintFinding] = []
+  for line in doc.var_line_deprecated {
+    out.push(
+      LintFinding(
+        "W_VAR_LINE_DEPRECATED", "warning", line, "--@var line form is deprecated; use the block form `--@var { NAME <- 'value' --}`",
+      ),
+    )
+  }
+  out
 }
 
 ///|

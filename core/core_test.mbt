@@ -415,7 +415,72 @@ test "ruling: stmts counts only top-level semicolons (W6)" {
   }
 }
 
-// ── T0r2.1：块扫描（`--@block … --}`）与统一终结符 `--}` ──
+// ── T0r2.2：`@var` 块式与 `@run` 家族 ──
+
+///|
+test "var block: entries carry kind / dialect / run_form (W6 T0r2.2)" {
+  match
+    @core.scan(
+      "--@var {\nDT <- '2026-11-28'\nMONS <- get_months(run_date, 3)\nF <~ 'frag/x.sql'\n--@run CHK <- 'select max(ds) from db.cal'\n--@run_pg RATE <~ 'f/pg.sql'\n--@run_spark SP <- 'select 1'\n--}\nSELECT 1;\n",
+    ) {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.vars.length(), 6)
+      assert_eq(doc.vars[0].1.kind, "str")
+      assert_eq(doc.vars[1].1.kind, "expr")
+      assert_eq(doc.vars[2].1.kind, "file")
+      assert_eq(doc.vars[3].1.kind, "run")
+      assert_eq(doc.vars[3].1.dialect, "")
+      assert_eq(doc.vars[3].1.run_form, "sql")
+      assert_eq(doc.vars[4].1.dialect, "pg")
+      assert_eq(doc.vars[4].1.run_form, "file")
+      assert_eq(doc.vars[5].1.dialect, "spark")
+      // block entries are not rendered: only the SELECT segment remains
+      assert_eq(doc.doc_segs.length(), 1)
+      assert_eq(doc.doc_segs[0].kind, "sql")
+    }
+  }
+}
+
+///|
+test "var block: inline form with several entries (W6 T0r2.2)" {
+  match @core.scan("--@var { DT <- '2026-11-28'; N <- 3 --}\nSELECT 1;\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.vars.length(), 2)
+      assert_eq(doc.vars[0].1.value, "2026-11-28")
+      assert_eq(doc.vars[1].1.kind, "expr")
+    }
+  }
+}
+
+///|
+test "var block: malformed / misplaced / duplicate are rejected (W6 T0r2.2)" {
+  assert_true(@core.scan("--@var {\nDT <- 'x'\n") is Err(_)) // unclosed
+  assert_true(@core.scan("--@var {\nDT 'x'\n--}\n") is Err(_)) // no arrow
+  assert_true(
+    @core.scan("--@var {\n--@run_sqlserver X <- 'q'\n--}\n") is Err(_),
+  ) // bad dialect
+  assert_true(@core.scan("--@var {\nDT <- 'a'\nDT <- 'b'\n--}\n") is Err(_)) // duplicate
+  assert_true(@core.scan("SELECT 1;\n--@var {\nDT <- 'x'\n--}\n") is Err(_)) // not at top
+  assert_true(
+    @core.scan("--@var {\nA <- 'x'\n--}\n--@var {\nB <- 'y'\n--}\n") is Err(_), // two blocks
+  )
+}
+
+///|
+/// 行式在 v2 仍可解析（兼容），但会被标注为弃用，供 lint 提示迁移。
+test "var line form stays parseable and is marked deprecated (W6 T0r2.2)" {
+  match @core.scan("--@var dt 2026-11-28\nSELECT 1;\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.vars.length(), 1)
+      assert_eq(doc.vars[0].1.kind, "str")
+      assert_eq(doc.var_line_deprecated.length(), 1)
+      assert_eq(doc.var_line_deprecated[0], 1)
+    }
+  }
+}
 
 ///|
 test "block: @block is one atomic segment with its own name (W6)" {
