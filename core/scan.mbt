@@ -41,6 +41,9 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
   let saves : Array[SaveSpec] = []
   let loops : Array[LoopSpec] = []
   let afters : Array[AfterDep] = []
+  let transforms : Array[TransformSpec] = []
+  let sinks : Array[SinkSpec] = []
+  let dialects : Array[String] = []
   let var_line_deprecated : Array[Int32] = []
   // `--@block` state (single level; nesting is rejected).
   let mut block_open : Bool = false
@@ -150,6 +153,17 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
             "E_LOOP_RANGE",
             line_no,
             "loop range must be `<start>..<end>`: " + range,
+          ),
+        )
+      }
+      if open_stack.length() > 0 {
+        return Err(
+          VsqlError(
+            "E_LOOP_NESTED",
+            line_no,
+            "--@loop cannot nest (previous loop opened at line " +
+            loops[open_stack[open_stack.length() - 1]].line.to_string() +
+            ")",
           ),
         )
       }
@@ -322,6 +336,39 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
       }
       saves.push(SaveSpec(path, line_no))
       segments.push(Save(path, line_no, line))
+    } else if is_annotation(trimmed, "--@transform") {
+      let rest = trimmed[12:].trim().to_owned()
+      if rest.is_empty() {
+        return Err(
+          VsqlError(
+            "E_TRANSFORM_EMPTY", line_no, "--@transform requires a spec",
+          ),
+        )
+      }
+      transforms.push(TransformSpec(rest, line_no))
+      segments.push(Transform(rest, line_no, line))
+    } else if is_annotation(trimmed, "--@sink") {
+      let rest = trimmed[7:].trim().to_owned()
+      if rest.is_empty() {
+        return Err(
+          VsqlError("E_SINK_EMPTY", line_no, "--@sink requires a spec"),
+        )
+      }
+      sinks.push(SinkSpec(rest, line_no))
+      segments.push(Sink(rest, line_no, line))
+    } else if is_annotation(trimmed, "--@dialect") {
+      let rest = trimmed[10:].trim().to_owned()
+      if rest.is_empty() || !is_ident(rest) {
+        return Err(
+          VsqlError(
+            "E_DIALECT_SYNTAX",
+            line_no,
+            "--@dialect requires a single dialect name: " + rest,
+          ),
+        )
+      }
+      dialects.push(rest)
+      segments.push(Dialect(rest, line_no, line))
     } else if trimmed.has_suffix("--}") {
       // Unified block terminator (W6): closes the open `--@block`, else the
       // open `--@loop` (both `--@endloop` and `--}` are accepted for loops).
@@ -363,7 +410,7 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
   Ok(
     Document(
       segments, vars, checks, includes, saves, loops, ends_nl, afters, doc_segs,
-      var_line_deprecated,
+      var_line_deprecated, transforms, sinks, dialects,
     ),
   )
 }
@@ -861,6 +908,18 @@ fn group_segments(
 ) -> Array[DocSeg] {
   let out : Array[DocSeg] = []
   let mut pending : Array[AfterDep] = []
+  // 段修饰 pending(transform/sink/dialect):吸附紧随段,用完即清空。
+  let mut pending_t : Array[String] = []
+  let mut pending_s : Array[String] = []
+  let mut pending_d : Array[String] = []
+  // 段内 --@dialect 重复由 lint 报 W_MULTI_DIALECT;DocSeg 只留首个。
+  fn first_dialect(arr : Array[String]) -> String {
+    if arr.length() > 0 {
+      arr[0]
+    } else {
+      ""
+    }
+  }
   let mut body : Array[String] = []
   let mut body_line : Int32 = 0
   let mut body_end : Int32 = 0
@@ -908,10 +967,16 @@ fn group_segments(
           body_end,
           count_top_semis(body),
           pending,
+          pending_t,
+          pending_s,
+          first_dialect(pending_d),
         ),
       )
       pending = []
       pending_name = ""
+      pending_t = []
+      pending_s = []
+      pending_d = []
     }
     if body.length() > 0 {
       body = []
@@ -921,13 +986,26 @@ fn group_segments(
       After(_, line, _) =>
         for a in afters {
           if a.line == line {
-            pending.push(a)
+            // 堆叠去重（PLAN_DAG_MODES §3.2）：同一段前多行（或单行内）
+            // 重复出现的同一目标只保留一份。
+            let mut dup = false
+            for p in pending {
+              if p.file == a.file && p.segs == a.segs {
+                dup = true
+              }
+            }
+            if !dup {
+              pending.push(a)
+            }
           }
         }
       Sql(path, _sline, _sraw) =>
         // `--@sql <path>`: fragment include that doubles as the segment name
         // (W6 裁定① 兼任；include 语义不变).
         pending_name = path
+      Transform(spec, _line, _raw) => pending_t.push(spec)
+      Sink(spec, _line, _raw) => pending_s.push(spec)
+      Dialect(name, _line, _raw) => pending_d.push(name)
       BlockStart(name, line, _braw) => {
         // A whole `--@block … --}` region is one atomic segment.
         let body : Array[String] = []
@@ -955,9 +1033,15 @@ fn group_segments(
             end_line,
             count_top_semis(body),
             pending,
+            pending_t,
+            pending_s,
+            first_dialect(pending_d),
           ),
         )
         pending = []
+        pending_t = []
+        pending_s = []
+        pending_d = []
         i = next_i
         continue
       }
@@ -984,9 +1068,23 @@ fn group_segments(
           j = j + 1
         }
         out.push(
-          DocSeg(out.length() + 1, "loop", name, line, end_line, 1, pending),
+          DocSeg(
+            out.length() + 1,
+            "loop",
+            name,
+            line,
+            end_line,
+            1,
+            pending,
+            pending_t,
+            pending_s,
+            first_dialect(pending_d),
+          ),
         )
         pending = []
+        pending_t = []
+        pending_s = []
+        pending_d = []
         i = next_i
         continue
       }
@@ -1004,6 +1102,9 @@ fn group_segments(
         body_end,
         count_top_semis(body),
         pending,
+        pending_t,
+        pending_s,
+        first_dialect(pending_d),
       ),
     )
   }

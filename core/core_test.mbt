@@ -305,6 +305,28 @@ test "segment model: --@after attaches to the next segment and stacks (W6)" {
   }
 }
 
+///|
+test "segment model: stacked duplicate --@after targets dedup (W6 §3.2)" {
+  // 多行堆叠重复：同一目标只保留一份。
+  match
+    @core.scan("--@after a.vsql\n--@after a.vsql\n--@after b.vsql\nSELECT 1;\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.doc_segs[0].afters.length(), 2)
+      assert_eq(doc.doc_segs[0].afters[0].file, "a.vsql")
+      assert_eq(doc.doc_segs[0].afters[1].file, "b.vsql")
+    }
+  }
+  // 单行内重复：逗号列表重复目标同样去重。
+  match @core.scan("--@after a.vsql, a.vsql, b.vsql#2\nSELECT 1;\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.doc_segs[0].afters.length(), 2)
+      assert_eq(doc.doc_segs[0].afters[1].file, "b.vsql")
+    }
+  }
+}
+
 // ── 边界审视叶（T0.2.3）：解析层输入域四问 ──
 //
 //   空输入   -> 用例 1/2（空文件；空段表与无名段查询）
@@ -589,4 +611,72 @@ test "block: malformed / nested / misplaced blocks are rejected (W6)" {
   )
   assert_true(@core.scan("--@block a {\nSELECT 1;\n") is Err(_)) // unclosed
   assert_true(@core.scan("SELECT 1;\n--}\n") is Err(_)) // stray terminator
+}
+
+///|
+test "transform/sink/dialect: recognized, structured, verbatim (20261202)" {
+  match
+    @core.scan(
+      "--@transform py:etl.clean\n--@sink hive:dw.t1\n--@dialect pg\nSELECT 1;\n",
+    ) {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.transforms.length(), 1)
+      assert_eq(doc.transforms[0].spec, "py:etl.clean")
+      assert_eq(doc.transforms[0].line, 1)
+      assert_eq(doc.sinks.length(), 1)
+      assert_eq(doc.sinks[0].spec, "hive:dw.t1")
+      assert_eq(doc.dialects.length(), 1)
+      assert_eq(doc.dialects[0], "pg")
+      // 段修饰:注解自身不建段,吸附紧随的 SQL 段。
+      assert_eq(doc.doc_segs.length(), 1)
+      assert_eq(doc.doc_segs[0].kind, "sql")
+      // 逐字透传:三行原样保留在输出中。
+      let resolve = fn(_ : String) { Err("no such fragment") }
+      let rendered = @core.render(doc, resolve)
+      match rendered {
+        Err(e) => abort("render: \{e.code}")
+        Ok(text) => {
+          assert_true(text.contains("--@transform py:etl.clean"))
+          assert_true(text.contains("--@sink hive:dw.t1"))
+          assert_true(text.contains("--@dialect pg"))
+        }
+      }
+    }
+  }
+  // 错误三连:空 spec / 空名字 / 多 token。
+  assert_true(@core.scan("--@transform\nSELECT 1;\n") is Err(_))
+  assert_true(@core.scan("--@sink\nSELECT 1;\n") is Err(_))
+  assert_true(@core.scan("--@dialect\nSELECT 1;\n") is Err(_))
+  assert_true(@core.scan("--@dialect pg sql\nSELECT 1;\n") is Err(_))
+  // --@etl 已删除:按未知注解 Raw 透传,不报错、不进结构化字段。
+  match @core.scan("--@etl x\nSELECT 1;\n") {
+    Err(_) => abort("--@etl must pass through as Raw")
+    Ok(doc) => {
+      assert_eq(doc.transforms.length(), 0)
+      assert_eq(doc.sinks.length(), 0)
+      assert_eq(doc.dialects.length(), 0)
+    }
+  }
+}
+
+///|
+test "transform/sink/dialect attach to the following segment (20261202 P2)" {
+  match
+    @core.scan(
+      "--@transform py:e.f\n--@sink hive:d.t\n--@dialect pg\nSELECT 1;\n--@dialect spark\nSELECT 2;\n",
+    ) {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.doc_segs.length(), 2)
+      // 三修饰吸附紧随的 SQL 段。
+      assert_eq(doc.doc_segs[0].transforms[0], "py:e.f")
+      assert_eq(doc.doc_segs[0].sinks[0], "hive:d.t")
+      assert_eq(doc.doc_segs[0].dialect, "pg")
+      // 用完即清空:下一段不带前段修饰,新 --@dialect 生效。
+      assert_eq(doc.doc_segs[1].transforms.length(), 0)
+      assert_eq(doc.doc_segs[1].sinks.length(), 0)
+      assert_eq(doc.doc_segs[1].dialect, "spark")
+    }
+  }
 }

@@ -146,6 +146,12 @@ pub enum Segment {
   BlockStart(String, Int32, String)
   /// `--}` (W6): the unified block terminator (closes `@block` / `@loop`).
   BlockEnd(String, Int32)
+  /// `--@transform <spec>` (transform/sink/dialect alignment): raw spec.
+  Transform(String, Int32, String)
+  /// `--@sink <spec>`: raw spec, endpoint validation at the parse layer.
+  Sink(String, Int32, String)
+  /// `--@dialect <name>`: dialect name (normalized at the parse layer).
+  Dialect(String, Int32, String)
 }
 
 ///|
@@ -167,6 +173,12 @@ pub struct Document {
   /// Lines that used the deprecated line form `--@var name value`
   /// (W6 T0r2.2: block form `--@var { ... --}` is the v2 grammar).
   var_line_deprecated : Array[Int32]
+  /// `--@transform` entries in declaration order (raw spec, verbatim).
+  transforms : Array[TransformSpec]
+  /// `--@sink` entries in declaration order (raw spec, verbatim).
+  sinks : Array[SinkSpec]
+  /// `--@dialect` names in declaration order (normalized at parse layer).
+  dialects : Array[String]
 }
 
 ///|
@@ -210,6 +222,12 @@ pub struct DocSeg {
   end_line : Int32
   stmts : Int32
   afters : Array[AfterDep]
+  /// `--@transform` specs attached to this segment (declaration order).
+  transforms : Array[String]
+  /// `--@sink` specs attached to this segment (declaration order).
+  sinks : Array[String]
+  /// `--@dialect` name attached to this segment ("" = unset).
+  dialect : String
 }
 
 ///|
@@ -221,8 +239,22 @@ pub fn DocSeg::DocSeg(
   end_line : Int32,
   stmts : Int32,
   afters : Array[AfterDep],
+  transforms : Array[String],
+  sinks : Array[String],
+  dialect : String,
 ) -> DocSeg {
-  { idx, kind, name, line, end_line, stmts, afters, }
+  {
+    idx,
+    kind,
+    name,
+    line,
+    end_line,
+    stmts,
+    afters,
+    transforms,
+    sinks,
+    dialect,
+  }
 }
 
 ///|
@@ -237,6 +269,9 @@ pub fn Document::Document(
   afters : Array[AfterDep],
   doc_segs : Array[DocSeg],
   var_line_deprecated : Array[Int32],
+  transforms : Array[TransformSpec],
+  sinks : Array[SinkSpec],
+  dialects : Array[String],
 ) -> Document {
   {
     segments,
@@ -249,5 +284,38 @@ pub fn Document::Document(
     afters,
     doc_segs,
     var_line_deprecated,
+    transforms,
+    sinks,
+    dialects,
   }
+}
+
+///|
+/// One `--@transform <spec>` entry: the raw spec is kept verbatim
+/// (pass-through principle); structured validation happens in
+/// `transform_parse` (P1 slice).
+pub struct TransformSpec {
+  spec : String
+  line : Int32
+}
+
+///|
+pub fn TransformSpec::TransformSpec(
+  spec : String,
+  line : Int32,
+) -> TransformSpec {
+  { spec, line }
+}
+
+///|
+/// One `--@sink <spec>` entry: raw spec kept verbatim; endpoint/param
+/// validation happens in `sink_parse` (P1 slice).
+pub struct SinkSpec {
+  spec : String
+  line : Int32
+}
+
+///|
+pub fn SinkSpec::SinkSpec(spec : String, line : Int32) -> SinkSpec {
+  { spec, line }
 }
