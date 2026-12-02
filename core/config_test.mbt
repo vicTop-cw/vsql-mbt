@@ -68,7 +68,9 @@ test "resolve_run_dialect: plain @run falls back to built-in sqlite" {
 
 ///|
 test "resolve_run_dialect: registered explicit dialect resolves" {
-  let c = @core.parse_config("dialects:\n  sqlite:\n    path: ./.vsql/vars.db\n  pg:\n    host: db\n")
+  let c = @core.parse_config(
+    "dialects:\n  sqlite:\n    path: ./.vsql/vars.db\n  pg:\n    host: db\n",
+  )
   match c {
     Err(m) => abort("parse_config: \{m}")
     Ok(cfg) => {
@@ -87,9 +89,10 @@ test "resolve_run_dialect: unregistered dialect is E_RUN_CONFIG" {
   let c = @core.parse_config("")
   match c {
     Err(m) => abort("parse_config: \{m}")
-    Ok(cfg) => match @core.resolve_run_dialect(cfg, "mysql") {
-      Err(m) => assert_true(m.contains("E_RUN_CONFIG"))
-      Ok(d) => abort("expected E_RUN_CONFIG, got " + d)
-    }
+    Ok(cfg) =>
+      match @core.resolve_run_dialect(cfg, "mysql") {
+        Err(m) => assert_true(m.contains("E_RUN_CONFIG"))
+        Ok(d) => abort("expected E_RUN_CONFIG, got " + d)
+      }
   }
 }

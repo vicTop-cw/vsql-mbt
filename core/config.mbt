@@ -130,7 +130,7 @@ pub fn parse_config(content : String) -> Result[VsqlConfig, String] {
     }
   }
   let d = if dialect.is_empty() { "sqlite" } else { dialect }
-  Ok({ dialect: d, dialects, lint_severity })
+  Ok({ dialect: d, dialects, lint_severity, })
 }
 
 ///|
@@ -157,16 +157,14 @@ pub fn resolve_run_dialect(
   config : VsqlConfig,
   entry_dialect : String,
 ) -> Result[String, String] {
-  let target = if entry_dialect.is_empty() {
-    "sqlite"
-  } else {
-    entry_dialect
-  }
+  let target = if entry_dialect.is_empty() { "sqlite" } else { entry_dialect }
   if has_dialect(config, target) {
     Ok(target)
   } else {
     Err(
-      "E_RUN_CONFIG: dialect '" + target + "' is not registered in project.yaml (dialects registry)",
+      "E_RUN_CONFIG: dialect '" +
+      target +
+      "' is not registered in project.yaml (dialects registry)",
     )
   }
 }

@@ -1238,12 +1238,7 @@ pub fn is_ident(s : String) -> Bool {
 /// ranges are dynamic by definition.
 fn loop_mode(start : String, end : String) -> String {
   match (parse_int_lit(start), parse_int_lit(end)) {
-    (Some(s), Some(e)) =>
-      if e - s + 1 <= 100 {
-        "static"
-      } else {
-        "dynamic"
-      }
+    (Some(s), Some(e)) => if e - s + 1 <= 100 { "static" } else { "dynamic" }
     _ => "dynamic"
   }
 }

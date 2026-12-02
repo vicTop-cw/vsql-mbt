@@ -43,7 +43,9 @@ test "parse_transform_spec: col form, type/as exclusive, unknown key" {
     Err(e) => abort("parse_transform_spec: \{e.code}")
   }
   // type 与 as 同现 → E_TRANSFORM_PARAM
-  assert_true(@core.parse_transform_spec("col=dt type=string as=dt2", 1) is Err(_))
+  assert_true(
+    @core.parse_transform_spec("col=dt type=string as=dt2", 1) is Err(_),
+  )
   // 未知键 → E_TRANSFORM_PARAM
   assert_true(@core.parse_transform_spec("col=dt foo=bar", 1) is Err(_))
   // 缺 col → E_TRANSFORM_VALUE

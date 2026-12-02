@@ -21,7 +21,11 @@ pub fn parse_dialect_spec(
   } else {
     n
   }
-  if normalized == "spark" || normalized == "pg" || normalized == "sqlite" || normalized == "mysql" || normalized == "oracle" {
+  if normalized == "spark" ||
+    normalized == "pg" ||
+    normalized == "sqlite" ||
+    normalized == "mysql" ||
+    normalized == "oracle" {
     return Ok(normalized)
   }
   Err(

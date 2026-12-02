@@ -40,7 +40,10 @@ pub fn parse_sink_spec(
     Some(p) => {
       let endpoint = spec[0:p].trim().to_lower().to_owned()
       let rest = spec[p + 1:].trim().to_owned()
-      if !(endpoint == "hive" || endpoint == "pg" || endpoint == "mail" || endpoint == "parquet") {
+      if !(endpoint == "hive" ||
+        endpoint == "pg" ||
+        endpoint == "mail" ||
+        endpoint == "parquet") {
         return Err(
           VsqlError(
             "E_SINK_UNKNOWN",
@@ -114,9 +117,7 @@ pub fn parse_sink_spec(
               if value.is_empty() {
                 return Err(
                   VsqlError(
-                    "E_SINK_UNKNOWN",
-                    line,
-                    "--@sink name requires a non-empty value",
+                    "E_SINK_UNKNOWN", line, "--@sink name requires a non-empty value",
                   ),
                 )
               }
@@ -135,7 +136,8 @@ pub fn parse_sink_spec(
       }
       // 端点参数合法性(§3 语法表):hive/pg 仅 mode;mail 仅 algo/name;
       // parquet 仅路径,无参数。
-      if (endpoint == "hive" || endpoint == "pg") && (!algo.is_empty() || !name.is_empty()) {
+      if (endpoint == "hive" || endpoint == "pg") &&
+        (!algo.is_empty() || !name.is_empty()) {
         return Err(
           VsqlError(
             "E_SINK_UNKNOWN",
@@ -147,31 +149,26 @@ pub fn parse_sink_spec(
       if endpoint == "mail" && !mode.is_empty() {
         return Err(
           VsqlError(
-            "E_SINK_UNKNOWN",
-            line,
-            "--@sink mail takes only algo=/name= parameters",
+            "E_SINK_UNKNOWN", line, "--@sink mail takes only algo=/name= parameters",
           ),
         )
       }
-      if endpoint == "parquet" && (!mode.is_empty() || !algo.is_empty() || !name.is_empty()) {
+      if endpoint == "parquet" &&
+        (!mode.is_empty() || !algo.is_empty() || !name.is_empty()) {
         return Err(
           VsqlError(
-            "E_SINK_UNKNOWN",
-            line,
-            "--@sink parquet takes a bare path, no parameters",
+            "E_SINK_UNKNOWN", line, "--@sink parquet takes a bare path, no parameters",
           ),
         )
       }
       if endpoint == "mail" && name.is_empty() {
         return Err(
           VsqlError(
-            "E_SINK_UNKNOWN",
-            line,
-            "--@sink mail requires name=<file.csv>",
+            "E_SINK_UNKNOWN", line, "--@sink mail requires name=<file.csv>",
           ),
         )
       }
-      Ok({ endpoint, target, mode, algo, name })
+      Ok({ endpoint, target, mode, algo, name, })
     }
   }
 }

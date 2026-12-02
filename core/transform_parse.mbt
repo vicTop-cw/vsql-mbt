@@ -73,16 +73,7 @@ pub fn parse_transform_spec(
         ),
       )
     }
-    return Ok(
-      {
-        form: "py",
-        mod_path,
-        func,
-        col: "",
-        dtype: "",
-        as_name: "",
-      },
-    )
+    return Ok({ form: "py", mod_path, func, col: "", dtype: "", as_name: "", })
   }
   // key=value form: col= (required), type= / as= (mutually exclusive).
   let mut col = ""
@@ -109,9 +100,7 @@ pub fn parse_transform_spec(
           if value.is_empty() {
             return Err(
               VsqlError(
-                "E_TRANSFORM_VALUE",
-                line,
-                "--@transform col requires a non-empty column name",
+                "E_TRANSFORM_VALUE", line, "--@transform col requires a non-empty column name",
               ),
             )
           }
@@ -120,18 +109,14 @@ pub fn parse_transform_spec(
           if !dtype.is_empty() || !as_name.is_empty() {
             return Err(
               VsqlError(
-                "E_TRANSFORM_PARAM",
-                line,
-                "--@transform `type` and `as` are mutually exclusive",
+                "E_TRANSFORM_PARAM", line, "--@transform `type` and `as` are mutually exclusive",
               ),
             )
           }
           if value.is_empty() {
             return Err(
               VsqlError(
-                "E_TRANSFORM_VALUE",
-                line,
-                "--@transform type requires a non-empty dtype",
+                "E_TRANSFORM_VALUE", line, "--@transform type requires a non-empty dtype",
               ),
             )
           }
@@ -140,18 +125,14 @@ pub fn parse_transform_spec(
           if !dtype.is_empty() || !as_name.is_empty() {
             return Err(
               VsqlError(
-                "E_TRANSFORM_PARAM",
-                line,
-                "--@transform `type` and `as` are mutually exclusive",
+                "E_TRANSFORM_PARAM", line, "--@transform `type` and `as` are mutually exclusive",
               ),
             )
           }
           if value.is_empty() {
             return Err(
               VsqlError(
-                "E_TRANSFORM_VALUE",
-                line,
-                "--@transform as requires a non-empty name",
+                "E_TRANSFORM_VALUE", line, "--@transform as requires a non-empty name",
               ),
             )
           }
@@ -177,14 +158,5 @@ pub fn parse_transform_spec(
       ),
     )
   }
-  Ok(
-    {
-      form: "col",
-      mod_path: "",
-      func: "",
-      col,
-      dtype,
-      as_name,
-    },
-  )
+  Ok({ form: "col", mod_path: "", func: "", col, dtype, as_name, })
 }

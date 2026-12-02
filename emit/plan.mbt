@@ -150,14 +150,12 @@ pub fn plan_to_json(plan : @core.Plan) -> @json.Json {
       sk.push(@json.Json::string(s))
     }
     segs.push(
-      obj(
-        [
-          ("key", @json.Json::string(sp.key)),
-          ("transforms", @json.Json::array(tr)),
-          ("sinks", @json.Json::array(sk)),
-          ("dialect", @json.Json::string(sp.dialect)),
-        ],
-      ),
+      obj([
+        ("key", @json.Json::string(sp.key)),
+        ("transforms", @json.Json::array(tr)),
+        ("sinks", @json.Json::array(sk)),
+        ("dialect", @json.Json::string(sp.dialect)),
+      ]),
     )
   }
   let p : Array[(String, @json.Json)] = []

@@ -61,7 +61,9 @@ pub fn build_dag(
     let segs = f.1.doc_segs
     let mut i = 1
     while i < segs.length() {
-      edges.push((dag_key(f.0, segs[i - 1].idx), dag_key(f.0, segs[i].idx), false))
+      edges.push(
+        (dag_key(f.0, segs[i - 1].idx), dag_key(f.0, segs[i].idx), false),
+      )
       i = i + 1
     }
   }
@@ -71,8 +73,16 @@ pub fn build_dag(
     for seg in f.1.doc_segs {
       for a in seg.afters {
         match lookup_file(registry, a.file) {
-          None => return Err("E_AFTER_UNKNOWN: " + fname + "#" + seg.idx.to_string() + " -> unknown file " + a.file)
-          Some(tsegs) => {
+          None =>
+            return Err(
+              "E_AFTER_UNKNOWN: " +
+              fname +
+              "#" +
+              seg.idx.to_string() +
+              " -> unknown file " +
+              a.file,
+            )
+          Some(tsegs) =>
             if a.segs.length() == 0 {
               // Bare file: every node of the target file is a predecessor;
               // minimization collapses this to the sink node set (§3.2).
@@ -116,7 +126,6 @@ pub fn build_dag(
                 }
               }
             }
-          }
         }
       }
     }
@@ -137,13 +146,11 @@ pub fn build_dag(
     let (u, v, _) = e
     if reaches(edges, u, v) {
       if has_after_pair(after_pairs, u, v) {
-        warnings.push(
-          {
-            code: "W_AFTER_REDUNDANT",
-            key: v,
-            message: "edge " + u + " -> " + v + " removed (redundant)",
-          },
-        )
+        warnings.push({
+          code: "W_AFTER_REDUNDANT",
+          key: v,
+          message: "edge " + u + " -> " + v + " removed (redundant)",
+        })
       }
     } else {
       kept.push(e)
@@ -161,18 +168,10 @@ pub fn build_dag(
         }
       }
       sort_strings(deps)
-      nodes.push(
-        {
-          key,
-          file: f.0,
-          idx: seg.idx,
-          name: seg.name,
-          deps,
-        },
-      )
+      nodes.push({ key, file: f.0, idx: seg.idx, name: seg.name, deps, })
     }
   }
-  Ok({ nodes, warnings })
+  Ok({ nodes, warnings, })
 }
 
 ///|
@@ -408,30 +407,29 @@ pub fn dag_to_json(graph : DagGraph) -> @json.Json {
       deps.push(@json.Json::string(d))
     }
     nodes.push(
-      obj(
-        [
-          ("key", @json.Json::string(n.key)),
-          ("file", @json.Json::string(n.file)),
-          ("idx", @json.Json::number(n.idx.to_double())),
-          ("name", @json.Json::string(n.name)),
-          ("deps", @json.Json::array(deps)),
-        ],
-      ),
+      obj([
+        ("key", @json.Json::string(n.key)),
+        ("file", @json.Json::string(n.file)),
+        ("idx", @json.Json::number(n.idx.to_double())),
+        ("name", @json.Json::string(n.name)),
+        ("deps", @json.Json::array(deps)),
+      ]),
     )
   }
   let warnings : Array[@json.Json] = []
   for w in graph.warnings {
     warnings.push(
-      obj(
-        [
-          ("code", @json.Json::string(w.code)),
-          ("key", @json.Json::string(w.key)),
-          ("message", @json.Json::string(w.message)),
-        ],
-      ),
+      obj([
+        ("code", @json.Json::string(w.code)),
+        ("key", @json.Json::string(w.key)),
+        ("message", @json.Json::string(w.message)),
+      ]),
     )
   }
-  obj([("nodes", @json.Json::array(nodes)), ("warnings", @json.Json::array(warnings))])
+  obj([
+    ("nodes", @json.Json::array(nodes)),
+    ("warnings", @json.Json::array(warnings)),
+  ])
 }
 
 ///|
@@ -562,13 +560,15 @@ pub fn lift_dag(graph : DagGraph, only : Array[String]) -> DagGraph {
           } else {
             let anc = nearest_ancestors(graph.nodes, d, only)
             if anc.length() == 0 {
-              warnings.push(
-                {
-                  code: "W_AFTER_PRUNED",
-                  key: n.key,
-                  message: "edge " + d + " -> " + n.key + " pruned (no surviving ancestor)",
-                },
-              )
+              warnings.push({
+                code: "W_AFTER_PRUNED",
+                key: n.key,
+                message: "edge " +
+                d +
+                " -> " +
+                n.key +
+                " pruned (no surviving ancestor)",
+              })
             } else {
               for a in anc {
                 push_unique(deps, a)
@@ -577,17 +577,9 @@ pub fn lift_dag(graph : DagGraph, only : Array[String]) -> DagGraph {
           }
         }
         sort_strings(deps)
-        nodes.push(
-          {
-            key: n.key,
-            file: n.file,
-            idx: n.idx,
-            name: n.name,
-            deps,
-          },
-        )
+        nodes.push({ key: n.key, file: n.file, idx: n.idx, name: n.name, deps, })
       }
     }
   }
-  { nodes, warnings }
+  { nodes, warnings, }
 }

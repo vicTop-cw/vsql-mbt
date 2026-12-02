@@ -82,7 +82,9 @@ test "project golden 308: --only subset lifts to the nearest surviving ancestor"
   let actual = @emit.render_dag_text(g)
   let want = read_pg("tests/golden/project/308_only.dag.txt")
   if strip_tail(actual) != strip_tail(want) {
-    abort("dag golden mismatch for 308_only:\n--- actual ---\n\{actual}\n--- expected ---\n\{want}")
+    abort(
+      "dag golden mismatch for 308_only:\n--- actual ---\n\{actual}\n--- expected ---\n\{want}",
+    )
   }
   // --only [1,4]:a#4 的直接前驱 a#3 不在子集 → 沿链上溯到 a#1。
   let lifted = @emit.lift_dag(g, ["a.vsql#1", "a.vsql#4"])
@@ -135,7 +137,8 @@ test "project golden 342-345: stable error codes via lint" {
 
 ///|
 test "project golden 319: parallel_work_id 缺省≡''、显式 w1 落库,图不变" {
-  let d = match @core.scan(read_pg("tests/golden/project/319_parallel_id.vsql")) {
+  let d = match
+    @core.scan(read_pg("tests/golden/project/319_parallel_id.vsql")) {
     Ok(d) => d
     Err(e) => abort("319 scan: \{e.code}")
   }
@@ -157,7 +160,8 @@ test "project golden 320: parallel_work_id 引用未定义变量 → E_PARALLEL_
 
 ///|
 test "project golden 321: --@after 多行堆叠合并去重" {
-  let d = match @core.scan(read_pg("tests/golden/project/321_after_stack.vsql")) {
+  let d = match
+    @core.scan(read_pg("tests/golden/project/321_after_stack.vsql")) {
     Ok(d) => d
     Err(e) => abort("321 scan: \{e.code}")
   }
@@ -196,7 +200,11 @@ test "project golden 309: after error trio (unknown / seg / cycle)" {
   assert_true(@emit.build_dag([("b.vsql", b1)]) is Err(_))
   // 段号越界 → E_AFTER_SEG(列出全部段)
   let a = scan_pg("309_errors", "a.vsql")
-  match @emit.build_dag([("a.vsql", a), ("b.vsql", scan_pg("309_errors", "b_seg.vsql"))]) {
+  match
+    @emit.build_dag([
+      ("a.vsql", a),
+      ("b.vsql", scan_pg("309_errors", "b_seg.vsql")),
+    ]) {
     Err(m) => assert_true(m.contains("E_AFTER_SEG"))
     Ok(_) => abort("expected E_AFTER_SEG")
   }
@@ -220,19 +228,21 @@ test "project golden 316: duplicate @var / @var not at top are rejected" {
   assert_true(
     @core.scan("--@var {\nDT <- 'a'\nDT <- 'b'\n--}\nSELECT 1;\n") is Err(_),
   )
-  assert_true(
-    @core.scan("SELECT 1;\n--@var {\nDT <- 'x'\n--}\n") is Err(_),
-  )
+  assert_true(@core.scan("SELECT 1;\n--@var {\nDT <- 'x'\n--}\n") is Err(_))
 }
 
 ///|
 test "project golden 317: nested loop / nested block are rejected" {
   assert_true(
-    @core.scan("--@loop i in 1..2\n--@loop j in 1..2\nSELECT 1;\n--@endloop\n--@endloop\n")
+    @core.scan(
+      "--@loop i in 1..2\n--@loop j in 1..2\nSELECT 1;\n--@endloop\n--@endloop\n",
+    )
     is Err(_),
   )
   assert_true(
-    @core.scan("--@block b1 {\n--@block b2 {\nSET x = 1;\n--}\n--}\nSELECT 1;\n")
+    @core.scan(
+      "--@block b1 {\n--@block b2 {\nSET x = 1;\n--}\n--}\nSELECT 1;\n",
+    )
     is Err(_),
   )
 }
@@ -250,7 +260,8 @@ test "project golden 318: --} terminator, three block/loop forms + inline" {
     }
   }
   // loop 块用 --@endloop 与 --} 等价收口(既有用例已锁,这里锁块体计段)。
-  match @core.scan("SELECT 0;\n--@loop i in 1..2\nSELECT 1;\n--}\nSELECT 9;\n") {
+  match
+    @core.scan("SELECT 0;\n--@loop i in 1..2\nSELECT 1;\n--}\nSELECT 9;\n") {
     Err(e) => abort("318 loop terminator scan: \{e.code}")
     Ok(doc) => {
       assert_eq(doc.doc_segs.length(), 3)

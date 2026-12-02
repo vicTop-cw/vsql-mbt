@@ -25,7 +25,9 @@ fn dag_of(files : Array[(String, @core.Document)]) -> @emit.DagGraph {
 
 ///|
 test "order edges chain the segments of one file" {
-  let doc = scan_ok("SELECT 0;\n--@loop i in 1..2\nSELECT 1;\n--@endloop\nSELECT 9;\n")
+  let doc = scan_ok(
+    "SELECT 0;\n--@loop i in 1..2\nSELECT 1;\n--@endloop\nSELECT 9;\n",
+  )
   let g = dag_of([("a.vsql", doc)])
   assert_eq(g.nodes.length(), 3)
   assert_eq(g.nodes[0].deps.length(), 0)
@@ -59,7 +61,9 @@ test "after bare file is minimized to the sink node" {
 test "after explicit edge removed by minimization warns W_AFTER_REDUNDANT" {
   // Chain 1 -> 2 -> 3 (order) plus explicit --@after #1 on segment 3:
   // the spec §3.3 example; 3's direct predecessor collapses to [2].
-  let d = scan_ok("SELECT 1;\n--@after a.vsql#1\nSELECT 2;\n--@after a.vsql#1\nSELECT 3;\n")
+  let d = scan_ok(
+    "SELECT 1;\n--@after a.vsql#1\nSELECT 2;\n--@after a.vsql#1\nSELECT 3;\n",
+  )
   let g = dag_of([("a.vsql", d)])
   assert_eq(g.nodes.length(), 3)
   assert_eq(g.nodes[2].deps[0], "a.vsql#2")
@@ -119,7 +123,9 @@ test "deps are lexicographically sorted" {
 ///|
 /// Builds a 4-segment order chain a#1 -> a#2 -> a#3 -> a#4.
 fn chain4() -> @emit.DagGraph {
-  let d = scan_ok("SELECT 1;\n--@loop i in 1..2\nSELECT 2;\n--@endloop\n--@sql s3\nSELECT 3;\n--@sql s4\nSELECT 4;\n")
+  let d = scan_ok(
+    "SELECT 1;\n--@loop i in 1..2\nSELECT 2;\n--@endloop\n--@sql s3\nSELECT 3;\n--@sql s4\nSELECT 4;\n",
+  )
   dag_of([("a.vsql", d)])
 }
 
@@ -173,7 +179,10 @@ test "dag_to_json snapshot: byte-exact deterministic output" {
   // 逐字节断言:两次构建输出完全一致(plan_hash 确定性)。
   let d1b = scan_ok("SELECT 1;\n--@loop i in 1..2\nSELECT 2;\n--@endloop\n")
   let d2b = scan_ok("--@after a.vsql#2\nSELECT 3;\n")
-  let out2 = @emit.dag_to_json(dag_of([("a.vsql", d1b), ("b.vsql", d2b)])).stringify(indent=2) + "\n"
+  let out2 = @emit.dag_to_json(dag_of([("a.vsql", d1b), ("b.vsql", d2b)])).stringify(
+      indent=2,
+    ) +
+    "\n"
   assert_eq(out, out2)
   // 内容断言:节点序、deps 字典序、warnings 空。
   assert_true(out.contains("\"key\": \"a.vsql#1\""))

@@ -304,7 +304,7 @@ pub fn TransformSpec::TransformSpec(
   spec : String,
   line : Int32,
 ) -> TransformSpec {
-  { spec, line }
+  { spec, line, }
 }
 
 ///|
@@ -317,5 +317,5 @@ pub struct SinkSpec {
 
 ///|
 pub fn SinkSpec::SinkSpec(spec : String, line : Int32) -> SinkSpec {
-  { spec, line }
+  { spec, line, }
 }
