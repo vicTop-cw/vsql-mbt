@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: Apache-2.0
+// vsql-mbt tests: project-level DAG golden cases (W6, PLAN_DAG_MODES §8).
+//
+// Each case lives in `tests/golden/project/<case>/` (one or more .vsql
+// files); the expected DAG text is `<case>.dag.txt` — deterministic node
+// lines `key deps: ...` plus `W <code> <key> <message>` warning lines,
+// compared byte-for-byte (modulo trailing newlines).
+
+///|
+fn read_pg(p : String) -> String {
+  @xfs.read_file_to_string(p) catch {
+    _ => abort("cannot read golden file: " + p)
+  }
+}
+
+///|
+fn scan_pg(name : String, file : String) -> @core.Document {
+  let text = read_pg("tests/golden/project/" + name + "/" + file)
+  match @core.scan(text) {
+    Ok(d) => d
+    Err(e) =>
+      abort(
+        "scan failed for \{name}/\{file}: [\{e.code}] line \{e.line}: \{e.message}",
+      )
+  }
+}
+
+///|
+/// Runs the project DAG golden for one case: scan every listed file,
+/// build the DAG, render the text form and compare byte-for-byte.
+fn run_dag_golden(name : String, files : Array[String]) -> Unit {
+  let docs : Array[(String, @core.Document)] = []
+  for f in files {
+    docs.push((f, scan_pg(name, f)))
+  }
+  let g = match @emit.build_dag(docs) {
+    Ok(g) => g
+    Err(m) => abort("build_dag failed for \{name}: \{m}")
+  }
+  let actual = @emit.render_dag_text(g)
+  let want = read_pg("tests/golden/project/" + name + ".dag.txt")
+  if strip_tail(actual) != strip_tail(want) {
+    abort(
+      "dag golden mismatch for \{name}:\n--- actual ---\n\{actual}\n--- expected ---\n\{want}",
+    )
+  }
+}
+
+///|
+test "project golden 301: three-file linear chain via --@after" {
+  run_dag_golden("301_linear_chain", ["a.vsql", "b.vsql", "c.vsql"])
+}
+
+///|
+test "project golden 303: bare-file --@after converges to the sink node" {
+  run_dag_golden("303_bare_file", ["a.vsql", "b.vsql"])
+}
+
+///|
+test "project golden 305: --@after file#[1,3,5] raw fan-in minimizes to the sink" {
+  run_dag_golden("305_seg_list", ["a.vsql", "b.vsql"])
+}
+
+///|
+test "project golden 306: loop segment as --@after target (name addressing)" {
+  run_dag_golden("306_loop_target", ["a.vsql", "b.vsql"])
+}
+
+///|
+test "project golden 307: chained + redundant explicit edge -> 3:[2] + W_AFTER_REDUNDANT" {
+  run_dag_golden("307_redundant", ["a.vsql"])
+}
+
+///|
+test "project golden 308: --only subset lifts to the nearest surviving ancestor" {
+  let d = scan_pg("308_only", "a.vsql")
+  let g = match @emit.build_dag([("a.vsql", d)]) {
+    Ok(g) => g
+    Err(m) => abort("build_dag 308: \{m}")
+  }
+  // 全图先与金样对齐(节点集一致)。
+  let actual = @emit.render_dag_text(g)
+  let want = read_pg("tests/golden/project/308_only.dag.txt")
+  if strip_tail(actual) != strip_tail(want) {
+    abort("dag golden mismatch for 308_only:\n--- actual ---\n\{actual}\n--- expected ---\n\{want}")
+  }
+  // --only [1,4]:a#4 的直接前驱 a#3 不在子集 → 沿链上溯到 a#1。
+  let lifted = @emit.lift_dag(g, ["a.vsql#1", "a.vsql#4"])
+  assert_eq(lifted.nodes.length(), 2)
+  assert_eq(lifted.nodes[1].deps[0], "a.vsql#1")
+  assert_eq(lifted.warnings.length(), 0)
+}
+
+///|
+test "project golden 315: --@block merges SET/USE into one node" {
+  run_dag_golden("315_block", ["a.vsql"])
+}
+
+///|
+/// lint golden for the transform/sink/dialect suite: `@analyze.lint` on
+/// the fixture, text-compared against `<case>.lint.txt`.
+fn run_ann_lint_golden(name : String) -> Unit {
+  let text = read_pg("tests/golden/project/" + name + ".vsql")
+  let doc = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("scan failed for \{name}: [\{e.code}] \{e.message}")
+  }
+  let rendered = @core.pass_through_text(doc)
+  let report = @analyze.lint(doc, rendered)
+  let actual = @analyze.render_lint_text(report)
+  let want = read_pg("tests/golden/project/" + name + ".lint.txt")
+  if strip_tail(actual) != strip_tail(want) {
+    abort(
+      "lint golden mismatch for \{name}:\n--- actual ---\n\{actual}\n--- expected ---\n\{want}",
+    )
+  }
+}
+
+///|
+test "project golden 337-341: transform/sink/dialect lint (valid)" {
+  run_ann_lint_golden("337_transform_py")
+  run_ann_lint_golden("338_transform_col_type")
+  run_ann_lint_golden("339_sink_multi")
+  run_ann_lint_golden("340_dialect_pg")
+  run_ann_lint_golden("341_ann_chain")
+}
+
+///|
+test "project golden 342-345: stable error codes via lint" {
+  run_ann_lint_golden("342_sink_unknown")
+  run_ann_lint_golden("343_sink_mode")
+  run_ann_lint_golden("344_transform_param")
+  run_ann_lint_golden("345_dialect_unknown")
+}
+
+///|
+test "project golden 309: after error trio (unknown / seg / cycle)" {
+  // 未知目标文件
+  let b1 = scan_pg("309_errors", "b_unknown.vsql")
+  assert_true(@emit.build_dag([("b.vsql", b1)]) is Err(_))
+  // 段号越界 → E_AFTER_SEG(列出全部段)
+  let a = scan_pg("309_errors", "a.vsql")
+  match @emit.build_dag([("a.vsql", a), ("b.vsql", scan_pg("309_errors", "b_seg.vsql"))]) {
+    Err(m) => assert_true(m.contains("E_AFTER_SEG"))
+    Ok(_) => abort("expected E_AFTER_SEG")
+  }
+  // 跨文件环 → E_CYCLE(a 依赖 b,b 又依赖 a)
+  let ca = match @core.scan("--@after b.vsql#1\nSELECT 1;\n") {
+    Ok(d) => d
+    Err(e) => abort("309 cycle scan a: \{e.code}")
+  }
+  let cb = match @core.scan("--@after a.vsql#1\nSELECT 2;\n") {
+    Ok(d) => d
+    Err(e) => abort("309 cycle scan b: \{e.code}")
+  }
+  match @emit.build_dag([("a.vsql", ca), ("b.vsql", cb)]) {
+    Err(m) => assert_true(m.contains("E_CYCLE"))
+    Ok(_) => abort("expected E_CYCLE")
+  }
+}
+
+///|
+test "project golden 316: duplicate @var / @var not at top are rejected" {
+  assert_true(
+    @core.scan("--@var {\nDT <- 'a'\nDT <- 'b'\n--}\nSELECT 1;\n") is Err(_),
+  )
+  assert_true(
+    @core.scan("SELECT 1;\n--@var {\nDT <- 'x'\n--}\n") is Err(_),
+  )
+}
+
+///|
+test "project golden 317: nested loop / nested block are rejected" {
+  assert_true(
+    @core.scan("--@loop i in 1..2\n--@loop j in 1..2\nSELECT 1;\n--@endloop\n--@endloop\n")
+    is Err(_),
+  )
+  assert_true(
+    @core.scan("--@block b1 {\n--@block b2 {\nSET x = 1;\n--}\n--}\nSELECT 1;\n")
+    is Err(_),
+  )
+}
+
+///|
+test "project golden 318: --} terminator, three block/loop forms + inline" {
+  // block 块 + 内联终结符:块体单段,语句数 1。
+  match @core.scan("--@block b1 { SET x = 1; --}\nSELECT 1;\n") {
+    Err(e) => abort("318 inline block scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.doc_segs.length(), 2)
+      assert_eq(doc.doc_segs[0].name, "b1")
+      assert_eq(doc.doc_segs[0].stmts, 1)
+      assert_eq(doc.doc_segs[1].idx, 2)
+    }
+  }
+  // loop 块用 --@endloop 与 --} 等价收口(既有用例已锁,这里锁块体计段)。
+  match @core.scan("SELECT 0;\n--@loop i in 1..2\nSELECT 1;\n--}\nSELECT 9;\n") {
+    Err(e) => abort("318 loop terminator scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.doc_segs.length(), 3)
+      assert_eq(doc.doc_segs[1].kind, "loop")
+      assert_eq(doc.doc_segs[1].name, "i")
+    }
+  }
+}
+
+///|
+test "project golden 322/328: @var full forms + @run family structured, no execution" {
+  let d = scan_pg("322_var_full", "a.vsql")
+  // 328:六形态全部结构化;vars.dialect / run_form 正确;SQL 原文保真。
+  assert_eq(d.vars.length(), 6)
+  assert_eq(d.vars[0].1.kind, "str")
+  assert_eq(d.vars[1].1.kind, "expr")
+  assert_eq(d.vars[2].1.kind, "file")
+  // 322:plain @run 走配置缺省方言(dialect 空 = 未绑定);build 期零执行。
+  assert_eq(d.vars[3].1.kind, "run")
+  assert_eq(d.vars[3].1.dialect, "")
+  assert_eq(d.vars[3].1.run_form, "sql")
+  assert_eq(d.vars[3].1.value, "select max(ds) from db.cal")
+  assert_eq(d.vars[4].1.kind, "run")
+  assert_eq(d.vars[4].1.dialect, "pg")
+  assert_eq(d.vars[4].1.run_form, "file")
+  assert_eq(d.vars[5].1.kind, "run")
+  assert_eq(d.vars[5].1.dialect, "spark")
+  // 段骨架保留:仅一个 SQL 段(含 ${DT} 原文)+ 一个 loop 段。
+  assert_eq(d.doc_segs.length(), 2)
+  assert_eq(d.doc_segs[0].kind, "sql")
+  assert_true(d.doc_segs[0].stmts >= 1)
+  assert_eq(d.doc_segs[1].kind, "loop")
+}
+
+///|
+test "project golden 323: loop segment name + order locked at scan layer" {
+  let d = scan_pg("322_var_full", "a.vsql")
+  // 扫描层锁定 loop 段名与顺序;实例名 {name}__N 的展开属 render 期(W8),
+  // 静态层只保证段名与段序确定。
+  assert_eq(d.doc_segs[1].kind, "loop")
+  assert_eq(d.doc_segs[1].name, "i")
+  assert_eq(d.doc_segs[1].idx, 2)
+}
+
+///|
+test "project golden 329: unknown @run dialect suffix is E_RUN_DIALECT" {
+  assert_true(
+    @core.scan("--@var {\n--@run_sqlserver X <- 'q'\n--}\nSELECT 1;\n")
+    is Err(_),
+  )
+}
+
+///|
+test "project golden 330: unregistered dialect is E_RUN_CONFIG (config layer)" {
+  match @core.parse_config("") {
+    Err(m) => abort("parse_config: \{m}")
+    Ok(cfg) =>
+      match @core.resolve_run_dialect(cfg, "mysql") {
+        Err(m) => assert_true(m.contains("E_RUN_CONFIG"))
+        Ok(d) => abort("expected E_RUN_CONFIG, got " + d)
+      }
+  }
+}

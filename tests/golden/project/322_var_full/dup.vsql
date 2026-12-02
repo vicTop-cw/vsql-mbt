@@ -1,0 +1,15 @@
+--@var {
+DT <- '2026-11-28'
+MONS <- get_months(run_date, 3)
+F <~ 'frag/x.sql'
+--@run CHK <- 'select max(ds) from db.cal'
+--@run_pg RATE <~ 'f/pg.sql'
+--@run_spark SP <- 'select 1'
+--}
+SELECT '${DT}' FROM dwh.t1;
+--@loop i in 1..2
+SELECT ${i};
+--@endloop
+--@var {
+DT2 <- 'x'
+--}
