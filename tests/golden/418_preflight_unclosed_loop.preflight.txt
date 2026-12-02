@@ -1,2 +1,3 @@
 E:2 E_LOOP_UNCLOSED loop `i` opened at line 2 is not closed with --@endloop
+W:2 W_UNCOVERED_DEP table read but not covered by --@after chain: ods.orders
 sink: 0 / transform: 0 / dialect:

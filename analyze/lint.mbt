@@ -72,6 +72,8 @@ pub fn lint(doc : @core.Document, rendered : String) -> LintReport {
   append_all(findings, f5)
   append_all(findings, f6)
   append_all(findings, ann_findings(doc))
+  append_all(findings, order_dep_findings(doc, rendered))
+  append_all(findings, loop_save_findings(doc, rendered))
   // NOTE (T0r2.2): `var_line_findings` (W_VAR_LINE_DEPRECATED) is implemented
   // but intentionally NOT wired in yet — the 71 existing golden fixtures still
   // use the line form, so wiring it now would turn every lint/preflight
@@ -471,4 +473,283 @@ fn ann_findings(doc : @core.Document) -> Array[LintFinding] {
     }
   }
   out
+}
+
+///|
+/// True when `table` is already present in `tables`.
+fn dep_in(tables : Array[String], table : String) -> Bool {
+  for t in tables {
+    if t == table {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// W7 rules (PLAN_DAG_MODES §5): `E_ORDER_CONFLICT` — same-file
+/// read-then-write inversion (segment k reads T while segment k+1 writes
+/// T; the forward self-read of segment k+1 is legal and not reported,
+/// §15.4.2) — and `W_UNCOVERED_DEP` — a table read here, written neither
+/// here nor covered by any `--@after` chain (no afters at all means
+/// uncovered; precise cross-file coverage belongs to `build_dag`).
+///|
+/// Per-segment read/write table sets, attributed by the `DocSeg.stmts`
+/// count cursor (渲染后行号会因注解行折叠而漂移,顺序归属不受影响,§B1).
+fn seg_reads_writes(
+  doc : @core.Document,
+  rendered : String,
+) -> (Array[Array[String]], Array[Array[String]]) {
+  let deps = extract_deps(rendered)
+  let seg_reads : Array[Array[String]] = []
+  let seg_writes : Array[Array[String]] = []
+  let mut cursor = 0
+  for seg in doc.doc_segs {
+    let reads : Array[String] = []
+    let writes : Array[String] = []
+    let mut c = 0
+    while c < seg.stmts && cursor < deps.statements.length() {
+      let st = deps.statements[cursor]
+      for e in st.reads {
+        if !dep_in(reads, e.table) {
+          reads.push(e.table)
+        }
+      }
+      for e in st.writes {
+        if !dep_in(writes, e.table) {
+          writes.push(e.table)
+        }
+      }
+      cursor = cursor + 1
+      c = c + 1
+    }
+    seg_reads.push(reads)
+    seg_writes.push(writes)
+  }
+  (seg_reads, seg_writes)
+}
+
+///|
+/// W7 rules (PLAN_DAG_MODES §5): `E_ORDER_CONFLICT` — same-file
+/// read-then-write inversion (segment k reads T while segment k+1 writes
+/// T; the forward self-read of segment k+1 is legal and not reported,
+/// §15.4.2) — and `W_UNCOVERED_DEP` — a table read here, written neither
+/// here nor covered by any `--@after` chain (no afters at all means
+/// uncovered; precise cross-file coverage belongs to `build_dag`).
+fn order_dep_findings(
+  doc : @core.Document,
+  rendered : String,
+) -> Array[LintFinding] {
+  let out : Array[LintFinding] = []
+  let (seg_reads, seg_writes) = seg_reads_writes(doc, rendered)
+  // E_ORDER_CONFLICT:段 k 读 T 而段 k+1 写 T(数据倒挂);正向自读合法。
+  let n = seg_reads.length()
+  let mut k = 0
+  while k + 1 < n {
+    for t in seg_reads[k] {
+      if dep_in(seg_writes[k + 1], t) {
+        out.push(
+          LintFinding(
+            "E_ORDER_CONFLICT",
+            "error",
+            doc.doc_segs[k].line,
+            "table read at segment " + (k + 1).to_string() +
+            " but written at segment " + (k + 2).to_string() + ": " + t,
+          ),
+        )
+      }
+    }
+    k = k + 1
+  }
+  // W_UNCOVERED_DEP:文件内无任何 --@after 时,本地不产出的读表视为未覆盖;
+  // 有 after 链则假定覆盖,精确跨文件判定属 build_dag(§3)。
+  if doc.afters.length() == 0 {
+    let all_writes : Array[String] = []
+    for w in seg_writes {
+      for t in w {
+        if !dep_in(all_writes, t) {
+          all_writes.push(t)
+        }
+      }
+    }
+    let reported : Array[String] = []
+    let mut si = 0
+    for reads in seg_reads {
+      for t in reads {
+        if !dep_in(all_writes, t) && !dep_in(reported, t) {
+          reported.push(t)
+          out.push(
+            LintFinding(
+              "W_UNCOVERED_DEP",
+              "warning",
+              doc.doc_segs[si].line,
+              "table read but not covered by --@after chain: " + t,
+            ),
+          )
+        }
+      }
+      si = si + 1
+    }
+  }
+  out
+}
+
+///|
+/// W7 rules (PLAN_DAG_MODES §5): `E_SQL_DUP` — duplicate `@sql` segment
+/// names; `E_LOOP_LIMIT` — literal loop range exceeds the 5000-instance
+/// dynamic cap; `E_PARALLEL_VAR` — `parallel_work_id` references an
+/// undefined variable; `E_SAVE_NO_WRITE` — `@save` attached to a block
+/// whose body has no write statement.
+fn loop_save_findings(
+  doc : @core.Document,
+  rendered : String,
+) -> Array[LintFinding] {
+  let out : Array[LintFinding] = []
+  let named : Array[String] = []
+  for seg in doc.doc_segs {
+    if seg.kind == "sql" && !seg.name.is_empty() {
+      if dep_in(named, seg.name) {
+        out.push(
+          LintFinding(
+            "E_SQL_DUP",
+            "error",
+            seg.line,
+            "duplicate @sql name: " + seg.name,
+          ),
+        )
+      } else {
+        named.push(seg.name)
+      }
+    }
+  }
+  for lp in doc.loops {
+    // E_LOOP_LIMIT:字面量范围展开数 > 5000(§2.2 上限);>100 自动降级
+    // dynamic 不报错(loops.mode 落库属后续切片)。
+    match (int_of(lp.start), int_of(lp.end)) {
+      (Some(sv), Some(ev)) => {
+        if ev - sv + 1 > 5000 {
+          out.push(
+            LintFinding(
+              "E_LOOP_LIMIT",
+              "error",
+              lp.line,
+              "loop instances exceed the 5000 dynamic cap: " + lp.start + ".." + lp.end,
+            ),
+          )
+        }
+      }
+      _ => ()
+    }
+    // E_PARALLEL_VAR:parallel_work_id 引用未定义变量(§2.2)。
+    let pw = lp.parallel_work_id
+    if pw.has_prefix("${") && pw.has_suffix("}") {
+      let ref_name = pw[2:pw.length() - 1].trim().to_owned()
+      let mut defined = false
+      for (vn, _v) in doc.vars {
+        if vn == ref_name {
+          defined = true
+        }
+      }
+      if !defined {
+        out.push(
+          LintFinding(
+            "E_PARALLEL_VAR",
+            "error",
+            lp.line,
+            "parallel_work_id references undefined variable: " + ref_name,
+          ),
+        )
+      }
+    }
+  }
+  // E_SAVE_NO_WRITE:@save 前置 block,块内无写表语句(§1.2)。
+  let (_seg_reads, seg_writes) = seg_reads_writes(doc, rendered)
+  let mut prev_end : Int32 = 0
+  let mut idx = 0
+  for seg in doc.doc_segs {
+    if seg.kind == "block" {
+      for sv in doc.saves {
+        if sv.line > prev_end && sv.line < seg.line && seg_writes[idx].length() == 0 {
+          out.push(
+            LintFinding(
+              "E_SAVE_NO_WRITE",
+              "error",
+              sv.line,
+              "--@save attached to a block with no write statement: " + sv.path,
+            ),
+          )
+        }
+      }
+    }
+    // E_SAVE_LOOP_FIXED:loop 内 @save 路径不含循环变量(§2.3)——按
+    // `${name}` 占位符引用判定,子串包含对单字母变量误放行(如 "fixed")。
+    if seg.kind == "loop" && seg.name != "" {
+      let placeholder = "${" + seg.name + "}"
+      for sv in doc.saves {
+        if sv.line >= seg.line && sv.line <= seg.end_line && !sv.path.contains(placeholder) {
+          out.push(
+            LintFinding(
+              "E_SAVE_LOOP_FIXED",
+              "error",
+              sv.line,
+              "--@save inside loop `" + seg.name + "` must reference the loop variable in its path: " + sv.path,
+            ),
+          )
+        }
+      }
+    }
+    prev_end = seg.end_line
+    idx = idx + 1
+  }
+  out
+}
+
+///|
+/// Parses a non-negative decimal integer literal; `None` otherwise.
+fn int_of(s : String) -> Int32? {
+  if s.is_empty() {
+    return None
+  }
+  let mut n = 0
+  let mut i = 0
+  while i < s.length() {
+    let c = s[i].to_int()
+    if c < 0x30 || c > 0x39 {
+      return None
+    }
+    n = n * 10 + (c - 0x30)
+    i = i + 1
+  }
+  Some(n)
+}
+
+///|
+/// Runs all lint rules with severity overrides (§5 lint config): findings
+/// whose code appears in `severity` get the configured level and the
+/// error/warning counters are recomputed. `lint()` is the default (no
+/// overrides).
+pub fn lint_with_severity(
+  doc : @core.Document,
+  rendered : String,
+  severity : Array[(String, String)],
+) -> LintReport {
+  let report = lint(doc, rendered)
+  if severity.length() == 0 {
+    return report
+  }
+  let findings : Array[LintFinding] = []
+  let mut errors = 0
+  for f in report.findings {
+    let mut level = f.level
+    for pair in severity {
+      if pair.0 == f.code {
+        level = pair.1
+      }
+    }
+    if level == "error" {
+      errors = errors + 1
+    }
+    findings.push(LintFinding(f.code, level, f.line, f.message))
+  }
+  LintReport::LintReport(findings, errors, findings.length() - errors)
 }

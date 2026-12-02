@@ -1,2 +1,2 @@
 E:2 E_LOOP_DANGLING --@endloop has no matching --@loop
-
+W:3 W_UNCOVERED_DEP table read but not covered by --@after chain: dwh.l2
