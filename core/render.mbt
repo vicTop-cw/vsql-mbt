@@ -19,6 +19,18 @@ pub fn render(
   doc : Document,
   resolve_fragment : (String) -> Result[String, String],
 ) -> Result[String, VsqlError] {
+  render_doc_with(doc, doc.vars, resolve_fragment)
+}
+
+///|
+/// Render with explicit variable bindings (§13/W8): `run`-kind vars
+/// carry executor-supplied values via `vars` — the build path never
+/// evaluates (R1).
+fn render_doc_with(
+  doc : Document,
+  vars : Array[(String, VarDef)],
+  resolve_fragment : (String) -> Result[String, String],
+) -> Result[String, VsqlError] {
   let parts : Array[String] = []
   for seg in doc.segments {
     match seg {
@@ -41,13 +53,13 @@ pub fn render(
             )
           Ok(content) =>
             match
-              substitute_vars(strip_trailing_newlines(content), doc.vars, line) {
+              substitute_vars(strip_trailing_newlines(content), vars, line) {
               Err(e) => return Err(e)
               Ok(c) => parts.push(c)
             }
         }
       Raw(text, line) =>
-        match substitute_vars(text, doc.vars, line) {
+        match substitute_vars(text, vars, line) {
           Err(e) => return Err(e)
           Ok(c) => parts.push(c)
         }
@@ -224,4 +236,244 @@ fn join_by(parts : Array[String], sep : String) -> String {
     first = false
   }
   sb.to_string()
+}
+
+///|
+/// Renders a single segment, appending to `parts`. `vars` carries the
+/// effective variable bindings (doc vars plus an optional loop-variable
+/// binding during static expansion).
+fn render_seg_into(
+  seg : Segment,
+  doc : Document,
+  resolve_fragment : (String) -> Result[String, String],
+  extra_name : String,
+  extra_value : String,
+  parts : Array[String],
+) -> Result[Unit, VsqlError] {
+  let vars : Array[(String, VarDef)] = []
+  for v in doc.vars {
+    vars.push(v)
+  }
+  if extra_name != "" {
+    vars.push((extra_name, VarDef(extra_name, extra_value, 0)))
+  }
+  match seg {
+    Var(_, _, _, _) => ()
+    Save(_, _, _) => ()
+    LoopStart(_, _, _, _, raw) => parts.push(raw)
+    LoopEnd(raw, _) => parts.push(raw)
+    Check(_, _, raw) => parts.push(raw)
+    After(_, _, raw) => parts.push(raw)
+    BlockStart(_, _, raw) => parts.push(raw)
+    BlockEnd(raw, _) => parts.push(raw)
+    Transform(_, _, raw) => parts.push(raw)
+    Sink(_, _, raw) => parts.push(raw)
+    Dialect(_, _, raw) => parts.push(raw)
+    Sql(path, line, _) =>
+      match resolve_fragment(path) {
+        Err(msg) =>
+          return Err(
+            VsqlError("E_SQL_NO_FILE", line, "fragment not found: " + msg),
+          )
+        Ok(content) =>
+          match substitute_vars(strip_trailing_newlines(content), vars, line) {
+            Err(e) => return Err(e)
+            Ok(c) => parts.push(c)
+          }
+      }
+    Raw(text, line) =>
+      match substitute_vars(text, vars, line) {
+        Err(e) => return Err(e)
+        Ok(c) => parts.push(c)
+      }
+  }
+  Ok(())
+}
+
+///|
+/// Looks up the loop expansion mode by name (§2.2); a name without a
+/// matching `LoopSpec` is treated as dynamic.
+fn loop_mode_of(doc : Document, name : String) -> String {
+  for lp in doc.loops {
+    if lp.name == name {
+      return lp.mode
+    }
+  }
+  "dynamic"
+}
+
+///|
+/// Render with static loop expansion (§2.2): `mode=static` loops
+/// (literal range, ≤100) repeat their body once per iteration with the
+/// loop variable bound (`${name}` -> iteration value); the `--@loop` /
+/// `--@endloop` lines are dropped. `mode=dynamic` loops (non-literal or
+/// >100 auto-downgrade) keep the current verbatim pass-through behavior,
+/// including the `--@loop` / `--@endloop` lines. `render()` itself is
+/// unchanged; the executor/dag layer opts into expansion explicitly.
+pub fn expand_loops(
+  doc : Document,
+  resolve_fragment : (String) -> Result[String, String],
+) -> Result[String, VsqlError] {
+  let parts : Array[String] = []
+  let segs = doc.segments
+  let mut i = 0
+  while i < segs.length() {
+    match segs[i] {
+      LoopStart(name, _start, _end, line, _) => {
+        // 配对 --@endloop(不允许嵌套,§C)。
+        let mut j = i + 1
+        let mut found = false
+        while j < segs.length() {
+          match segs[j] {
+            LoopEnd(_, _) => {
+              found = true
+              break
+            }
+            _ => j = j + 1
+          }
+        }
+        if !found {
+          return Err(
+            VsqlError(
+              "E_LOOP_UNCLOSED", line, "loop is not closed with --@endloop",
+            ),
+          )
+        }
+        if loop_mode_of(doc, name) == "static" {
+          // 静态展开:逐迭代绑定循环变量(声明序),头尾行丢弃。
+          let mut k = 1
+          let mut iterated = false
+          for lp in doc.loops {
+            if lp.name == name {
+              match (parse_int_lit(lp.start), parse_int_lit(lp.end)) {
+                (Some(sv), Some(ev)) => {
+                  k = sv
+                  while k <= ev {
+                    let mut m = i + 1
+                    while m < j {
+                      match
+                        render_seg_into(
+                          segs[m],
+                          doc,
+                          resolve_fragment,
+                          name,
+                          k.to_string(),
+                          parts,
+                        ) {
+                        Err(e) => return Err(e)
+                        Ok(_) => ()
+                      }
+                      m = m + 1
+                    }
+                    k = k + 1
+                  }
+                  iterated = true
+                }
+                _ => ()
+              }
+            }
+          }
+          if !iterated {
+            // 非字面量却标 static:按 dynamic 透传兜底(不应发生)。
+            let mut m = i
+            while m <= j {
+              match
+                render_seg_into(segs[m], doc, resolve_fragment, "", "", parts) {
+                Err(e) => return Err(e)
+                Ok(_) => ()
+              }
+              m = m + 1
+            }
+          }
+        } else {
+          // dynamic:verbatim 透传(--@loop 行与 body 原样)。
+          let mut m = i
+          while m <= j {
+            match
+              render_seg_into(segs[m], doc, resolve_fragment, "", "", parts) {
+              Err(e) => return Err(e)
+              Ok(_) => ()
+            }
+            m = m + 1
+          }
+        }
+        i = j + 1
+      }
+      _ => {
+        match render_seg_into(segs[i], doc, resolve_fragment, "", "", parts) {
+          Err(e) => return Err(e)
+          Ok(_) => ()
+        }
+        i = i + 1
+      }
+    }
+  }
+  let body = join_by(parts, "\n")
+  if doc.ends_with_newline && !body.has_suffix("\n") {
+    Ok(body + "\n")
+  } else {
+    Ok(body)
+  }
+}
+
+///|
+/// Render with `@run` evaluation (§13, W8): run-kind vars get their
+/// values via the `run_eval` callback supplied by the executor (embedded
+/// sqlite; the §2.2 whitelist is enforced by the callback side). The
+/// build path (`render`) never evaluates — R1. Non-run vars behave
+/// exactly like `render`.
+pub fn render_run(
+  doc : Document,
+  resolve_fragment : (String) -> Result[String, String],
+  run_eval : (VarDef) -> Result[String, VsqlError],
+) -> Result[String, VsqlError] {
+  let vars : Array[(String, VarDef)] = []
+  for (name, v) in doc.vars {
+    if v.kind == "run" {
+      match run_eval(v) {
+        Err(e) => return Err(e)
+        Ok(value) => vars.push((name, VarDef(name, value, v.line)))
+      }
+    } else {
+      vars.push((name, v))
+    }
+  }
+  render_doc_with(doc, vars, resolve_fragment)
+}
+
+///|
+/// Run-value whitelist (§2.2 取值规则): a `@run` query must be a single
+/// read-only statement — it starts with `SELECT` or `WITH`
+/// (case-insensitive) and contains no further `;` beyond trailing ones.
+/// Enforced by the executor side of `render_run` before hitting sqlite.
+pub fn run_query_allowed(sql : String) -> Bool {
+  let t = sql.trim().to_owned()
+  if !starts_with_ci(t, "select") && !starts_with_ci(t, "with") {
+    return false
+  }
+  let mut t2 = t
+  while t2.has_suffix(";") {
+    t2 = t2[0:t2.length() - 1].to_owned()
+  }
+  !t2.contains(";")
+}
+
+///|
+/// ASCII case-insensitive prefix test.
+fn starts_with_ci(s : String, prefix : String) -> Bool {
+  if s.length() < prefix.length() {
+    return false
+  }
+  let mut i = 0
+  while i < prefix.length() {
+    let c = s[i].to_int()
+    let p = prefix[i].to_int()
+    let cl = if c >= 0x41 && c <= 0x5A { c + 0x20 } else { c }
+    let pl = if p >= 0x41 && p <= 0x5A { p + 0x20 } else { p }
+    if cl != pl {
+      return false
+    }
+    i = i + 1
+  }
+  true
 }

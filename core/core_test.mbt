@@ -733,3 +733,104 @@ test "loop mode: static <=100, dynamic >100 or non-literal (golden 326)" {
     Ok(d) => assert_eq(d.loops[0].mode, "dynamic")
   }
 }
+
+///|
+test "expand_loops: static expands N iterations with loop var bound" {
+  match @core.scan("--@loop i in 1..3\nSELECT '${i}';\n--@endloop\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      match @core.expand_loops(doc, resolve) {
+        Err(e) => abort("unexpected: \{e.code}")
+        Ok(s) => assert_eq(s, "SELECT '1';\nSELECT '2';\nSELECT '3';\n")
+      }
+    }
+  }
+}
+
+///|
+test "expand_loops: dynamic keeps verbatim passthrough" {
+  // >100 自动降级 dynamic:--@loop 行与 body 原样透传。
+  match @core.scan("--@loop i in 1..300\nSELECT 1;\n--@endloop\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      match @core.expand_loops(doc, resolve) {
+        Err(e) => abort("unexpected: \{e.code}")
+        Ok(s) => assert_eq(s, "--@loop i in 1..300\nSELECT 1;\n--@endloop\n")
+      }
+    }
+  }
+  // 非字面量范围同样 dynamic 透传。
+  match @core.scan("--@loop i in ${a}..${b}\nSELECT 1;\n--@endloop\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      match @core.expand_loops(doc, resolve) {
+        Err(e) => abort("unexpected: \{e.code}")
+        Ok(s) =>
+          assert_eq(s, "--@loop i in ${a}..${b}\nSELECT 1;\n--@endloop\n")
+      }
+    }
+  }
+}
+
+///|
+test "render_run: run-kind vars resolve via callback, build never evaluates" {
+  match
+    @core.scan(
+      "--@var {\n--@run CHK <- 'select max(ds) from db.cal'\n--}\nSELECT '${CHK}';\n",
+    ) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      let seen_kind = StringBuilder()
+      let eval = fn(v : @core.VarDef) {
+        seen_kind.write_string(v.kind)
+        Ok("2026-11-28")
+      }
+      match @core.render_run(doc, resolve, eval) {
+        Err(e) => abort("unexpected: \{e.code}")
+        Ok(s) => assert_eq(s, "SELECT '2026-11-28';\n")
+      }
+      assert_true(seen_kind.to_string() == "run")
+      // build 路径(render)不执行:${CHK} 保持白名单 SQL 原文(R1)。
+      match @core.render(doc, resolve) {
+        Err(e) => abort("unexpected: \{e.code}")
+        Ok(s) => assert_eq(s, "SELECT 'select max(ds) from db.cal';\n")
+      }
+    }
+  }
+}
+
+///|
+test "render_run: run_eval error passthrough" {
+  match
+    @core.scan(
+      "--@var {\n--@run CHK <- 'select max(ds) from db.cal'\n--}\nSELECT '${CHK}';\n",
+    ) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      let eval = fn(_ : @core.VarDef) {
+        Err(@core.VsqlError("E_RUN_CONFIG", 1, "no sqlite"))
+      }
+      match @core.render_run(doc, resolve, eval) {
+        Err(e) => assert_eq(e.code, "E_RUN_CONFIG")
+        Ok(_) => abort("expected E_RUN_CONFIG")
+      }
+    }
+  }
+}
+
+///|
+test "run_query_allowed: §2.2 whitelist" {
+  assert_true(@core.run_query_allowed("select max(ds) from db.cal"))
+  assert_true(@core.run_query_allowed("WITH x AS (SELECT 1) SELECT * FROM x"))
+  assert_true(@core.run_query_allowed("SELECT 1;"))
+  // 非白名单语句。
+  assert_true(!@core.run_query_allowed("INSERT INTO t SELECT 1"))
+  assert_true(!@core.run_query_allowed("DROP TABLE t"))
+  // 多语句:顶层出现额外 `;`。
+  assert_true(!@core.run_query_allowed("SELECT 1; SELECT 2"))
+}
