@@ -40,3 +40,46 @@ test "select_dialect: spark/pg resolve, others E_DIALECT_UNSUPPORTED" {
   assert_true(@dialect.select_dialect("sqlite") is Err(_))
   assert_true(@dialect.select_dialect("oracle") is Err(_))
 }
+
+///|
+test "render_dialect: --@dialect selects renderer (identity) and drops the line" {
+  match @core.scan("--@dialect pg\nSELECT 1;\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      match @dialect.render_dialect(doc, resolve) {
+        Err(e) => abort("unexpected: \{e.code}")
+        Ok(s) => assert_eq(s, "SELECT 1;\n")
+      }
+    }
+  }
+}
+
+///|
+test "render_dialect: unsupported dialect keeps verbatim passthrough" {
+  // oracle 合法但无渲染器:verbatim 透传(lint 另报 W_DIALECT_UNSUPPORTED)。
+  match @core.scan("--@dialect oracle\nSELECT 1;\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      match @dialect.render_dialect(doc, resolve) {
+        Err(e) => abort("unexpected: \{e.code}")
+        Ok(s) => assert_eq(s, "SELECT 1;\n")
+      }
+    }
+  }
+}
+
+///|
+test "render_dialect: no --@dialect behaves like render" {
+  match @core.scan("--@var dt 1\nSELECT '${dt}';\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      match @dialect.render_dialect(doc, resolve) {
+        Err(e) => abort("unexpected: \{e.code}")
+        Ok(s) => assert_eq(s, "SELECT '1';\n")
+      }
+    }
+  }
+}

@@ -64,7 +64,17 @@ pub fn PreflightReport::PreflightReport(
   transforms : Int32,
   dialects : Array[String],
 ) -> PreflightReport {
-  { ok, scan_error, findings, errors, warnings, deps, sinks, transforms, dialects, }
+  {
+    ok,
+    scan_error,
+    findings,
+    errors,
+    warnings,
+    deps,
+    sinks,
+    transforms,
+    dialects,
+  }
 }
 
 ///|
@@ -132,7 +142,14 @@ pub fn preflight(template : String) -> PreflightReport {
 /// (`E:` / `W:` prefix, same format as the lint CLI); an empty report
 /// renders as `ok`.
 pub fn render_preflight_text(r : PreflightReport) -> String {
-  let summary = ("sink: " + r.sinks.length().to_string() + " / transform: " + r.transforms.to_string() + " / dialect: " + join_dialects(r.dialects)).trim_end().to_owned()
+  let summary = ("sink: " +
+    r.sinks.length().to_string() +
+    " / transform: " +
+    r.transforms.to_string() +
+    " / dialect: " +
+    join_dialects(r.dialects))
+    .trim_end()
+    .to_owned()
   if r.findings.length() == 0 {
     // S9:即便全净也输出 sink/transform/dialect 汇总行。
     return "ok\n" + summary + "\n"
