@@ -133,6 +133,10 @@ pub struct LoopSpec {
   /// `parallel_work_id` header param, verbatim ("${var}" refs included;
   /// empty = unset = 并行,调度属性).
   parallel_work_id : String
+  /// Expansion strategy (§2.2): "static" for a literal range of ≤100
+  /// instances, "dynamic" otherwise (>100 auto-downgrades, non-literal
+  /// ranges are dynamic by definition).
+  mode : String
 }
 
 ///|
@@ -143,8 +147,9 @@ pub fn LoopSpec::LoopSpec(
   line : Int32,
   end_line : Int32,
   parallel_work_id : String,
+  mode : String,
 ) -> LoopSpec {
-  { name, start, end, line, end_line, parallel_work_id, }
+  { name, start, end, line, end_line, parallel_work_id, mode, }
 }
 
 ///|

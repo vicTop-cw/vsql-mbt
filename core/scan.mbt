@@ -194,7 +194,9 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
         )
       }
       open_stack.push(loops.length())
-      loops.push(LoopSpec(name, start, end, line_no, -1, pwid))
+      loops.push(
+        LoopSpec(name, start, end, line_no, -1, pwid, loop_mode(start, end)),
+      )
       segments.push(LoopStart(name, start, end, line_no, line))
     } else if is_annotation(trimmed, "--@endloop") {
       if open_stack.length() > 0 {
@@ -208,6 +210,7 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
           l.line,
           line_no,
           l.parallel_work_id,
+          l.mode,
         )
       }
       segments.push(LoopEnd(line, line_no))
@@ -423,6 +426,7 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
           l.line,
           line_no,
           l.parallel_work_id,
+          l.mode,
         )
         segments.push(LoopEnd(line, line_no))
       } else {
@@ -1226,4 +1230,39 @@ pub fn is_ident(s : String) -> Bool {
     i = i + 1
   }
   true
+}
+
+///|
+/// Loop expansion strategy (§2.2): a literal range of ≤100 instances is
+/// static; >100 auto-downgrades to dynamic without an error; non-literal
+/// ranges are dynamic by definition.
+fn loop_mode(start : String, end : String) -> String {
+  match (parse_int_lit(start), parse_int_lit(end)) {
+    (Some(s), Some(e)) =>
+      if e - s + 1 <= 100 {
+        "static"
+      } else {
+        "dynamic"
+      }
+    _ => "dynamic"
+  }
+}
+
+///|
+/// Parses a non-negative decimal integer literal; `None` otherwise.
+fn parse_int_lit(s : String) -> Int32? {
+  if s.is_empty() {
+    return None
+  }
+  let mut n = 0
+  let mut i = 0
+  while i < s.length() {
+    let c = s[i].to_int()
+    if c < 0x30 || c > 0x39 {
+      return None
+    }
+    n = n * 10 + (c - 0x30)
+    i = i + 1
+  }
+  Some(n)
 }

@@ -714,3 +714,22 @@ test "substitute vars escapes: $$ / $${X} / {{X}} (golden 327)" {
     Err(e) => abort("unexpected: \{e.code}")
   }
 }
+
+///|
+test "loop mode: static <=100, dynamic >100 or non-literal (golden 326)" {
+  // 字面量 1..3 → static(golden 105/121 已逐字节覆盖)。
+  match @core.scan("--@loop i in 1..3\nSELECT 1;\n--@endloop\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(d) => assert_eq(d.loops[0].mode, "static")
+  }
+  // 字面量 1..300 → 自动降级 dynamic,不报错。
+  match @core.scan("--@loop i in 1..300\nSELECT 1;\n--@endloop\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(d) => assert_eq(d.loops[0].mode, "dynamic")
+  }
+  // 非字面量(变量范围)→ dynamic。
+  match @core.scan("--@loop i in ${a}..${b}\nSELECT 1;\n--@endloop\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(d) => assert_eq(d.loops[0].mode, "dynamic")
+  }
+}
