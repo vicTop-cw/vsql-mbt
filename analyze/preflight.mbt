@@ -44,6 +44,12 @@ pub struct PreflightReport {
   errors : Int32
   warnings : Int32
   deps : DepsReport
+  /// Registered sink targets in declaration order (S9).
+  sinks : Array[String]
+  /// Number of `--@transform` annotations (S9).
+  transforms : Int32
+  /// Normalized `--@dialect` names in declaration order (S9).
+  dialects : Array[String]
 }
 
 ///|
@@ -54,8 +60,11 @@ pub fn PreflightReport::PreflightReport(
   errors : Int32,
   warnings : Int32,
   deps : DepsReport,
+  sinks : Array[String],
+  transforms : Int32,
+  dialects : Array[String],
 ) -> PreflightReport {
-  { ok, scan_error, findings, errors, warnings, deps, }
+  { ok, scan_error, findings, errors, warnings, deps, sinks, transforms, dialects, }
 }
 
 ///|
@@ -77,6 +86,9 @@ pub fn preflight(template : String) -> PreflightReport {
         1,
         0,
         extract_deps(""),
+        [],
+        0,
+        [],
       )
     Ok(doc) => {
       let rendered = match
@@ -96,6 +108,10 @@ pub fn preflight(template : String) -> PreflightReport {
           warnings = warnings + 1
         }
       }
+      let sink_list : Array[String] = []
+      for s in doc.sinks {
+        sink_list.push(s.spec)
+      }
       PreflightReport(
         errors == 0,
         None,
@@ -103,6 +119,9 @@ pub fn preflight(template : String) -> PreflightReport {
         errors,
         warnings,
         extract_deps(rendered),
+        sink_list,
+        doc.transforms.length(),
+        doc.dialects,
       )
     }
   }
@@ -113,8 +132,10 @@ pub fn preflight(template : String) -> PreflightReport {
 /// (`E:` / `W:` prefix, same format as the lint CLI); an empty report
 /// renders as `ok`.
 pub fn render_preflight_text(r : PreflightReport) -> String {
+  let summary = ("sink: " + r.sinks.length().to_string() + " / transform: " + r.transforms.to_string() + " / dialect: " + join_dialects(r.dialects)).trim_end().to_owned()
   if r.findings.length() == 0 {
-    return "ok"
+    // S9:即便全净也输出 sink/transform/dialect 汇总行。
+    return "ok\n" + summary + "\n"
   }
   let sb = StringBuilder()
   for f in r.findings {
@@ -122,6 +143,22 @@ pub fn render_preflight_text(r : PreflightReport) -> String {
     sb.write_stringview(
       prefix + ":" + f.line.to_string() + " " + f.code + " " + f.message + "\n",
     )
+  }
+  sb.write_string(summary + "\n")
+  sb.to_string()
+}
+
+///|
+/// Joins normalized dialect names for the preflight summary line.
+fn join_dialects(names : Array[String]) -> String {
+  let sb = StringBuilder()
+  let mut first = true
+  for n in names {
+    if !first {
+      sb.write_string(",")
+    }
+    sb.write_string(n)
+    first = false
   }
   sb.to_string()
 }

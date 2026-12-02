@@ -71,6 +71,7 @@ pub fn lint(doc : @core.Document, rendered : String) -> LintReport {
   append_all(findings, f4)
   append_all(findings, f5)
   append_all(findings, f6)
+  append_all(findings, ann_findings(doc))
   // NOTE (T0r2.2): `var_line_findings` (W_VAR_LINE_DEPRECATED) is implemented
   // but intentionally NOT wired in yet — the 71 existing golden fixtures still
   // use the line form, so wiring it now would turn every lint/preflight
@@ -295,7 +296,11 @@ fn missing_annotation_findings(
   // `--@after` counts as a vsql annotation too (W6): a file whose only
   // annotation is a file-level dependency is not "plain SQL".
   let v5 = doc.afters.length() == 0
-  let none = v0 && v1 && v2 && v3 && v4 && v5
+  // transform/sink/dialect 同理(transform/sink/dialect 对齐 S8)。
+  let v6 = doc.transforms.length() == 0
+  let v7 = doc.sinks.length() == 0
+  let v8 = doc.dialects.length() == 0
+  let none = v0 && v1 && v2 && v3 && v4 && v5 && v6 && v7 && v8
   if !none {
     return out
   }
@@ -379,4 +384,91 @@ fn append_all(list : Array[LintFinding], more : Array[LintFinding]) -> Unit {
   for m in more {
     list.push(m)
   }
+}
+
+///|
+/// transform/sink/dialect rules (alignment S8): per-annotation validation
+/// via the P1 parsers (`E_TRANSFORM_PARAM/VALUE`, `E_SINK_UNKNOWN/MODE`,
+/// `E_DIALECT_UNKNOWN`), plus `W_DIALECT_UNSUPPORTED` (valid name but no
+/// renderer in this repo), `W_ANN_DANGLING` (annotation attaches to no
+/// segment) and `W_MULTI_DIALECT` (several `--@dialect` on one segment).
+fn ann_findings(doc : @core.Document) -> Array[LintFinding] {
+  let out : Array[LintFinding] = []
+  for t in doc.transforms {
+    match @core.parse_transform_spec(t.spec, t.line) {
+      Ok(_) => ()
+      Err(e) => out.push(LintFinding(e.code, "error", e.line, e.message))
+    }
+  }
+  for s in doc.sinks {
+    match @core.parse_sink_spec(s.spec, s.line) {
+      Ok(_) => ()
+      Err(e) => out.push(LintFinding(e.code, "error", e.line, e.message))
+    }
+  }
+  for seg in doc.segments {
+    match seg {
+      @core.Dialect(name, line, _) => {
+        match @core.parse_dialect_spec(name, line) {
+          Ok(normalized) => {
+            if !(normalized == "spark" || normalized == "pg") {
+              out.push(
+                LintFinding(
+                  "W_DIALECT_UNSUPPORTED",
+                  "warning",
+                  line,
+                  "--@dialect " + normalized + " has no renderer in this repo (Clip-side only)",
+                ),
+              )
+            }
+          }
+          Err(e) => out.push(LintFinding(e.code, "error", e.line, e.message))
+        }
+      }
+      _ => ()
+    }
+  }
+  // 悬挂/重复:声明量 vs 附着量。
+  let mut t_attached = 0
+  let mut s_attached = 0
+  let mut d_attached = 0
+  for seg in doc.doc_segs {
+    t_attached = t_attached + seg.transforms.length()
+    s_attached = s_attached + seg.sinks.length()
+    if seg.dialect != "" {
+      d_attached = d_attached + 1
+    }
+  }
+  if doc.transforms.length() > t_attached || doc.sinks.length() > s_attached {
+    out.push(
+      LintFinding(
+        "W_ANN_DANGLING",
+        "warning",
+        0,
+        "transform/sink annotations attach to no segment",
+      ),
+    )
+  }
+  if doc.dialects.length() > d_attached {
+    if d_attached == 0 {
+      out.push(
+        LintFinding(
+          "W_ANN_DANGLING",
+          "warning",
+          0,
+          "--@dialect attaches to no segment",
+        ),
+      )
+    } else {
+      out.push(
+        LintFinding(
+          "W_MULTI_DIALECT",
+          "warning",
+          0,
+          "multiple --@dialect on one segment",
+        ),
+      )
+    }
+  }
+  out
 }
