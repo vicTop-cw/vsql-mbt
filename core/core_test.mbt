@@ -834,3 +834,26 @@ test "run_query_allowed: §2.2 whitelist" {
   // 多语句:顶层出现额外 `;`。
   assert_true(!@core.run_query_allowed("SELECT 1; SELECT 2"))
 }
+
+///|
+test "split_statements: top-level semicolons, quotes and comments (W2)" {
+  // 顶层 ; 切分,语句保留原文含分号,trim 去空段。
+  assert_eq(@core.split_statements("SELECT a;\nSELECT b;"), [
+    "SELECT a;", "SELECT b;",
+  ])
+  // 单引号字符串(含 '' 转义)内分号不切。
+  assert_eq(@core.split_statements("SELECT 'a;b', 'it''s;x';"), [
+    "SELECT 'a;b', 'it''s;x';",
+  ])
+  // -- 行注释内分号不切(注释至换行为止)。
+  assert_eq(@core.split_statements("-- c;oment\nSELECT 1;"), [
+    "-- c;oment\nSELECT 1;",
+  ])
+  // 尾段无分号 + 空段剔除。
+  assert_eq(@core.split_statements("SELECT 1;\n\nSELECT 2"), [
+    "SELECT 1;", "SELECT 2",
+  ])
+  // 空输入。
+  assert_eq(@core.split_statements("").length(), 0)
+  assert_eq(@core.split_statements("  ;\n ; ").length(), 0)
+}
