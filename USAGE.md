@@ -275,7 +275,7 @@ W:1 W_FULL_TABLE_SCAN statement reads a table without a partition-like predicate
 ```
 
 - 本仓只做**识别 + 结构化 + lint**:plan.json 段级含 `transforms` / `sinks` / `dialect`,执行由 Clip runtime 负责。
-- 错误码:`E_TRANSFORM_EMPTY/PARAM/VALUE`、`E_SINK_EMPTY/UNKNOWN/MODE`、`E_DIALECT_SYNTAX/UNKNOWN/UNSUPPORTED`;lint 另有 `W_DIALECT_UNSUPPORTED` / `W_ANN_DANGLING` / `W_MULTI_DIALECT`。
+- 错误码:`E_TRANSFORM_EMPTY/PARAM/VALUE`、`E_SINK_EMPTY/UNKNOWN/MODE`、`E_DIALECT_SYNTAX/UNKNOWN/UNSUPPORTED`;lint 另有 `W_DIALECT_UNSUPPORTED` / `E_DANGLING_MODIFIER`(悬挂,error) / `W_MULTI_DIALECT`。
 - **不支持 `--@etl`**(Clip 已删除):历史文件按未知注解原样透传,不报错。
 
 ## MCP server（进程级接入）

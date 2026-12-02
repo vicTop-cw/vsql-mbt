@@ -30,6 +30,7 @@
 ## C. 现网语义摘录（渲染引擎与执行器必须遵守）
 
 - **占位符**：`${X}` / `$X` / `{X}`；转义 `$${X}` → `${X}` 字面量、`$$` → `$`、`{{X}}` → `{X}` 字面量。**渲染结果不应残留未转义的 `{名字}`**（保留字面花括号必须转义）。
+  - **裁定（2026-12-02）**：替换形态仅实现 `${X}`；`$X` 与 `{X}` 保持字面量不参与替换。理由：① escape-wins 语义下 `{{X}}` → `{X}` 字面若再参与替换则逃逸失效；② `$X` 会与 pg 美元参数（`$1` 等）及 `$$` 转义产生分词冲突；③ 现网模板未使用该两形态（误报面为零）。`{X}` 替换需求由 `${X}` 承担。
 - **缺变量**：一次性列出全部缺失名，不只报第一个。
 - **`@run` 只读白名单**：单语句、首词 `select/with`；`insert/update/delete/merge/drop/truncate/alter/create/load/msck/overwrite/grant/revoke/refresh` 直接拒绝；必须单列；自动 `limit 1000`；值 `,` 拼接；`NULL` 跳过；0 行返回空串。（v2 方言归属见 §B3 / §D5-D6）
 - **loop 上限**：串行展开 > **100** 报错；`parallel_work_id` 并行循环 ≤ **5000**（每迭代入队一条任务）。不支持嵌套。
@@ -91,7 +92,7 @@
 | `E_TRANSFORM_PARAM` / `E_TRANSFORM_VALUE` | 未知键、type+as 同现 / 缺 col |
 | `E_SINK_UNKNOWN` / `E_SINK_MODE` | 未知端点或参数 / mode 非枚举 |
 | `E_DIALECT_SYNTAX` / `E_DIALECT_UNKNOWN` / `E_DIALECT_UNSUPPORTED` | 语法 / 非法集 / 本仓无渲染器 |
-| `W_DIALECT_UNSUPPORTED` / `W_ANN_DANGLING` / `W_MULTI_DIALECT` | 无渲染器 / 悬挂 / 同段多 dialect |
+| `W_DIALECT_UNSUPPORTED` / `E_DANGLING_MODIFIER` / `W_MULTI_DIALECT` | 无渲染器 / 悬挂(§5:文件尾只有修饰符没有 SQL,升级为 error) / 同段多 dialect |
 
 ### 边界
 
