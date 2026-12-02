@@ -19,7 +19,8 @@
       "start": "1",
       "end": "2",
       "line": 5,
-      "end_line": 8
+      "end_line": 8,
+      "mode": "static"
     }
   ],
   "checks": [

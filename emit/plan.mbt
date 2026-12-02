@@ -91,6 +91,7 @@ pub fn plan_to_json(plan : @core.Plan) -> @json.Json {
     p.push(("end", @json.Json::string(l.end)))
     p.push(("line", @json.Json::number(l.line.to_double())))
     p.push(("end_line", @json.Json::number(l.end_line.to_double())))
+    p.push(("mode", @json.Json::string(l.mode)))
     loops.push(obj(p))
   }
   let checks : Array[@json.Json] = []
