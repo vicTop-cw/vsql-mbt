@@ -133,7 +133,33 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
         )
       }
       let rest = trimmed[7:].trim().to_owned()
-      let (name, range) = split_once_str(rest, " in ")
+      let (name, range_full) = split_once_str(rest, " in ")
+      // 段尾参数:`[parallel_work_id="X"]`(可省;未知参数 → E_LOOP_PARAM)。
+      let mut pwid = ""
+      let (range, params) = split_once_str(range_full, " [")
+      let pt = params.trim().to_owned()
+      if pt.has_suffix("]") {
+        let inner = pt[0:pt.length() - 1].trim().to_owned()
+        match split_once_str(inner, "=") {
+          (key, value) => {
+            if key.trim() != "parallel_work_id" {
+              return Err(
+                VsqlError(
+                  "E_LOOP_PARAM",
+                  line_no,
+                  "unknown loop parameter: " + key.trim().to_owned(),
+                ),
+              )
+            }
+            let v = value.trim().to_owned()
+            if v.length() >= 2 && v.has_prefix("\"") && v.has_suffix("\"") {
+              pwid = v[1:v.length() - 1].to_owned()
+            } else {
+              pwid = v
+            }
+          }
+        }
+      }
       let (start, end) = split_once_str(range, "..")
       if name.is_empty() || range.is_empty() {
         return Err(
@@ -168,14 +194,21 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
         )
       }
       open_stack.push(loops.length())
-      loops.push(LoopSpec(name, start, end, line_no, -1))
+      loops.push(LoopSpec(name, start, end, line_no, -1, pwid))
       segments.push(LoopStart(name, start, end, line_no, line))
     } else if is_annotation(trimmed, "--@endloop") {
       if open_stack.length() > 0 {
         let idx : Int32 = open_stack[open_stack.length() - 1]
         let _ = open_stack.pop()
         let l = loops[idx]
-        loops[idx] = LoopSpec(l.name, l.start, l.end, l.line, line_no)
+        loops[idx] = LoopSpec(
+          l.name,
+          l.start,
+          l.end,
+          l.line,
+          line_no,
+          l.parallel_work_id,
+        )
       }
       segments.push(LoopEnd(line, line_no))
     } else if is_annotation(trimmed, "--@var") {
@@ -383,7 +416,14 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
         let idx : Int32 = open_stack[open_stack.length() - 1]
         let _ = open_stack.pop()
         let l = loops[idx]
-        loops[idx] = LoopSpec(l.name, l.start, l.end, l.line, line_no)
+        loops[idx] = LoopSpec(
+          l.name,
+          l.start,
+          l.end,
+          l.line,
+          line_no,
+          l.parallel_work_id,
+        )
         segments.push(LoopEnd(line, line_no))
       } else {
         return Err(

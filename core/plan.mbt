@@ -130,6 +130,9 @@ pub struct LoopSpec {
   end : String
   line : Int32
   end_line : Int32
+  /// `parallel_work_id` header param, verbatim ("${var}" refs included;
+  /// empty = unset = 并行,调度属性).
+  parallel_work_id : String
 }
 
 ///|
@@ -139,8 +142,32 @@ pub fn LoopSpec::LoopSpec(
   end : String,
   line : Int32,
   end_line : Int32,
+  parallel_work_id : String,
 ) -> LoopSpec {
-  { name, start, end, line, end_line, }
+  { name, start, end, line, end_line, parallel_work_id, }
+}
+
+///|
+/// Segment-level annotations in the plan (transform/sink/dialect 对齐 S6):
+/// `key` is the stable `<file>#<idx>` node key; `transforms` / `sinks`
+/// hold the specs attached to the segment in declaration order and
+/// `dialect` the normalized `--@dialect` name ("" = unset). PLAN_VERSION
+/// stays 1 — additive field, consumers ignore unknown keys.
+pub struct SegmentPlan {
+  key : String
+  transforms : Array[String]
+  sinks : Array[String]
+  dialect : String
+}
+
+///|
+pub fn SegmentPlan::SegmentPlan(
+  key : String,
+  transforms : Array[String],
+  sinks : Array[String],
+  dialect : String,
+) -> SegmentPlan {
+  { key, transforms, sinks, dialect, }
 }
 
 ///|
@@ -153,6 +180,8 @@ pub struct Plan {
   checks : Array[CheckPlan]
   statements : Array[Stmt]
   saves : Array[SaveSpec]
+  /// Per-segment annotations (transform/sink/dialect), declaration order.
+  segments : Array[SegmentPlan]
 }
 
 ///|
@@ -164,8 +193,9 @@ pub fn Plan::Plan(
   checks : Array[CheckPlan],
   statements : Array[Stmt],
   saves : Array[SaveSpec],
+  segments : Array[SegmentPlan],
 ) -> Plan {
-  { version, template, vars, loops, checks, statements, saves, }
+  { version, template, vars, loops, checks, statements, saves, segments, }
 }
 
 ///|

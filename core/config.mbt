@@ -17,9 +17,12 @@
 ///|
 /// The parsed vsql project config: output dialect plus the registered
 /// runtime dialect names (insertion order, deduplicated, sqlite pre-regs).
+/// `lint_severity` holds `lint:` block overrides (§5, e.g.
+/// `W_UNCOVERED_DEP: error`), insertion order preserved.
 pub struct VsqlConfig {
   dialect : String
   dialects : Array[String]
+  lint_severity : Array[(String, String)]
 }
 
 ///|
@@ -48,7 +51,9 @@ fn cfg_strip_comment(v : StringView) -> String {
 pub fn parse_config(content : String) -> Result[VsqlConfig, String] {
   let dialects : Array[String] = ["sqlite"]
   let mut dialect : String = ""
+  let lint_severity : Array[(String, String)] = []
   let mut in_dialects = false
+  let mut in_lint = false
   for line in content.split("\n") {
     let t = line.trim()
     if t.is_empty() || t.has_prefix("#") {
@@ -56,6 +61,19 @@ pub fn parse_config(content : String) -> Result[VsqlConfig, String] {
     }
     let indented = line.has_prefix(" ") || line.has_prefix("\t")
     if indented {
+      if in_lint {
+        // lint 块:`<CODE>: error|warning`(2 空格缩进)。
+        match t.find(":") {
+          Some(p) => {
+            let key = t[0:p].trim().to_owned()
+            let level = t[p + 1:].trim().to_owned()
+            if !key.is_empty() && (level == "error" || level == "warning") {
+              lint_severity.push((key, level))
+            }
+          }
+          None => ()
+        }
+      }
       if in_dialects {
         // 缩进层级区分:2 空格 = 方言名;更深 = 该方言的字段明细(跳过)。
         let mut spaces = 0
@@ -86,9 +104,16 @@ pub fn parse_config(content : String) -> Result[VsqlConfig, String] {
     // top-level line
     if t == "dialects:" {
       in_dialects = true
+      in_lint = false
+      continue
+    }
+    if t == "lint:" {
+      in_lint = true
+      in_dialects = false
       continue
     }
     in_dialects = false
+    in_lint = false
     match t.find(":") {
       Some(p) => {
         let key = t[0:p].trim().to_owned()
@@ -105,7 +130,7 @@ pub fn parse_config(content : String) -> Result[VsqlConfig, String] {
     }
   }
   let d = if dialect.is_empty() { "sqlite" } else { dialect }
-  Ok({ dialect: d, dialects })
+  Ok({ dialect: d, dialects, lint_severity })
 }
 
 ///|
