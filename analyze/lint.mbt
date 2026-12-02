@@ -392,8 +392,9 @@ fn append_all(list : Array[LintFinding], more : Array[LintFinding]) -> Unit {
 /// transform/sink/dialect rules (alignment S8): per-annotation validation
 /// via the P1 parsers (`E_TRANSFORM_PARAM/VALUE`, `E_SINK_UNKNOWN/MODE`,
 /// `E_DIALECT_UNKNOWN`), plus `W_DIALECT_UNSUPPORTED` (valid name but no
-/// renderer in this repo), `W_ANN_DANGLING` (annotation attaches to no
-/// segment) and `W_MULTI_DIALECT` (several `--@dialect` on one segment).
+/// renderer in this repo), `E_DANGLING_MODIFIER` (§5: annotation attaches
+/// to no segment — 文件/块尾只有修饰符没有 SQL) and `W_MULTI_DIALECT`
+/// (several `--@dialect` on one segment).
 fn ann_findings(doc : @core.Document) -> Array[LintFinding] {
   let out : Array[LintFinding] = []
   for t in doc.transforms {
@@ -410,23 +411,23 @@ fn ann_findings(doc : @core.Document) -> Array[LintFinding] {
   }
   for seg in doc.segments {
     match seg {
-      @core.Dialect(name, line, _) => {
+      @core.Dialect(name, line, _) =>
         match @core.parse_dialect_spec(name, line) {
-          Ok(normalized) => {
+          Ok(normalized) =>
             if !(normalized == "spark" || normalized == "pg") {
               out.push(
                 LintFinding(
                   "W_DIALECT_UNSUPPORTED",
                   "warning",
                   line,
-                  "--@dialect " + normalized + " has no renderer in this repo (Clip-side only)",
+                  "--@dialect " +
+                  normalized +
+                  " has no renderer in this repo (Clip-side only)",
                 ),
               )
             }
-          }
           Err(e) => out.push(LintFinding(e.code, "error", e.line, e.message))
         }
-      }
       _ => ()
     }
   }
@@ -444,10 +445,7 @@ fn ann_findings(doc : @core.Document) -> Array[LintFinding] {
   if doc.transforms.length() > t_attached || doc.sinks.length() > s_attached {
     out.push(
       LintFinding(
-        "W_ANN_DANGLING",
-        "warning",
-        0,
-        "transform/sink annotations attach to no segment",
+        "E_DANGLING_MODIFIER", "error", 0, "transform/sink annotations attach to no segment",
       ),
     )
   }
@@ -455,19 +453,13 @@ fn ann_findings(doc : @core.Document) -> Array[LintFinding] {
     if d_attached == 0 {
       out.push(
         LintFinding(
-          "W_ANN_DANGLING",
-          "warning",
-          0,
-          "--@dialect attaches to no segment",
+          "E_DANGLING_MODIFIER", "error", 0, "--@dialect attaches to no segment",
         ),
       )
     } else {
       out.push(
         LintFinding(
-          "W_MULTI_DIALECT",
-          "warning",
-          0,
-          "multiple --@dialect on one segment",
+          "W_MULTI_DIALECT", "warning", 0, "multiple --@dialect on one segment",
         ),
       )
     }
@@ -493,6 +485,7 @@ fn dep_in(tables : Array[String], table : String) -> Bool {
 /// §15.4.2) — and `W_UNCOVERED_DEP` — a table read here, written neither
 /// here nor covered by any `--@after` chain (no afters at all means
 /// uncovered; precise cross-file coverage belongs to `build_dag`).
+
 ///|
 /// Per-segment read/write table sets, attributed by the `DocSeg.stmts`
 /// count cursor (渲染后行号会因注解行折叠而漂移,顺序归属不受影响,§B1).
@@ -553,8 +546,12 @@ fn order_dep_findings(
             "E_ORDER_CONFLICT",
             "error",
             doc.doc_segs[k].line,
-            "table read at segment " + (k + 1).to_string() +
-            " but written at segment " + (k + 2).to_string() + ": " + t,
+            "table read at segment " +
+            (k + 1).to_string() +
+            " but written at segment " +
+            (k + 2).to_string() +
+            ": " +
+            t,
           ),
         )
       }
@@ -626,18 +623,20 @@ fn loop_save_findings(
     // E_LOOP_LIMIT:字面量范围展开数 > 5000(§2.2 上限);>100 自动降级
     // dynamic 不报错(loops.mode 落库属后续切片)。
     match (int_of(lp.start), int_of(lp.end)) {
-      (Some(sv), Some(ev)) => {
+      (Some(sv), Some(ev)) =>
         if ev - sv + 1 > 5000 {
           out.push(
             LintFinding(
               "E_LOOP_LIMIT",
               "error",
               lp.line,
-              "loop instances exceed the 5000 dynamic cap: " + lp.start + ".." + lp.end,
+              "loop instances exceed the 5000 dynamic cap: " +
+              lp.start +
+              ".." +
+              lp.end,
             ),
           )
         }
-      }
       _ => ()
     }
     // E_PARALLEL_VAR:parallel_work_id 引用未定义变量(§2.2)。
@@ -669,7 +668,9 @@ fn loop_save_findings(
   for seg in doc.doc_segs {
     if seg.kind == "block" {
       for sv in doc.saves {
-        if sv.line > prev_end && sv.line < seg.line && seg_writes[idx].length() == 0 {
+        if sv.line > prev_end &&
+          sv.line < seg.line &&
+          seg_writes[idx].length() == 0 {
           out.push(
             LintFinding(
               "E_SAVE_NO_WRITE",
@@ -686,13 +687,18 @@ fn loop_save_findings(
     if seg.kind == "loop" && seg.name != "" {
       let placeholder = "${" + seg.name + "}"
       for sv in doc.saves {
-        if sv.line >= seg.line && sv.line <= seg.end_line && !sv.path.contains(placeholder) {
+        if sv.line >= seg.line &&
+          sv.line <= seg.end_line &&
+          !sv.path.contains(placeholder) {
           out.push(
             LintFinding(
               "E_SAVE_LOOP_FIXED",
               "error",
               sv.line,
-              "--@save inside loop `" + seg.name + "` must reference the loop variable in its path: " + sv.path,
+              "--@save inside loop `" +
+              seg.name +
+              "` must reference the loop variable in its path: " +
+              sv.path,
             ),
           )
         }

@@ -97,10 +97,14 @@ test "lint render text empty report is ok" {
 test "w7: same-file read-then-write inversion is E_ORDER_CONFLICT" {
   // 段 1 读 dwh.a,段 2 写 dwh.a → 数据倒挂(PLAN_DAG_MODES §5)。
   match
-    @core.scan("--@sql s1\nSELECT x FROM dwh.a;\n--@sql s2\nINSERT INTO dwh.a SELECT 1;\n") {
+    @core.scan(
+      "--@sql s1\nSELECT x FROM dwh.a;\n--@sql s2\nINSERT INTO dwh.a SELECT 1;\n",
+    ) {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
-      let r = @analyze.lint(doc, "SELECT x FROM dwh.a;\nINSERT INTO dwh.a SELECT 1;\n")
+      let r = @analyze.lint(
+        doc, "SELECT x FROM dwh.a;\nINSERT INTO dwh.a SELECT 1;\n",
+      )
       let text = @analyze.render_lint_text(r)
       assert_true(text.contains("E_ORDER_CONFLICT"))
     }
@@ -111,12 +115,13 @@ test "w7: same-file read-then-write inversion is E_ORDER_CONFLICT" {
 test "w7: forward self-read is legal (no E_ORDER_CONFLICT)" {
   // 段 1 写 dwh.a,段 2 读 dwh.a → 正向自读合法,不报。
   match
-    @core.scan("--@sql s1\nINSERT INTO dwh.a SELECT 1;\n--@sql s2\nSELECT x FROM dwh.a;\n") {
+    @core.scan(
+      "--@sql s1\nINSERT INTO dwh.a SELECT 1;\n--@sql s2\nSELECT x FROM dwh.a;\n",
+    ) {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
       let r = @analyze.lint(
-        doc,
-        "INSERT INTO dwh.a SELECT 1;\nSELECT x FROM dwh.a;\n",
+        doc, "INSERT INTO dwh.a SELECT 1;\nSELECT x FROM dwh.a;\n",
       )
       let text = @analyze.render_lint_text(r)
       assert_true(!text.contains("E_ORDER_CONFLICT"))
@@ -136,8 +141,7 @@ test "w7: read-only table without --@after is W_UNCOVERED_DEP" {
     }
   }
   // 有 after 链 → 假定覆盖,不报(精确跨文件判定属 build_dag)。
-  match
-    @core.scan("--@after other.vsql\nSELECT x FROM dwh.dim;\n") {
+  match @core.scan("--@after other.vsql\nSELECT x FROM dwh.dim;\n") {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
       let r = @analyze.lint(doc, "SELECT x FROM dwh.dim;\n")
@@ -149,8 +153,7 @@ test "w7: read-only table without --@after is W_UNCOVERED_DEP" {
 
 ///|
 test "w7: duplicate @sql name is E_SQL_DUP" {
-  match
-    @core.scan("--@sql s1\nSELECT 1;\n--@sql s1\nSELECT 2;\n") {
+  match @core.scan("--@sql s1\nSELECT 1;\n--@sql s1\nSELECT 2;\n") {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
       let r = @analyze.lint(doc, "SELECT 1;\nSELECT 2;\n")
@@ -161,17 +164,17 @@ test "w7: duplicate @sql name is E_SQL_DUP" {
 
 ///|
 test "w7: literal loop range over 5000 is E_LOOP_LIMIT, 300 is silent" {
-  match
-    @core.scan("--@loop i in 1..5001\nSELECT 1;\n--@endloop\n") {
+  match @core.scan("--@loop i in 1..5001\nSELECT 1;\n--@endloop\n") {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
-      let r = @analyze.lint(doc, "--@loop i in 1..5001\nSELECT 1;\n--@endloop\n")
+      let r = @analyze.lint(
+        doc, "--@loop i in 1..5001\nSELECT 1;\n--@endloop\n",
+      )
       assert_true(@analyze.render_lint_text(r).contains("E_LOOP_LIMIT"))
     }
   }
   // 101–5000 自动降级 dynamic,不报错。
-  match
-    @core.scan("--@loop i in 1..300\nSELECT 1;\n--@endloop\n") {
+  match @core.scan("--@loop i in 1..300\nSELECT 1;\n--@endloop\n") {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
       let r = @analyze.lint(doc, "--@loop i in 1..300\nSELECT 1;\n--@endloop\n")
@@ -183,7 +186,9 @@ test "w7: literal loop range over 5000 is E_LOOP_LIMIT, 300 is silent" {
 ///|
 test "w7: parallel_work_id undefined variable is E_PARALLEL_VAR" {
   match
-    @core.scan("--@var dt 2026-11-28\n--@loop i in 1..2 [parallel_work_id=\"${nope}\"]\nSELECT 1;\n--@endloop\n") {
+    @core.scan(
+      "--@var dt 2026-11-28\n--@loop i in 1..2 [parallel_work_id=\"${nope}\"]\nSELECT 1;\n--@endloop\n",
+    ) {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
       let r = @analyze.lint(doc, "SELECT 1;\n")
@@ -200,13 +205,25 @@ test "w7: severity overrides upgrade W_UNCOVERED_DEP to error" {
   match @core.scan("SELECT x FROM dwh.dim;\n") {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
-      let r = @analyze.lint_with_severity(
-        doc,
-        "SELECT x FROM dwh.dim;\n",
-        [("W_UNCOVERED_DEP", "error")],
-      )
+      let r = @analyze.lint_with_severity(doc, "SELECT x FROM dwh.dim;\n", [
+        ("W_UNCOVERED_DEP", "error"),
+      ])
       let text = @analyze.render_lint_text(r)
       assert_true(text.contains("E:1 W_UNCOVERED_DEP"))
+    }
+  }
+}
+
+///|
+test "t8: dangling modifier upgraded to E_DANGLING_MODIFIER (error)" {
+  // 文件尾只有修饰符没有 SQL → §5 E_DANGLING_MODIFIER(error,换码自 W_ANN_DANGLING)。
+  match @core.scan("--@transform py:etl.clean\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "")
+      let text = @analyze.render_lint_text(r)
+      assert_true(text.contains("E_DANGLING_MODIFIER"))
+      assert_true(!text.contains("W_ANN_DANGLING"))
     }
   }
 }
