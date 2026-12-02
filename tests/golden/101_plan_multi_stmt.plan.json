@@ -63,6 +63,14 @@
       "text": "INSERT OVERWRITE TABLE dwh.b PARTITION (dt='2026-11-28')\nSELECT y FROM dwh.a WHERE dt = '2026-11-28';"
     }
   ],
-  "saves": []
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/101_plan_multi_stmt.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
 }
 

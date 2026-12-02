@@ -46,6 +46,14 @@
       "text": "--@check rows_loaded > 0\n--@check max_dt >= 2026-01-01\nSELECT x FROM dwh.k1 WHERE dt = '2026-11-28';"
     }
   ],
-  "saves": []
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/104_plan_check.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
 }
 

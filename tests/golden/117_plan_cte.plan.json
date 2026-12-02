@@ -30,6 +30,14 @@
       "text": "WITH base AS (SELECT x FROM dwh.cte1 WHERE dt = '2026-11-28')\nSELECT y FROM base;"
     }
   ],
-  "saves": []
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/117_plan_cte.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
 }
 

@@ -25,6 +25,14 @@
       "text": "-- top-level comment\nSELECT x\nFROM dwh.cmt1\nWHERE dt = '2026-11-28';"
     }
   ],
-  "saves": []
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/111_plan_comment.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
 }
 

@@ -25,6 +25,14 @@
       "text": "SELECT a.x, a.y, a.z\nFROM dwh.ml1 a\nWHERE a.dt = '2026-11-28'\n  AND a.region = 'cn';"
     }
   ],
-  "saves": []
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/118_plan_multiline_where.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
 }
 

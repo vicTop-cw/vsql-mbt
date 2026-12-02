@@ -34,6 +34,14 @@
       "path": "out/b.sql",
       "line": 3
     }
+  ],
+  "segments": [
+    {
+      "key": "tests/golden/106_plan_saves.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
   ]
 }
 

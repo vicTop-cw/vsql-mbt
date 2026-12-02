@@ -30,6 +30,14 @@
       "text": "CREATE TABLE dwh.c1 AS SELECT x FROM dwh.c1_src WHERE dt = '2026-11-28';"
     }
   ],
-  "saves": []
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/103_plan_create.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
 }
 

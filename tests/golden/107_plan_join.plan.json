@@ -30,6 +30,14 @@
       "text": "SELECT a.x, b.y FROM dwh.j1 a JOIN dwh.j2 b ON a.id = b.id WHERE a.dt = '2026-11-28';"
     }
   ],
-  "saves": []
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/107_plan_join.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
 }
 

@@ -32,6 +32,14 @@
       "text": "SELECT '${x' AS raw;"
     }
   ],
-  "saves": []
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/109_plan_dollar_passthrough.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
 }
 

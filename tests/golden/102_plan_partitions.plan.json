@@ -39,6 +39,14 @@
       "text": "INSERT OVERWRITE TABLE dwh.p1 PARTITION (dt='2026-11-28', region='cn')\nSELECT x FROM dwh.p1_stg WHERE dt = '2026-11-28'"
     }
   ],
-  "saves": []
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/102_plan_partitions.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
 }
 

@@ -64,6 +64,14 @@
       "path": "out/mixed.sql",
       "line": 4
     }
+  ],
+  "segments": [
+    {
+      "key": "tests/golden/121_plan_mixed.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
   ]
 }
 

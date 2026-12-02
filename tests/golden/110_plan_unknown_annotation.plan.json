@@ -25,6 +25,20 @@
       "text": "--@note this is unknown\nSELECT x FROM dwh.u1 WHERE dt = '2026-11-28';"
     }
   ],
-  "saves": []
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/110_plan_unknown_annotation.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    },
+    {
+      "key": "tests/golden/110_plan_unknown_annotation.vsql#2",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
 }
 

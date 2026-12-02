@@ -25,6 +25,14 @@
       "text": "SELECT `col1`, `col2` FROM `dwh`.`qt1` WHERE dt = '2026-11-28';"
     }
   ],
-  "saves": []
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/119_plan_quoted_ident.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
 }
 

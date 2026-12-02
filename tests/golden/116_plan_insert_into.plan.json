@@ -35,6 +35,14 @@
       "text": "INSERT INTO TABLE dwh.i1 PARTITION (dt='2026-11-28')\nSELECT x FROM dwh.i1_src WHERE dt = '2026-11-28';"
     }
   ],
-  "saves": []
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/116_plan_insert_into.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
 }
 

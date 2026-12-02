@@ -40,6 +40,19 @@ pub fn build_plan(
     )
   }
 
+  // 段级注解(transform/sink/dialect,S6):key = <file>#<idx>。
+  let seg_plans : Array[@core.SegmentPlan] = []
+  for seg in doc.doc_segs {
+    seg_plans.push(
+      @core.SegmentPlan(
+        template + "#" + seg.idx.to_string(),
+        seg.transforms,
+        seg.sinks,
+        seg.dialect,
+      ),
+    )
+  }
+
   @core.Plan(
     @core.PLAN_VERSION,
     template,
@@ -48,6 +61,7 @@ pub fn build_plan(
     checks,
     stmts,
     doc.saves,
+    seg_plans,
   )
 }
 
@@ -124,6 +138,27 @@ pub fn plan_to_json(plan : @core.Plan) -> @json.Json {
     p.push(("line", @json.Json::number(sv.line.to_double())))
     saves.push(obj(p))
   }
+  let segs : Array[@json.Json] = []
+  for sp in plan.segments {
+    let tr : Array[@json.Json] = []
+    for t in sp.transforms {
+      tr.push(@json.Json::string(t))
+    }
+    let sk : Array[@json.Json] = []
+    for s in sp.sinks {
+      sk.push(@json.Json::string(s))
+    }
+    segs.push(
+      obj(
+        [
+          ("key", @json.Json::string(sp.key)),
+          ("transforms", @json.Json::array(tr)),
+          ("sinks", @json.Json::array(sk)),
+          ("dialect", @json.Json::string(sp.dialect)),
+        ],
+      ),
+    )
+  }
   let p : Array[(String, @json.Json)] = []
   p.push(("version", @json.Json::number(plan.version.to_double())))
   p.push(("template", @json.Json::string(plan.template)))
@@ -132,6 +167,7 @@ pub fn plan_to_json(plan : @core.Plan) -> @json.Json {
   p.push(("checks", @json.Json::array(checks)))
   p.push(("statements", @json.Json::array(stmts)))
   p.push(("saves", @json.Json::array(saves)))
+  p.push(("segments", @json.Json::array(segs)))
   obj(p)
 }
 

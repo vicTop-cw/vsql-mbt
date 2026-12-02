@@ -30,6 +30,14 @@
       "text": "INSERT OVERWRITE TABLE dwh.ow1\nSELECT x FROM dwh.ow1_src WHERE dt = '2026-11-28';"
     }
   ],
-  "saves": []
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/115_plan_insert_overwrite.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
 }
 

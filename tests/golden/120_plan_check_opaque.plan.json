@@ -30,6 +30,14 @@
       "text": "--@check something weird here\nSELECT x FROM dwh.op1 WHERE dt = '2026-11-28';"
     }
   ],
-  "saves": []
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/120_plan_check_opaque.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
 }
 

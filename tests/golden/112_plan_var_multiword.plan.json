@@ -25,6 +25,14 @@
       "text": "SELECT x FROM dwh.m1 WHERE dt = '2026 11 28';"
     }
   ],
-  "saves": []
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/112_plan_var_multiword.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
 }
 
