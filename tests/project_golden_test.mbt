@@ -175,6 +175,21 @@ test "project golden 326: @sql 重名 + loop 上限 → E_SQL_DUP + E_LOOP_LIMIT
 }
 
 ///|
+test "project golden 327: 占位符转义渲染逐字节" {
+  let text = read_pg("tests/golden/project/327_escape.vsql")
+  let d = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("327 scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match @core.render(d, resolve) {
+    Ok(r) => r
+    Err(e) => abort("327 render: \{e.code}")
+  }
+  assert_eq(rendered, read_pg("tests/golden/project/327_escape.sql"))
+}
+
+///|
 test "project golden 309: after error trio (unknown / seg / cycle)" {
   // 未知目标文件
   let b1 = scan_pg("309_errors", "b_unknown.vsql")
