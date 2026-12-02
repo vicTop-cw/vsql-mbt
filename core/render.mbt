@@ -69,6 +69,10 @@ pub fn render(
 /// - `${name}` for an undefined name -> `E_VAR_UNDEFINED`.
 /// - A `$` not opening `${...}` and an unterminated `${` are kept
 ///   literal (pass-through principle).
+/// - Escapes (§4 占位符转义, escape-wins): `$$` -> `$` (so `$${X}`
+///   renders as the literal `${X}`), `{{X}}` -> `{X}`; unmatched `{{`
+///   without a closing `}}` stays literal. Escape checks precede
+///   substitution at every position.
 pub fn substitute_vars(
   text : String,
   vars : Array[(String, VarDef)],
@@ -77,48 +81,91 @@ pub fn substitute_vars(
   let sb = StringBuilder()
   let mut rest : StringView = text
   while rest.length() > 0 {
-    match rest.find("${") {
+    match rest.find("$") {
+      None => {
+        write_brace_escaped(sb, rest)
+        break
+      }
+      Some(p) => {
+        write_brace_escaped(sb, rest[0:p])
+        rest = rest[p:]
+        // rest 以 `$` 开头:依次判 `$$`(转义)、`${`(替换)、裸 `$`(字面量)。
+        if rest.length() >= 2 && rest[1:2].to_owned() == "$" {
+          sb.write_string("$")
+          rest = rest[2:]
+        } else if rest.length() >= 2 && rest[1:2].to_owned() == "{" {
+          let after = rest[2:]
+          match after.find("}") {
+            None => {
+              sb.write_stringview(rest)
+              break
+            }
+            Some(j) => {
+              let name = after[0:j].to_owned()
+              if !is_ident(name) {
+                return Err(
+                  VsqlError(
+                    "E_VAR_BAD_NAME",
+                    line,
+                    "invalid variable name in substitution: " + name,
+                  ),
+                )
+              }
+              match find_var(vars, name) {
+                None =>
+                  return Err(
+                    VsqlError(
+                      "E_VAR_UNDEFINED",
+                      line,
+                      "variable " + name + " is not defined by any --@var",
+                    ),
+                  )
+                Some(def) => sb.write_stringview(def.value)
+              }
+              rest = after[j + 1:]
+            }
+          }
+        } else {
+          sb.write_string("$")
+          rest = rest[1:]
+        }
+      }
+    }
+  }
+  Ok(sb.to_string())
+}
+
+///|
+/// Writes `view` to `sb`, unescaping `{{...}}` -> `{...}` (§4 占位符
+/// 转义); an unmatched `{{` or a missing closing `}}` stays literal.
+/// Called on chunks that contain no `$`, so `${...}` substitution is
+/// never affected.
+fn write_brace_escaped(sb : StringBuilder, view : StringView) -> Unit {
+  let mut rest = view
+  while rest.length() > 0 {
+    match rest.find("{{") {
       None => {
         sb.write_stringview(rest)
         break
       }
       Some(p) => {
         sb.write_stringview(rest[0:p])
-        let after = rest[p + 2:]
-        match after.find("}") {
+        let inner = rest[p + 2:]
+        match inner.find("}}") {
           None => {
             sb.write_stringview(rest[p:])
             break
           }
           Some(j) => {
-            let name = after[0:j].to_owned()
-            if !is_ident(name) {
-              return Err(
-                VsqlError(
-                  "E_VAR_BAD_NAME",
-                  line,
-                  "invalid variable name in substitution: " + name,
-                ),
-              )
-            }
-            match find_var(vars, name) {
-              None =>
-                return Err(
-                  VsqlError(
-                    "E_VAR_UNDEFINED",
-                    line,
-                    "variable " + name + " is not defined by any --@var",
-                  ),
-                )
-              Some(def) => sb.write_stringview(def.value)
-            }
-            rest = after[j + 1:]
+            sb.write_string("{")
+            sb.write_stringview(inner[0:j])
+            sb.write_string("}")
+            rest = inner[j + 2:]
           }
         }
       }
     }
   }
-  Ok(sb.to_string())
 }
 
 ///|

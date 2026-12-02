@@ -680,3 +680,37 @@ test "transform/sink/dialect attach to the following segment (20261202 P2)" {
     }
   }
 }
+
+///|
+test "substitute vars escapes: $$ / $${X} / {{X}} (golden 327)" {
+  let vars : Array[(String, @core.VarDef)] = [
+    ("dt", @core.VarDef("dt", "2026-11-28", 1)),
+  ]
+  // `$$` → `$`;$`${X}` → `$` + 字面 `{X}` = `${X}`(逃逸优先于替换)。
+  match @core.substitute_vars("$$", vars, 1) {
+    Ok(s) => assert_eq(s, "$")
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  match @core.substitute_vars("a$$b", vars, 1) {
+    Ok(s) => assert_eq(s, "a$b")
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  match @core.substitute_vars("'$${dt}'", vars, 1) {
+    Ok(s) => assert_eq(s, "'${dt}'")
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  // `{{X}}` → `{X}`;无配对 `}}` 保持字面量。
+  match @core.substitute_vars("{{dt}}", vars, 1) {
+    Ok(s) => assert_eq(s, "{dt}")
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  match @core.substitute_vars("{{dt", vars, 1) {
+    Ok(s) => assert_eq(s, "{{dt")
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  // 裸 `$` 与既有替换语义回归不变。
+  match @core.substitute_vars("$5 ${dt}", vars, 1) {
+    Ok(s) => assert_eq(s, "$5 2026-11-28")
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+}
