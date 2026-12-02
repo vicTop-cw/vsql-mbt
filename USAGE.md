@@ -257,6 +257,27 @@ W:1 W_FULL_TABLE_SCAN statement reads a table without a partition-like predicate
 
 ---
 
+## 9. `--@transform` / `--@sink` / `--@dialect` — 变形、出口与方言（静态对齐）
+
+三个**段修饰**注解，只作用于紧随其后的那一段 SQL（吸附后清空）：
+
+```text
+--@transform py:<module>.<func>        # 声明链式变形（结构化,不导入不执行）
+--@transform col=<name> type=<dtype>   # type 与 as 互斥
+--@transform col=<name> as=<new_name>
+
+--@sink hive:<db.tb>                   # 结构化出口声明,不连库不写文件
+--@sink pg:<table> [mode=overwrite|append]
+--@sink mail:<pg_table> [algo=lzma|gzip|bz2] [name=<file.csv>]
+--@sink parquet:<path>
+
+--@dialect spark | pg | sqlite | mysql | oracle   # 别名:sparksql→spark,postgres|postgresql→pg
+```
+
+- 本仓只做**识别 + 结构化 + lint**:plan.json 段级含 `transforms` / `sinks` / `dialect`,执行由 Clip runtime 负责。
+- 错误码:`E_TRANSFORM_EMPTY/PARAM/VALUE`、`E_SINK_EMPTY/UNKNOWN/MODE`、`E_DIALECT_SYNTAX/UNKNOWN/UNSUPPORTED`;lint 另有 `W_DIALECT_UNSUPPORTED` / `W_ANN_DANGLING` / `W_MULTI_DIALECT`。
+- **不支持 `--@etl`**(Clip 已删除):历史文件按未知注解原样透传,不报错。
+
 ## MCP server（进程级接入）
 
 `adapters/mcp_stdio` 暴露 JSON-RPC（stdio）MCP server，四工具：

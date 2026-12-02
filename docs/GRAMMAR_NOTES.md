@@ -67,3 +67,34 @@
 | 发现顺序 | `--config` > 工程 `project.yaml` > `~/.vsql/config.yaml` |
 | 校验 | `vsql config check` / `vsql doctor` fail-closed，精确到「方言名 + 字段」，错误码 `E_RUN_CONFIG` |
 | 与输出方言解耦 | `dialect:`（输出 SQL 形态）与 `dialects.*`（运行时连接）两轴互不推断 |
+
+## F. transform / sink / dialect 对齐(2026-12-02,详见 PLAN_SYNC_SINK_TRANSFORM_DIALECT_20261202.md)
+
+三者为**段修饰**:只作用于紧随其后的那一段 SQL,吸附后清空(与 `@check/@sql/@save` 同规则)。
+
+### 语法
+
+```text
+--@transform py:<module>.<func>        # module/func 为非空标识符链
+--@transform col=<name> type=<dtype>   # type 与 as 互斥
+--@transform col=<name> as=<new_name>
+--@sink hive:<db.tb> | pg:<table> [mode=overwrite|append]
+--@sink mail:<pg_table> [algo=lzma|gzip|bz2] [name=<file.csv>] | parquet:<path>
+--@dialect spark | pg | sqlite | mysql | oracle   # 别名:sparksql→spark,postgres|postgresql→pg
+```
+
+### 错误码
+
+| 码 | 触发 |
+|---|---|
+| `E_TRANSFORM_EMPTY` / `E_SINK_EMPTY` | 注解缺 spec |
+| `E_TRANSFORM_PARAM` / `E_TRANSFORM_VALUE` | 未知键、type+as 同现 / 缺 col |
+| `E_SINK_UNKNOWN` / `E_SINK_MODE` | 未知端点或参数 / mode 非枚举 |
+| `E_DIALECT_SYNTAX` / `E_DIALECT_UNKNOWN` / `E_DIALECT_UNSUPPORTED` | 语法 / 非法集 / 本仓无渲染器 |
+| `W_DIALECT_UNSUPPORTED` / `W_ANN_DANGLING` / `W_MULTI_DIALECT` | 无渲染器 / 悬挂 / 同段多 dialect |
+
+### 边界
+
+- `--@etl` 已被 Clip 删除:本仓**不实现不保留别名**,历史输入按未知注解 `Raw` 透传。
+- 本仓只实现 spark/pg 两个渲染器;其余方言合法但仅标注(`W_DIALECT_UNSUPPORTED`)。
+- plan v1 只增不改:段级 `transforms` / `sinks` / `dialect` 为追加字段。
