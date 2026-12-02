@@ -134,6 +134,47 @@ test "project golden 342-345: stable error codes via lint" {
 }
 
 ///|
+test "project golden 319: parallel_work_id 缺省≡''、显式 w1 落库,图不变" {
+  let d = match @core.scan(read_pg("tests/golden/project/319_parallel_id.vsql")) {
+    Ok(d) => d
+    Err(e) => abort("319 scan: \{e.code}")
+  }
+  assert_eq(d.loops.length(), 2)
+  assert_eq(d.loops[0].parallel_work_id, "")
+  assert_eq(d.loops[1].parallel_work_id, "w1")
+  // 调度属性不改图:两 loop 段的 DAG 与普通段序一致。
+  let g = match @emit.build_dag([("319_parallel_id.vsql", d)]) {
+    Ok(g) => g
+    Err(m) => abort("319 build_dag: \{m}")
+  }
+  assert_eq(g.nodes.length(), 2)
+}
+
+///|
+test "project golden 320: parallel_work_id 引用未定义变量 → E_PARALLEL_VAR" {
+  run_ann_lint_golden("320_parallel_var")
+}
+
+///|
+test "project golden 321: --@after 多行堆叠合并去重" {
+  let d = match @core.scan(read_pg("tests/golden/project/321_after_stack.vsql")) {
+    Ok(d) => d
+    Err(e) => abort("321 scan: \{e.code}")
+  }
+  assert_eq(d.doc_segs[0].afters.length(), 1)
+}
+
+///|
+test "project golden 324: loop 内 @save 固定名 → E_SAVE_LOOP_FIXED" {
+  run_ann_lint_golden("324_save_loop_fixed")
+}
+
+///|
+test "project golden 326: @sql 重名 + loop 上限 → E_SQL_DUP + E_LOOP_LIMIT" {
+  run_ann_lint_golden("326_sql_dup_limit")
+}
+
+///|
 test "project golden 309: after error trio (unknown / seg / cycle)" {
   // 未知目标文件
   let b1 = scan_pg("309_errors", "b_unknown.vsql")

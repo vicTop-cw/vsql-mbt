@@ -107,10 +107,11 @@ test "mcp tools/call vsql_deps frame" {
 test "mcp tools/call vsql_lint frame (ok report)" {
   let params = "{\"name\":\"vsql_lint\",\"arguments\":{\"template\":\"--@var dt 2026-11-28\\nSELECT id FROM ods.orders WHERE dt = '${dt}';\\n\"}}"
   let got = @mcp.tools_call_response(8, params)
-  // A clean lint report renders as "ok" (no trailing newline); the frame
-  // omits `isError` when the tool succeeds.
+  // The fixture reads ods.orders without an --@after chain, so the lint
+  // report carries W_UNCOVERED_DEP (S8); the frame omits `isError` when
+  // the tool succeeds.
   let want = "{\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"content\":[{\"type\":\"text\"," +
-    "\"text\":\"ok\"}]}}"
+    "\"text\":\"W:2 W_UNCOVERED_DEP table read but not covered by --@after chain: ods.orders\\n\"}]}}"
   assert_eq(got, want)
 }
 

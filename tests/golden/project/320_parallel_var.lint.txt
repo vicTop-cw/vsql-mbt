@@ -1,0 +1,2 @@
+E:1 E_VAR_UNDEFINED variable `nope` is not defined by any --@var
+E:1 E_PARALLEL_VAR parallel_work_id references undefined variable: nope
