@@ -34,6 +34,7 @@ vsql emit-sql <template.vsql> [-o out.sql]
 - 渲染注解（`${var}` 替换、`--@sql` 内联、`--@loop` 展开），再套用 `SparkDialect`（默认）。
 - `--@save` 声明的落盘路径会被写入（与 `-o` 并存）。
 - 未识别语句原样透传（`pass_through`）。
+- 两阶段渲染（可选）：`--date YYYYMMDD` 注入基准日期（日期表达式如 `${run_date-1}`、`{run_month-1&1}` 在编译期算掉）；`--render-mode lenient|strict` 选渲染严格度（默认 lenient——未绑定占位符原样透传留给执行层；strict 模拟执行层,未绑定即报错）。不传 `--date` 时日期表达式原样下沉。
 
 输入 `examples/daily_etl.vsql`（节选）：
 

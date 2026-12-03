@@ -227,3 +227,34 @@ test "t8: dangling modifier upgraded to E_DANGLING_MODIFIER (error)" {
     }
   }
 }
+
+///|
+test "lint: run_date* without explicit binding (T20.D4)" {
+  match @core.scan("SELECT ${run_date-1};\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "SELECT ${run_date-1};\n")
+      let mut found = false
+      for f in r.findings {
+        if f.code == "W_DATE_WITHOUT_BIND" {
+          found = true
+        }
+      }
+      assert_true(found)
+    }
+  }
+}
+
+///|
+test "lint: run_date bound -> no W_DATE_WITHOUT_BIND (T20.D4)" {
+  match
+    @core.scan("--@var {\nrun_date <- run_date\n--}\nSELECT ${run_date-1};\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "SELECT ${run_date-1};\n")
+      for f in r.findings {
+        assert_true(f.code != "W_DATE_WITHOUT_BIND")
+      }
+    }
+  }
+}

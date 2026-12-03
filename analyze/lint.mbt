@@ -205,7 +205,20 @@ fn var_findings(doc : @core.Document) -> Array[LintFinding] {
       match defined {
         Some(_) => ()
         None =>
-          if !is_loop_var {
+          if is_loop_var {
+            ()
+          } else if @core.is_date_expr(name) {
+            // run_date* 表达式:执行层要求显式 run_date <- run_date 绑定;
+            // 绑定存在(或非 run_date 系表达式)则不告警。
+            if @core.date_expr_base_name(name) == "run_date" &&
+              @core.find_var(doc.vars, "run_date") is None {
+              out.push(
+                LintFinding(
+                  "W_DATE_WITHOUT_BIND", "warning", line, "run_date* expression without explicit `run_date <- run_date ;` binding; upper-layer pre-render may ignore, execution layer will reject",
+                ),
+              )
+            }
+          } else if @core.is_ident(name) {
             out.push(
               LintFinding(
                 "W_VAR_UNBOUND",
@@ -216,6 +229,9 @@ fn var_findings(doc : @core.Document) -> Array[LintFinding] {
                 "` is not bound by --@var (passes through to executor)",
               ),
             )
+          } else {
+            // 非标识符且非日期表达式:渲染层 E_VAR_BAD_NAME,lint 忽略
+            ()
           }
       }
     }
@@ -374,9 +390,9 @@ fn each_subst_ref(text : String) -> Array[String] {
           None => break
           Some(j) => {
             let name = after[0:j].to_owned()
-            if @core.is_ident(name) {
-              out.push(name)
-            }
+            // 日期表达式(run_date-1 等)不是标识符,也必须提上来,
+            // 否则 W_DATE_WITHOUT_BIND 永远不会触发。
+            out.push(name)
             rest = after[j + 1:]
           }
         }

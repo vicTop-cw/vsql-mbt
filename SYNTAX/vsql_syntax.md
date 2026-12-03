@@ -55,6 +55,22 @@
 
 > mbt 实现对本模型的落地状态见 `PLAN_DUAL_CTX_20261203.md`(T15.2)。
 
+### 3.1 两阶段渲染(上层 lenient / 执行层 strict)
+
+| 层 | 典型载体 | 未绑定普通变量 | 日期占位符 |
+|---|---|---|---|
+| **上层渲染层**(预生成模板项目) | vsql-mbt build/emit | **放过**:原样保留,不报错 | 调用方给了 base 日期(`--date`)且可算 → 算掉;否则原样下沉 |
+| **执行层**(真正出数) | Clip `tasks_worker.exec_vsql` | **严格**:报 `E_VAR_UNDEFINED` | **必须**有 `run_date <- run_date` 显式绑定,本层把日期全部渲染完再交给引擎 |
+
+- 渲染模式由调用方选择(`--render-mode lenient|strict`,默认 lenient);strict/lenient 是按调用层选择的渲染模式,不是全局放宽。
+- 同一份模板可被多次渲染:上层只替换已确定的变量,剩余占位符留给下层;下层补充后可再次渲染。
+- 日期表达式(formatEx 兼容子集,非新造语法):
+  - 基础变量:`run_date`/`run_date_std`、`run_week_begin[_std]`/`run_week_end[_std]`、`run_month_begin[_std]`/`run_month_end[_std]`(compact `yyyyMMdd` / standard `yyyy-MM-dd`)。
+  - 单日期:`run_(date|day|week|month)(_begin|_end)?(_std)?([+-]N)?(&K)?`;周 w∈1..7(周一=1),月 d∈1..31(超月末截断);`_begin`/`_end` 强制对齐。
+  - 日期列表:`run_(days|weeks|months)(_std)?([<>]N)(&K)?`;`>` 向未来、`<` 向过去;结果含基准日,单引号包裹、中文逗号连接。
+  - 非法 w/d(0、8、32 等)报表达式错误,不静默降级;lenient 下非法/无 base 的日期表达式原样保留。
+- 执行层强制:使用 `run_date*` 表达式的模板必须显式 `run_date <- run_date ;`(strict 报 `E_DATE_UNBOUND`;lenient 仅 lint 出 `W_DATE_WITHOUT_BIND`)。
+
 ---
 
 ## 4. 注解
@@ -234,6 +250,9 @@ canonical 两形态:
 | `E_SAVE_LOOP_FIXED` | error | 循环体内 save 路径未含循环变量 |
 | `E_PARALLEL_VAR` | error | `parallel_work_id` 引用未定义变量 |
 | `E_RUN_DIALECT` | error | `@run` 家族方言后缀不在可用集 |
+| `E_DATE_UNBOUND` | error | strict 下日期表达式无 base 日期,或 run_date* 未显式绑定 |
+| `E_DATE_EXPR` | error | strict 下日期表达式非法(如 w/d 越界) |
+| `W_DATE_WITHOUT_BIND` | warning | run_date* 表达式未显式 `run_date <- run_date`(执行层将拒绝) |
 | `E_SINK_UNKNOWN` | error | sink 端点未知 |
 | `E_TRANSFORM_PARAM` | error | transform spec 参数非法 |
 | `E_DIALECT_UNKNOWN` | error | dialect 名不在可用集 |
