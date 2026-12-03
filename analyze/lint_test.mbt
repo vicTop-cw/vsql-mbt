@@ -28,13 +28,13 @@ test "lint reports dangling endloop" {
 }
 
 ///|
-test "lint reports undefined variable" {
+test "lint reports unbound variable (双 ctx:透传 + 提示)" {
   match @core.scan("--@var a 1\nSELECT '${nope}';\n") {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
       let r = @analyze.lint(doc, "SELECT '${nope}';\n")
-      assert_eq(r.errors, 1)
-      assert_true(r.findings[0].code == "E_VAR_UNDEFINED")
+      assert_eq(r.errors, 0)
+      assert_true(r.findings[0].code == "W_VAR_UNBOUND")
       assert_eq(r.findings[0].line, 2)
     }
   }

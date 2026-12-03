@@ -79,7 +79,8 @@ fn render_doc_with(
 ///
 /// - `${name}` with a defined name -> replaced by its value.
 /// - `${...}` with an invalid name -> `E_VAR_BAD_NAME`.
-/// - `${name}` for an undefined name -> `E_VAR_UNDEFINED`.
+/// - `${name}` for an unbound name -> kept literal (passes through to
+///   the executor; lint reports `W_VAR_UNBOUND`).
 /// - A `$` not opening `${...}` and an unterminated `${` are kept
 ///   literal (pass-through principle).
 /// - Escapes (§4 占位符转义, escape-wins): `$$` -> `$` (so `$${X}`
@@ -125,14 +126,13 @@ pub fn substitute_vars(
                 )
               }
               match find_var(vars, name) {
-                None =>
-                  return Err(
-                    VsqlError(
-                      "E_VAR_UNDEFINED",
-                      line,
-                      "variable " + name + " is not defined by any --@var",
-                    ),
-                  )
+                None => {
+                  // 未绑定变量原样透传(双 ctx 模型:base_ctx 归执行器;
+                  // 循环变量 dynamic 透传、static 展开期绑定)。
+                  sb.write_string("${")
+                  sb.write_string(name)
+                  sb.write_string("}")
+                }
                 Some(def) => sb.write_stringview(def.value)
               }
               rest = after[j + 1:]

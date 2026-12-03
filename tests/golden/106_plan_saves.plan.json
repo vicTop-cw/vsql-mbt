@@ -29,6 +29,10 @@
     {
       "path": "out/a.sql",
       "line": 2
+    },
+    {
+      "path": "out/b.sql",
+      "line": 3
     }
   ],
   "segments": [

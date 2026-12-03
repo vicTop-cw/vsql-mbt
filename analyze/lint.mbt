@@ -196,17 +196,27 @@ fn var_findings(doc : @core.Document) -> Array[LintFinding] {
     let _ = line
     for name in each_subst_ref(text) {
       let defined = @core.find_var(doc.vars, name)
+      let mut is_loop_var = false
+      for lp in doc.loops {
+        if lp.name == name || (lp.loop_var != "" && lp.loop_var == name) {
+          is_loop_var = true
+        }
+      }
       match defined {
         Some(_) => ()
         None =>
-          out.push(
-            LintFinding(
-              "E_VAR_UNDEFINED",
-              "error",
-              line,
-              "variable `" + name + "` is not defined by any --@var",
-            ),
-          )
+          if !is_loop_var {
+            out.push(
+              LintFinding(
+                "W_VAR_UNBOUND",
+                "warning",
+                line,
+                "variable `" +
+                name +
+                "` is not bound by --@var (passes through to executor)",
+              ),
+            )
+          }
       }
     }
   }

@@ -237,7 +237,7 @@ canonical 两形态:
 | `E_SINK_UNKNOWN` | error | sink 端点未知 |
 | `E_TRANSFORM_PARAM` | error | transform spec 参数非法 |
 | `E_DIALECT_UNKNOWN` | error | dialect 名不在可用集 |
-| `W_VAR_UNBOUND` | warning | `${X}` 未绑定(不在 flow_ctx;对齐中,见 PLAN_DUAL_CTX) |
+| `W_VAR_UNBOUND` | warning | `${X}` 未绑定(不在 flow_ctx) |
 | `W_CHECK_LEGACY` | warning | legacy 检查站 |
 | `W_UNKNOWN_ANNOTATION` | warning | 未知注解透传 |
 | `W_DIALECT_UNSUPPORTED` | warning | dialect 名不在静态可用集 |

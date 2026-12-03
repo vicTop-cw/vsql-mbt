@@ -121,7 +121,7 @@ test "mcp tools/call vsql_lint frame (findings)" {
   let got = @mcp.tools_call_response(9, params)
   // Lint findings are advisory: the tool succeeds (no isError field) and the
   // findings ride in the text content, line-numbered.
-  assert_true(has_sub(got, "E:1 E_VAR_UNDEFINED"))
+  assert_true(has_sub(got, "W:1 W_VAR_UNBOUND"))
   assert_false(has_sub(got, "isError"))
 }
 

@@ -141,14 +141,11 @@ test "substitute vars basic" {
 }
 
 ///|
-test "substitute undefined var" {
+test "substitute undefined var passes through (双 ctx)" {
   let vars : Array[(String, @core.VarDef)] = []
   match @core.substitute_vars("SELECT ${nope}", vars, 1) {
-    Err(e) => {
-      assert_eq(e.code, "E_VAR_UNDEFINED")
-      assert_eq(e.line, 1)
-    }
-    Ok(_) => abort("expected E_VAR_UNDEFINED")
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(s) => assert_eq(s, "SELECT ${nope}")
   }
 }
 
