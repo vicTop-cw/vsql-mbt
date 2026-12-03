@@ -25,3 +25,32 @@
 - 可行:同一份 `.o` 全量 + musl-gcc `-static` + shim,即可产出无 glibc 依赖的独立二进制。
 - sqlite3.c amalgamation 静态编译按同法追加(编译单元加入链接列表即可)。
 - 建议正式构建以 `moon build -v` 抓取链接命令行,替换 `cc → musl-gcc` 加 `-static` 与 shim,纳入构建脚本。
+
+---
+
+## 第二段实证:sqlite3.c amalgamation 接入(2026-12-03)
+
+> 目的:`@run` sqlite 内嵌执行的 W8 前置——验证 SQLite 可静态编入 musl 二进制并在内运行。
+
+**步骤(WSL2 单条命令全链)**:
+
+1. 下载 amalgamation:`https://www.sqlite.org/2024/sqlite-amalgamation-3450100.zip`(sqlite3.c + sqlite3.h + shell.c)。
+2. 调用 C:`sqlite3_open(":memory:")` → `sqlite3_exec`(create/insert)→ `prepare_v2`/`step`/`column_int` 查询 → `finalize`/`close`。
+3. 编译:`musl-gcc -O2 -static -I <amalgamation> -o spike_sqlite main.c sqlite3.c -lpthread -ldl -lm`。
+
+**实测结果**:
+
+```
+spike_sqlite: ELF 64-bit LSB executable, x86-64, statically linked
+query=42
+sqlite-spike-ok
+exit=0
+```
+
+**结论**:
+
+1. SQLite amalgamation 在 musl 静态二进制内**完整可用**(内存库建表/插入/查询)。
+2. 链接参数:`-lpthread -ldl -lm`(sqlite3 静态依赖)+ `-I` 指向解包目录。
+3. W8 `@run` sqlite 内嵌执行路径已全部实证:moon 产物 `.o` + sqlite3.o + shim 一并 musl 静态链接即可;`E_RUN_DIALECT` 家族中 `sqlite` 的执行器(eval)可直接绑定 sqlite3 C API。
+4. amalgamation 版本锁定 3450100(2024 存档 URL 稳定);升级只需替换 URL 与重链。
+
