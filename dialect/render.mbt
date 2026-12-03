@@ -78,6 +78,24 @@ pub fn render_dialect(
               Ok(c) => c
             }
           }
+          Include(path, line, _) => {
+            // 片段内联(A2):与 Sql 片段臂同语义,经当前段方言改写。
+            let content = match resolve_fragment(path) {
+              Err(msg) =>
+                return Err(
+                  @core.VsqlError(
+                    "E_SQL_NO_FILE",
+                    line,
+                    "fragment not found: " + msg,
+                  ),
+                )
+              Ok(c) => c
+            }
+            match @core.substitute_vars(strip_nl(content), vars, line) {
+              Err(e) => return Err(e)
+              Ok(c) => c
+            }
+          }
           Raw(text, line) =>
             match @core.substitute_vars(text, vars, line) {
               Err(e) => return Err(e)

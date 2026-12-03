@@ -488,12 +488,29 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
       }
       segments.push(After(rest, line_no, line))
     } else if is_annotation(trimmed, "--@sql") {
-      let path = trimmed[6:].trim().to_owned()
+      // 段命名(A2,PLAN_ALIGN_GRAMMAR):--@sql <名>,名须合法标识符、文件内
+      // 唯一(E_SQL_DUP 归 lint);片段内联已另立 --@include,不再兼任。
+      let name = trimmed[6:].trim().to_owned()
+      if name.is_empty() {
+        return Err(VsqlError("E_SQL_EMPTY", line_no, "--@sql requires a name"))
+      }
+      if !is_ident(name) {
+        return Err(
+          VsqlError("E_SQL_NAME", line_no, "invalid @sql segment name: " + name),
+        )
+      }
+      segments.push(Sql(name, line_no, line))
+    } else if is_annotation(trimmed, "--@include") {
+      // 片段内联(新增工程级构件,A2):--@include <path>,仅负责 includes,
+      // 不兼任段名;render 期 resolve_fragment 内联(R1 不执行)。
+      let path = trimmed[10:].trim().to_owned()
       if path.is_empty() {
-        return Err(VsqlError("E_SQL_EMPTY", line_no, "--@sql requires a path"))
+        return Err(
+          VsqlError("E_INCLUDE_EMPTY", line_no, "--@include requires a path"),
+        )
       }
       includes.push(SqlInclude(path, line_no))
-      segments.push(Sql(path, line_no, line))
+      segments.push(Include(path, line_no, line))
     } else if is_annotation(trimmed, "--@save") {
       let path = trimmed[7:].trim().to_owned()
       if path.is_empty() {

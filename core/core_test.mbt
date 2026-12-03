@@ -5,7 +5,7 @@
 test "scan recognizes all four annotations" {
   match
     @core.scan(
-      "--@var a 1\n--@check c > 0\n--@sql f.sql\n--@save out.sql\nSELECT 1;\n",
+      "--@var a 1\n--@check c > 0\n--@include f.sql\n--@save out.sql\nSELECT 1;\n",
     ) {
     Err(e) => abort("unexpected scan error: \{e.code}")
     Ok(doc) => {
@@ -187,7 +187,7 @@ test "render consumes var and save, passes check through" {
 
 ///|
 test "render fragment inlined with substitution" {
-  match @core.scan("--@var s dwh\n--@sql f.sql\nSELECT 1;\n") {
+  match @core.scan("--@var s dwh\n--@include f.sql\nSELECT 1;\n") {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
       let resolve = fn(_ : String) { Ok("INSERT INTO ${s}.t1 VALUES (1);\n") }
@@ -201,7 +201,7 @@ test "render fragment inlined with substitution" {
 
 ///|
 test "render missing fragment error carries line" {
-  match @core.scan("SELECT 1;\n--@sql missing.sql\n") {
+  match @core.scan("SELECT 1;\n--@include missing.sql\n") {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
       let resolve = fn(_ : String) { Err("no such fragment") }
@@ -411,17 +411,29 @@ test "boundary: malformed segment refs are rejected (W6)" {
 
 ///|
 /// 裁定①：`--@sql <path>` 兼任段命名（include 语义不变）。
-test "ruling: @sql doubles as the segment name (W6)" {
-  match @core.scan("--@sql frag.sql\nSELECT 1;\nSELECT 2;\n") {
+test "ruling: @sql is segment naming only, include is separate (A2)" {
+  match @core.scan("--@sql frag_name\nSELECT 1;\nSELECT 2;\n") {
     Err(e) => abort("scan: \{e.code}")
     Ok(doc) => {
       assert_eq(doc.doc_segs.length(), 1)
-      assert_eq(doc.doc_segs[0].name, "frag.sql")
-      match doc.seg_idx_of_name("frag.sql") {
+      assert_eq(doc.doc_segs[0].name, "frag_name")
+      match doc.seg_idx_of_name("frag_name") {
         Some(n) => assert_eq(n, 1)
         None => abort("expected the @sql name to address segment 1")
       }
     }
+  }
+  // 路径形态不再被 --@sql 接受(E_SQL_NAME)。
+  assert_true(
+    match @core.scan("--@sql frag.sql\nSELECT 1;\n") {
+      Err(e) => e.code == "E_SQL_NAME"
+      Ok(_) => false
+    },
+  )
+  // 片段内联走 --@include。
+  match @core.scan("--@include frag.sql\nSELECT 1;\nSELECT 2;\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => assert_eq(doc.includes.length(), 1)
   }
 }
 

@@ -136,6 +136,9 @@ pub enum Segment {
   Var(String, String, Int32, String)
   Check(String, Int32, String)
   Sql(String, Int32, String)
+  /// `--@include <path>`(A2,PLAN_ALIGN_GRAMMAR):片段内联,仅负责
+  /// includes,不兼任段名;render 期 resolve_fragment 内联。
+  Include(String, Int32, String)
   Save(String, Int32, String)
   LoopStart(String, String, String, Int32, String)
   LoopEnd(String, Int32)

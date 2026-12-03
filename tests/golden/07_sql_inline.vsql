@@ -1,2 +1,2 @@
---@sql 07_frag.sql
+--@include 07_frag.sql
 SELECT 'tail';

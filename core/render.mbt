@@ -45,7 +45,8 @@ fn render_doc_with(
       Transform(_, _, raw) => parts.push(raw)
       Sink(_, _, raw) => parts.push(raw)
       Dialect(_, _, raw) => parts.push(raw)
-      Sql(path, line, _) =>
+      Sql(_, _, raw) => parts.push(raw)
+      Include(path, line, _) =>
         match resolve_fragment(path) {
           Err(msg) =>
             return Err(
@@ -199,6 +200,9 @@ pub fn pass_through_text(doc : Document) -> String {
       LoopStart(_, _, _, _, raw) => parts.push(raw)
       LoopEnd(raw, _) => parts.push(raw)
       Sql(_, _, raw) => parts.push(raw)
+      Include(_, _, raw) =>
+        // pass-through 语义:逐字保真(lint 降级路径,无错误通道)。
+        parts.push(raw)
       Transform(_, _, raw) => parts.push(raw)
       Sink(_, _, raw) => parts.push(raw)
       Dialect(_, _, raw) => parts.push(raw)
@@ -269,7 +273,8 @@ fn render_seg_into(
     Transform(_, _, raw) => parts.push(raw)
     Sink(_, _, raw) => parts.push(raw)
     Dialect(_, _, raw) => parts.push(raw)
-    Sql(path, line, _) =>
+    Sql(_, _, raw) => parts.push(raw)
+    Include(path, line, _) =>
       match resolve_fragment(path) {
         Err(msg) =>
           return Err(
