@@ -120,7 +120,8 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
           }
         }
       }
-    } else if is_annotation(trimmed, "--@loop") {
+    } else if is_annotation(trimmed, "--@loop") ||
+      trimmed.has_prefix("--@loop(") {
       if block_open {
         return Err(
           VsqlError(
@@ -133,71 +134,199 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
         )
       }
       let rest = trimmed[7:].trim().to_owned()
-      let (name, range_full) = split_once_str(rest, " in ")
-      // 段尾参数:`[parallel_work_id="X"]`(可省;未知参数 → E_LOOP_PARAM)。
-      let mut pwid = ""
-      let (range, params) = split_once_str(range_full, " [")
-      let pt = params.trim().to_owned()
-      if pt.has_suffix("]") {
-        let inner = pt[0:pt.length() - 1].trim().to_owned()
-        match split_once_str(inner, "=") {
-          (key, value) => {
-            if key.trim() != "parallel_work_id" {
-              return Err(
-                VsqlError(
-                  "E_LOOP_PARAM",
-                  line_no,
-                  "unknown loop parameter: " + key.trim().to_owned(),
-                ),
-              )
-            }
-            let v = value.trim().to_owned()
-            if v.length() >= 2 && v.has_prefix("\"") && v.has_suffix("\"") {
-              pwid = v[1:v.length() - 1].to_owned()
-            } else {
-              pwid = v
+      // 形态分流(§F5):含 "(" → paren canonical(三方规范);否则 range(mbt 私有扩展)。
+      if rest.contains("(") {
+        // paren canonical 形态:--@loop [名](<var>[, '<sep>']) [parallel_work_id="X"]
+        let p = match rest.find("(") {
+          Some(p) => p
+          None =>
+            return Err(
+              VsqlError(
+                "E_LOOP_SYNTAX", line_no, "loop syntax: `--@loop <name>(<var>[, '<sep>'])` or `--@loop <name> in <start>..<end>`",
+              ),
+            )
+        }
+        let name = rest[0:p].trim().to_owned()
+        let after = rest[p + 1:]
+        let close = match after.find(")") {
+          Some(j) => j
+          None =>
+            return Err(
+              VsqlError(
+                "E_LOOP_SYNTAX", line_no, "loop syntax: `--@loop <name>(<var>[, '<sep>'])` or `--@loop <name> in <start>..<end>`",
+              ),
+            )
+        }
+        let inner = after[0:close].to_owned()
+        let tail = after[close + 1:].trim().to_owned()
+        let (var_part, sep_part) = split_once_str(inner, ",")
+        let var_name = var_part.trim().to_owned()
+        if !is_ident(var_name) {
+          return Err(
+            VsqlError(
+              "E_LOOP_NAME",
+              line_no,
+              "invalid loop variable: " + var_name,
+            ),
+          )
+        }
+        let mut sep = ","
+        let sp = sep_part.trim().to_owned()
+        if sp != "" {
+          if sp.length() >= 2 && sp.has_prefix("'") && sp.has_suffix("'") {
+            sep = sp[1:sp.length() - 1].to_owned()
+          } else {
+            return Err(
+              VsqlError(
+                "E_LOOP_SYNTAX", line_no, "loop separator must be quoted: '<sep>'",
+              ),
+            )
+          }
+        }
+        let mut pwid = ""
+        if tail != "" {
+          if !(tail.has_prefix("[") && tail.has_suffix("]")) {
+            return Err(
+              VsqlError(
+                "E_LOOP_PARAM",
+                line_no,
+                "unknown loop parameter tail: " + tail,
+              ),
+            )
+          }
+          let inner2 = tail[1:tail.length() - 1].trim().to_owned()
+          match split_once_str(inner2, "=") {
+            (key, value) => {
+              if key.trim() != "parallel_work_id" {
+                return Err(
+                  VsqlError(
+                    "E_LOOP_PARAM",
+                    line_no,
+                    "unknown loop parameter: " + key.trim().to_owned(),
+                  ),
+                )
+              }
+              let v = value.trim().to_owned()
+              if v.length() >= 2 && v.has_prefix("\"") && v.has_suffix("\"") {
+                pwid = v[1:v.length() - 1].to_owned()
+              } else {
+                pwid = v
+              }
             }
           }
         }
-      }
-      let (start, end) = split_once_str(range, "..")
-      if name.is_empty() || range.is_empty() {
-        return Err(
-          VsqlError(
-            "E_LOOP_SYNTAX", line_no, "loop syntax: `--@loop <name> in <start>..<end>`",
+        // 名可省 → loopN(loopN 计数取当前 loop 序)。
+        let final_name = if name.is_empty() {
+          "loop" + (loops.length() + 1).to_string()
+        } else {
+          name
+        }
+        if !is_ident(final_name) {
+          return Err(
+            VsqlError(
+              "E_LOOP_NAME",
+              line_no,
+              "invalid loop name: " + final_name,
+            ),
+          )
+        }
+        if open_stack.length() > 0 {
+          return Err(
+            VsqlError(
+              "E_LOOP_NESTED",
+              line_no,
+              "--@loop cannot nest (previous loop opened at line " +
+              loops[open_stack[open_stack.length() - 1]].line.to_string() +
+              ")",
+            ),
+          )
+        }
+        open_stack.push(loops.length())
+        // paren 款无字面量范围 → mode=dynamic(§2.2)。
+        loops.push(
+          LoopSpec(
+            final_name, "", "", line_no, -1, pwid, "dynamic", var_name, sep,
           ),
         )
-      }
-      if !is_ident(name) {
-        return Err(
-          VsqlError("E_LOOP_NAME", line_no, "invalid loop name: " + name),
-        )
-      }
-      if start.is_empty() || end.is_empty() {
-        return Err(
-          VsqlError(
-            "E_LOOP_RANGE",
+        segments.push(LoopStart(final_name, "", "", line_no, line))
+      } else {
+        // range 形态:mbt 私有扩展(非三方规范,§4 速查)。
+        let (name, range_full) = split_once_str(rest, " in ")
+        // 段尾参数:`[parallel_work_id="X"]`(可省;未知参数 → E_LOOP_PARAM)。
+        let mut pwid = ""
+        let (range, params) = split_once_str(range_full, " [")
+        let pt = params.trim().to_owned()
+        if pt.has_suffix("]") {
+          let inner = pt[0:pt.length() - 1].trim().to_owned()
+          match split_once_str(inner, "=") {
+            (key, value) => {
+              if key.trim() != "parallel_work_id" {
+                return Err(
+                  VsqlError(
+                    "E_LOOP_PARAM",
+                    line_no,
+                    "unknown loop parameter: " + key.trim().to_owned(),
+                  ),
+                )
+              }
+              let v = value.trim().to_owned()
+              if v.length() >= 2 && v.has_prefix("\"") && v.has_suffix("\"") {
+                pwid = v[1:v.length() - 1].to_owned()
+              } else {
+                pwid = v
+              }
+            }
+          }
+        }
+        let (start, end) = split_once_str(range, "..")
+        if name.is_empty() || range.is_empty() {
+          return Err(
+            VsqlError(
+              "E_LOOP_SYNTAX", line_no, "loop syntax: `--@loop <name>(<var>[, '<sep>'])` or `--@loop <name> in <start>..<end>`",
+            ),
+          )
+        }
+        if !is_ident(name) {
+          return Err(
+            VsqlError("E_LOOP_NAME", line_no, "invalid loop name: " + name),
+          )
+        }
+        if start.is_empty() || end.is_empty() {
+          return Err(
+            VsqlError(
+              "E_LOOP_RANGE",
+              line_no,
+              "loop range must be `<start>..<end>`: " + range,
+            ),
+          )
+        }
+        if open_stack.length() > 0 {
+          return Err(
+            VsqlError(
+              "E_LOOP_NESTED",
+              line_no,
+              "--@loop cannot nest (previous loop opened at line " +
+              loops[open_stack[open_stack.length() - 1]].line.to_string() +
+              ")",
+            ),
+          )
+        }
+        open_stack.push(loops.length())
+        loops.push(
+          LoopSpec(
+            name,
+            start,
+            end,
             line_no,
-            "loop range must be `<start>..<end>`: " + range,
+            -1,
+            pwid,
+            loop_mode(start, end),
+            "",
+            "",
           ),
         )
+        segments.push(LoopStart(name, start, end, line_no, line))
       }
-      if open_stack.length() > 0 {
-        return Err(
-          VsqlError(
-            "E_LOOP_NESTED",
-            line_no,
-            "--@loop cannot nest (previous loop opened at line " +
-            loops[open_stack[open_stack.length() - 1]].line.to_string() +
-            ")",
-          ),
-        )
-      }
-      open_stack.push(loops.length())
-      loops.push(
-        LoopSpec(name, start, end, line_no, -1, pwid, loop_mode(start, end)),
-      )
-      segments.push(LoopStart(name, start, end, line_no, line))
     } else if is_annotation(trimmed, "--@endloop") {
       if open_stack.length() > 0 {
         let idx : Int32 = open_stack[open_stack.length() - 1]
@@ -211,6 +340,8 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
           line_no,
           l.parallel_work_id,
           l.mode,
+          l.loop_var,
+          l.sep,
         )
       }
       segments.push(LoopEnd(line, line_no))
@@ -427,6 +558,8 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
           line_no,
           l.parallel_work_id,
           l.mode,
+          l.loop_var,
+          l.sep,
         )
         segments.push(LoopEnd(line, line_no))
       } else {

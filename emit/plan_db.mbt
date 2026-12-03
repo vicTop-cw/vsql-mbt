@@ -52,9 +52,9 @@ pub fn plan_to_sql(plan : @core.Plan) -> String {
       "');",
     )
   }
-  // loops。
+  // loops(paren canonical 款 var/sep 落库;range 款两列为空)。
   out.push(
-    "CREATE TABLE loops (name TEXT, start TEXT, end TEXT, line INTEGER, end_line INTEGER, parallel_work_id TEXT, mode TEXT);",
+    "CREATE TABLE loops (name TEXT, start TEXT, end TEXT, line INTEGER, end_line INTEGER, parallel_work_id TEXT, mode TEXT, var TEXT, sep TEXT);",
   )
   for lp in plan.loops {
     out.push(
@@ -72,6 +72,10 @@ pub fn plan_to_sql(plan : @core.Plan) -> String {
       sql_quote(lp.parallel_work_id) +
       "', '" +
       sql_quote(lp.mode) +
+      "', '" +
+      sql_quote(lp.loop_var) +
+      "', '" +
+      sql_quote(lp.sep) +
       "');",
     )
   }

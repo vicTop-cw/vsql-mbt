@@ -1,0 +1,3 @@
+--@loop lp1(var, 'x')
+SELECT 1;
+--@endloop

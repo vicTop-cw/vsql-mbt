@@ -137,6 +137,11 @@ pub struct LoopSpec {
   /// instances, "dynamic" otherwise (>100 auto-downgrades, non-literal
   /// ranges are dynamic by definition).
   mode : String
+  /// paren canonical 形态(§F5)的循环变量名;range 形态(mbt 私有扩展)为空串。
+  /// (JSON 键仍为 "var"——`var` 是 MoonBit 保留字,字段名用 loop_var。)
+  loop_var : String
+  /// paren canonical 形态的列表分隔符(缺省 `,`);range 形态为空串。
+  sep : String
 }
 
 ///|
@@ -148,8 +153,10 @@ pub fn LoopSpec::LoopSpec(
   end_line : Int32,
   parallel_work_id : String,
   mode : String,
+  loop_var : String,
+  sep : String,
 ) -> LoopSpec {
-  { name, start, end, line, end_line, parallel_work_id, mode, }
+  { name, start, end, line, end_line, parallel_work_id, mode, loop_var, sep, }
 }
 
 ///|

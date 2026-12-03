@@ -10,7 +10,7 @@ test "plan_to_sql: empty plan yields meta-only script (byte-exact)" {
   let plan = @emit.build_plan(doc, "", "x.vsql")
   assert_eq(
     @emit.plan_to_sql(plan),
-    "CREATE TABLE __plan_meta (key TEXT, value TEXT);\nINSERT INTO __plan_meta VALUES ('version', '1');\nINSERT INTO __plan_meta VALUES ('template', 'x.vsql');\nCREATE TABLE vars (name TEXT, value TEXT, line INTEGER, kind TEXT, dialect TEXT, run_form TEXT);\nCREATE TABLE loops (name TEXT, start TEXT, end TEXT, line INTEGER, end_line INTEGER, parallel_work_id TEXT, mode TEXT);\nCREATE TABLE checks (rule TEXT, target TEXT, op TEXT, expected TEXT, line INTEGER, mode TEXT);\nCREATE TABLE statements (line INTEGER, full_table_scan INTEGER, text TEXT);\nCREATE TABLE saves (path TEXT, line INTEGER);\nCREATE TABLE segments (key TEXT, transforms TEXT, sinks TEXT, dialect TEXT);\n",
+    "CREATE TABLE __plan_meta (key TEXT, value TEXT);\nINSERT INTO __plan_meta VALUES ('version', '1');\nINSERT INTO __plan_meta VALUES ('template', 'x.vsql');\nCREATE TABLE vars (name TEXT, value TEXT, line INTEGER, kind TEXT, dialect TEXT, run_form TEXT);\nCREATE TABLE loops (name TEXT, start TEXT, end TEXT, line INTEGER, end_line INTEGER, parallel_work_id TEXT, mode TEXT, var TEXT, sep TEXT);\nCREATE TABLE checks (rule TEXT, target TEXT, op TEXT, expected TEXT, line INTEGER, mode TEXT);\nCREATE TABLE statements (line INTEGER, full_table_scan INTEGER, text TEXT);\nCREATE TABLE saves (path TEXT, line INTEGER);\nCREATE TABLE segments (key TEXT, transforms TEXT, sinks TEXT, dialect TEXT);\n",
   )
 }
 

@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "template": "tests/golden/105b_plan_loops_paren.vsql",
+  "vars": [],
+  "loops": [
+    {
+      "name": "lp1",
+      "var": "var",
+      "sep": "x",
+      "line": 1,
+      "end_line": 3,
+      "mode": "dynamic"
+    }
+  ],
+  "checks": [],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "--@loop lp1(var, 'x')\nSELECT 1;\n--@endloop"
+    },
+    {
+      "line": 3,
+      "deps": [],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "--@endloop"
+    }
+  ],
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/105b_plan_loops_paren.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
+}

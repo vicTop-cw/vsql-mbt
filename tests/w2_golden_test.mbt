@@ -165,6 +165,11 @@ test "w2 golden 105 plan loops" {
 }
 
 ///|
+test "w2 golden 105b plan loops paren" {
+  run_plan_golden("105b_plan_loops_paren")
+}
+
+///|
 test "w2 golden 106 plan saves" {
   run_plan_golden("106_plan_saves")
 }

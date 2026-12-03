@@ -86,12 +86,23 @@ pub fn plan_to_json(plan : @core.Plan) -> @json.Json {
   let loops : Array[@json.Json] = []
   for l in plan.loops {
     let p : Array[(String, @json.Json)] = []
-    p.push(("name", @json.Json::string(l.name)))
-    p.push(("start", @json.Json::string(l.start)))
-    p.push(("end", @json.Json::string(l.end)))
-    p.push(("line", @json.Json::number(l.line.to_double())))
-    p.push(("end_line", @json.Json::number(l.end_line.to_double())))
-    p.push(("mode", @json.Json::string(l.mode)))
+    if l.loop_var != "" {
+      // paren canonical 款(§F5):对齐 vools job_to_plan.loops[] 逐字段。
+      p.push(("name", @json.Json::string(l.name)))
+      p.push(("var", @json.Json::string(l.loop_var)))
+      p.push(("sep", @json.Json::string(l.sep)))
+      p.push(("line", @json.Json::number(l.line.to_double())))
+      p.push(("end_line", @json.Json::number(l.end_line.to_double())))
+      p.push(("mode", @json.Json::string(l.mode)))
+    } else {
+      // range 形态(mbt 私有扩展):保持既有六字段契约(as-was,金样为准)。
+      p.push(("name", @json.Json::string(l.name)))
+      p.push(("start", @json.Json::string(l.start)))
+      p.push(("end", @json.Json::string(l.end)))
+      p.push(("line", @json.Json::number(l.line.to_double())))
+      p.push(("end_line", @json.Json::number(l.end_line.to_double())))
+      p.push(("mode", @json.Json::string(l.mode)))
+    }
     loops.push(obj(p))
   }
   let checks : Array[@json.Json] = []

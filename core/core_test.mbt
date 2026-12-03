@@ -857,3 +857,67 @@ test "split_statements: top-level semicolons, quotes and comments (W2)" {
   assert_eq(@core.split_statements("").length(), 0)
   assert_eq(@core.split_statements("  ;\n ; ").length(), 0)
 }
+
+///|
+test "scan A1: paren named" {
+  let doc = match @core.scan("--@loop lp1(var, 'x')\nSELECT 1;\n--@endloop") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  assert_true(doc.loops.length() == 1)
+  assert_eq(doc.loops[0].name, "lp1")
+  assert_eq(doc.loops[0].loop_var, "var")
+  assert_eq(doc.loops[0].sep, "x")
+  assert_eq(doc.loops[0].mode, "dynamic")
+}
+
+///|
+test "scan A1: paren sep default" {
+  let doc2 = match @core.scan("--@loop lp2(v)\nSELECT 1;\n--@endloop") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  assert_eq(doc2.loops[0].sep, ",")
+  assert_eq(doc2.loops[0].loop_var, "v")
+}
+
+///|
+test "scan A1: paren nameless" {
+  let doc3 = match @core.scan("--@loop(v)\nSELECT 1;\n--@endloop") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  assert_eq(doc3.loops[0].name, "loop1")
+}
+
+///|
+test "scan A1: range preserved" {
+  let doc4 = match @core.scan("--@loop i in 1..3\nSELECT ${i};\n--@endloop") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  assert_eq(doc4.loops[0].loop_var, "")
+  assert_eq(doc4.loops[0].sep, "")
+  assert_true(doc4.loops[0].mode == "static")
+}
+
+///|
+test "scan A1: paren bad var E_LOOP_NAME" {
+  assert_true(
+    match @core.scan("--@loop lp(1x)\nSELECT 1;\n--@endloop") {
+      Err(e) => e.code == "E_LOOP_NAME"
+      Ok(_) => false
+    },
+  )
+}
+
+///|
+test "scan A1: dual-form E_LOOP_SYNTAX message" {
+  assert_true(
+    match @core.scan("--@loop oops\nSELECT 1;\n--@endloop") {
+      Err(e) =>
+        e.code == "E_LOOP_SYNTAX" && e.message.contains("--@loop <name>(<var>")
+      Ok(_) => false
+    },
+  )
+}
