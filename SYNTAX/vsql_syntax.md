@@ -1,0 +1,258 @@
+# vsql 语法规范
+
+> 本文件是 vsql 语法的**唯一真源**。三方实现(Clip = 生产执行实现;vools = Python 参考实现;vsql-mbt = 编译前端 + jvm-runtime 载体)的语法判定一律以本文为准,不得各自复制或派生定义。任何一方修改语法,必须先改本文、三方齐动。
+> 共享金样语料真源:`vsql-mbt/tests/golden/`(单文件 `100–327`、工程级 `project/301–336`)。
+> 职责边界:三方中只有 Clip 与 vools 实现执行;vsql-mbt 为纯静态分析与 emit(**零执行、零数据库连接**)。
+
+---
+
+## 1. 总则
+
+| 项 | 规则 |
+|---|---|
+| 输入 | 一个工程目录:`project.yaml` + `**/*.vsql` |
+| 输出 | `plan.json`(唯一交换契约)+ 可选 `plan.db`(同内容 sqlite 视图)+ 目标方言 SQL + workflow |
+| 注解形态 | 行首 `--@<名> [参数…]`,行注释语法,与 SQL 共存于同一文件 |
+| 未知注解 | `--@x` 一律**原样透传**(进段正文),解析不报错;拼写防呆由 lint `W_UNKNOWN_ANNOTATION` 承担 |
+| 终结符 | 块统一以 `--}` 收尾(`@var{` / `@block` / `@loop`);`--@endloop` 作为 loop 收尾的兼容形态保留 |
+| 方言注册表 | `spark` / `pg` 由运行环境直接提供;`sqlite` / `mysql` / `oracle` 等由 `dialects:` 配置(发现顺序:`--config` > `project.yaml` > `~/.vsql/config.yaml`)。名字归一:`sparksql→spark`、`postgres|postgresql→pg` |
+
+---
+
+## 2. 占位符与转义
+
+| 写法 | 语义 |
+|---|---|
+| `${X}` | 变量占位符(canonical 形态) |
+| `$${X}` | 字面 `${X}`(转义,不替换) |
+| `$$` | 字面 `$` |
+| `{{X}}` | 字面 `{X}`(纯标识符内容:剥一层花括号,不替换) |
+| `{{a${X}}}` | 双括号保留、内部 `${X}` 照常替换 → `{{a2026-11-28}}`(混合嵌套) |
+| `{{$X}}` | `{{$X}}`(不带花括号的 `$X` 形态保字面) |
+
+规则:
+
+1. 替换只发生在渲染期,替换集合由 §3 双上下文模型决定。
+2. 无配对 `}}` / 孤立 `}}` / 未终止 `${` 保持字面量。
+3. 渲染产物中不得残留未转义的 `{名}` 占位符。
+
+---
+
+## 3. 双上下文渲染模型
+
+| 上下文 | 建立方 | 内容 | 渲染器行为 |
+|---|---|---|---|
+| `base_ctx` | 执行器侧注入 | 运行时变量(如 `run_date`) | **不消费、不校验**;未绑定的 `${X}` 原样透传 |
+| `flow_ctx` | `--@var` 区域 | 渲染态命名空间 | `${X}` ∈ flow_ctx → 本次渲染替换 |
+
+1. `${X}` 的可替换集合 = `flow_ctx`;`X ∉ flow_ctx` → 原样保持,由 lint 出 `W_VAR_UNBOUND` 提示拼写风险。
+2. `flow_ctx` 的变量来源:
+   - 定义:`NAME <- '字面量'` / `NAME <- 表达式`;
+   - 文件:`NAME <~ 'path' [KEY="v"]`(文件变量延迟到段渲染,能取循环当前值);
+   - **引用绑定**:`run_date <- run_date` —— 右值先查 `flow_ctx`(已定义变量),再查 `base_ctx`;命中即写入 `flow_ctx`,本次渲染生效。
+3. 可见性链:`flow_ctx` 内后面的定义可用前面的;循环变量(§4.2)渲染期注入 `flow_ctx`。
+4. `@run` 家族(含 `<~` 文件形态)在 bind 期执行求值;`@run` 无方言后缀走配置 `dialects.default`,缺省 `sqlite`。
+
+---
+
+## 4. 注解
+
+> 段修饰符(`@check` / `@sql` / `@save` / `@depgate` / `@resgate` / `@transform` / `@sink` / `@dialect`)只作用于紧随其后的那一段 SQL,用完即清空。
+
+### 4.1 `--@var` — 变量定义
+
+块式(置顶、文件内至多一个):
+
+```sql
+--@var {
+  dt <- '2026-11-28' ;
+  run_date <- run_date ;
+  src <~ 'vars/base.sql' ;
+  ids <- @run('select id from t') ;
+--}
+```
+
+- 条目**必带 `;`**,块以 `--}` 收尾;支持内联形态 `--@var { A <- 'x' ; }`。
+- 行式 `--@var a 1` 为兼容形态(打弃用标记)。
+- 定义形式:字面量 / 表达式(bind 期求值:命名空间 `run_date`、`get_months/get_days/get_weeks`、`vDF/vPg` + 此前已定义变量;`list/tuple/set` → `,` 拼接、`None` → 空串、其余 `str()`)/ `<~` 文件 / `@run` 家族取值。
+- `@run` 家族:`@run`(走 `dialects.default`,缺省 sqlite)/ `@run_sqlite` / `@run_pg` / `@run_mysql` / `@run_oracle` / `@run_spark`。取值规则:select/with 白名单、单列、limit 1000、多行 `,` 拼接、NULL 跳过、0 行空串。
+- 错误码:`E_VAR_POS`(不在置顶)/ `E_VAR_DUP`(多块)/ `E_VAR_SYNTAX` / `E_VAR_UNDEFINPUT`。
+
+### 4.2 `--@loop` — 循环
+
+canonical(paren 形态):
+
+```sql
+--@loop [名](<VAR>[, '<sep>']) [parallel_work_id="…"] {
+  … ${VAR} …
+--}
+```
+
+- 名可省 → 自动名 `loopN`(文件内第 N 个 loop);`sep` 缺省 `,`。
+- 循环变量 `VAR` 渲染期注入 `flow_ctx`。
+- `mode`:字面量范围可解且实例数 ≤ 100 → `static`(编译期逐迭代展开);否则 `dynamic`(图上 1 个 loop 节点 + 实例数;动态实例 ≤ 5000)。
+- `parallel_work_id` 可省 ≡ `''` = 并行;非空 = 全部迭代钉该 id 串行(纯调度属性,不改图)。未知头部参数 → `E_LOOP_PARAM`。
+- range 形态 `--@loop <名> in A..B` 为 **vsql-mbt 私有扩展**(非三方规范),仅 mbt 支持。
+- 错误码:`E_LOOP_SYNTAX`(双形态文案)/ `E_LOOP_NAME` / `E_LOOP_RANGE`(range)/ `E_LOOP_NESTED`(不嵌套)/ `E_LOOP_LIMIT`(> 5000)/ `E_LOOP_PARAM`。
+
+### 4.3 `--@check` — 闸门
+
+模式:`meta` / `assert` / `tb` / `result`;`legacy` 三元组(`target op expected`)兼容保留,由 lint 报 `W_CHECK_LEGACY`。未识别 mode 头 → `legacy` 判定。
+
+### 4.4 `--@depgate` / `--@resgate`
+
+- `--@depgate [result=off]`:依赖表新鲜度闸门。
+- `--@resgate [max=N|min=N]`:结果行数闸门。
+
+### 4.5 `--@sql` — 段命名
+
+```sql
+--@sql <名>
+```
+
+- 名 = 合法标识符,文件内唯一;重复 → `E_SQL_DUP`,非法 → `E_SQL_NAME`。
+- **纯段命名**,不做片段内联;片段内联走 `--@include`(§4.6)。
+
+### 4.6 `--@include` — 片段内联
+
+```sql
+--@include <path>
+```
+
+- render 期经 `resolve_fragment` 读入片段内容并做变量替换;不兼任段名。
+- 错误码:`E_INCLUDE_EMPTY` / `E_SQL_NO_FILE`。
+
+### 4.7 `--@save` — SQL 文本落盘
+
+canonical 两形态:
+
+```sql
+--@save dir:'目录'
+--@save '/path/f_${VAR}.sql'
+```
+
+- 引号形态:完整路径、以 `.sql` 结尾;循环体内路径必须含循环变量(防互相覆盖)。
+- `dir:` 形态:自动命名 `<段名>_<循环名=值>.sql`,**每段出一个文件**。
+- 裸路径(`--@save out/a.sql`)为兼容形态,映射到文件形态。
+- 堆叠合法:一段可堆叠多条 `--@save`,产出多个文件;**单条 save 永远只产出一个文件**。
+- 错误码:`E_SAVE_EMPTY` / `E_SAVE_SYNTAX`(`dir:` 未引号)。
+
+### 4.8 `--@after` — 跨文件依赖
+
+```sql
+--@after <file>[#N | #[1,3,5] | #<段名>]
+```
+
+- 可堆叠,重复声明去重;吸附到紧随其后的段。
+- 错误码:`E_AFTER_SYNTAX` / `E_AFTER_OUTSIDE` / `E_AFTER_UNKNOWN` / `E_AFTER_SEG`。
+
+### 4.9 `--@block` — 原子块
+
+```sql
+--@block <名> {
+  stmt1;
+  stmt2;
+--}
+```
+
+- 多语句合并为单个原子节点,可被 `--@after #<名>` 寻址;不嵌套、体内禁 loop、仅顶层、必须有名。
+- 错误码:`E_BLOCK_LOOP` / `E_BLOCK_UNMATCHED`(野生 `--}`)。
+
+### 4.10 `--@transform` — 段修饰:算中变形
+
+```sql
+--@transform py:<module>.<func>
+--@transform col=<name> type=<dtype>
+--@transform col=<name> as=<new_name>
+```
+
+- 锚定 `DataFrame.transform`:按声明顺序链式 `df = fn(df, ctx)`;函数体由参数 `df`/`ctx` 传入,不得引用模块级变量。
+- `col= type=` → 单列类型收敛;`col= as=` → 重命名。
+- 可多次(链式);失败即段失败。静态层只识别 + 结构化(`transforms: Array[TransformSpec]`,spec 逐字透传),**不导入、不执行**。
+
+### 4.11 `--@sink` — 段修饰:结果出口
+
+```sql
+--@sink hive:<db.tb>
+--@sink pg:<table> [mode=overwrite]
+--@sink mail:<pg表> [algo=lzma] [name=<file>.csv]
+--@sink parquet:<path>
+```
+
+- 可多次 = 多出口;多 sink 时同一 df 只算一次。
+- `hive:` = 落 Hive;`pg:` = 原样表;`mail:` = 压缩分片;`parquet:` = 单文件。
+- 与 `@save` 分工:`@save` 落 SQL 文本,`--@sink` 落结果集。
+- 静态层:识别 + 结构化(`sinks: Array[SinkSpec]`),校验端点名与必需参数,**不连库、不写文件**;错误码:`E_SINK_UNKNOWN` / `E_SINK_MODE`。
+
+### 4.12 `--@dialect` — 段修饰:执行方言
+
+```sql
+--@dialect <name>
+```
+
+- 声明该段在哪个**已配置 runtime**上执行:配好哪个 `xx-runtime` 就能用哪个,未配置 fail-closed(不做隐式兜底)。
+- 名字归一复用 §1 注册表;缺省不写 = 继承运行上下文。
+- 与相邻概念分工:`@run_<dialect>` 管**变量取值**的连接;`--@dialect` 管**段 SQL 执行**的 runtime;`--@sink pg:` 管**结果落到哪**。三者共用同一份 `dialects` 注册表。
+- 静态层:名字合法/段内不重复 → 违反报 `E_DIALECT_SYNTAX`;运行期未配置 → `E_DIALECT_RUNTIME`(列出可用方言);lint `W_DIALECT_UNKNOWN` 软警告。
+
+### 4.13 `--@dep`
+
+依赖声明,与 `--@after` 同族;`--@after` 为跨文件形态。
+
+### 4.14 未知注解
+
+`--@x` 一律透传进段正文,解析不报错;lint `W_UNKNOWN_ANNOTATION` 点名。
+
+---
+
+## 5. 段与节点
+
+1. **节点 = 段**(修饰符绑定的 SQL 区域);段内顶层 `;` 切出的多语句属同一节点,执行期顺序跑。
+2. 段序即执行序:同文件段 k → 段 k+1 建 `order` 边;跨文件依赖只认 `--@after`。
+3. 节点命名:有 `@sql` 名 / block 名 → `{名}`;loop 展开实例 → `{名}__N`(无名 `loopN__N`)。
+4. 血缘**不建边**:读写作对照由 `@check` 闸门清单与 lint 审计消费。
+5. 工程级 DAG:段序边 + loop 组边 + `--@after` 显式边 → 传递冗余消除(直接前驱);`E_AFTER_*` / `E_CYCLE` 校验。
+
+---
+
+## 6. 静态检查码
+
+| 码 | 级别 | 触发 |
+|---|---|---|
+| `E_ORDER_CONFLICT` | error | 修饰符顺序冲突 |
+| `W_UNCOVERED_DEP` | warning | 文件内无任何 `--@after` 时本地不产出的读表 |
+| `E_SQL_DUP` | error | `@sql` 段名重复 |
+| `E_SQL_NAME` | error | `@sql` 名非法 |
+| `E_LOOP_LIMIT` | error | 动态实例 > 5000 |
+| `E_SAVE_NO_WRITE` | error | 有 save 无写段 |
+| `E_PARALLEL_VAR` | error | `parallel_work_id` 引用未定义变量 |
+| `W_VAR_UNBOUND` | warning | `${X}` 未绑定(不在 flow_ctx) |
+| `W_CHECK_LEGACY` | warning | legacy 检查站 |
+| `W_UNKNOWN_ANNOTATION` | warning | 未知注解透传 |
+| `W_DIALECT_UNKNOWN` | warning | dialect 名不在静态可用集 |
+| `W_MULTI_DIALECT` | warning | 段内多个 `--@dialect` |
+| `E_DANGLING_MODIFIER` | error | 修饰符悬空(其后无段可吸附) |
+
+severity 可经配置块 `lint:` 调整。
+
+---
+
+## 7. plan.json 契约
+
+- `version = 1`:**只追加**字段,不改名/不删除;读取方忽略未知键;破坏性变更才升 version。
+- 顶层:`version` / `template` / `vars[]` / `loops[]` / `checks[]` / `statements[]` / `saves[]` / `segments[]`。
+- `vars[]`:`{name, value, line}` + `kind` / `dialect` / `run_form`(kind ∈ `str/file/expr/run/run_file`,run 家族落 `dialect`+`run_form`,旧键 `pg`/`run_file` 读取兼容)。
+- `loops[]` 分形态:
+  - paren 款:`{name, var, sep, line, end_line, mode}`;
+  - range 款(mbt 私有扩展):`{name, start, end, line, end_line, parallel_work_id, mode}`。
+- `segments[]`:`{key, transforms, sinks, dialect}`,key = `<file>#<idx>`;块节点带 `kind="block"`;`after` 随段。
+- `statements[]`:`{line, deps[], partitions[], full_table_scan, text}`(mbt 契约)。
+- 血缘:`lineage`(表级 reads/writes)预留/由 mbt `lineage_json` 产出。
+
+---
+
+## 8. 三方 parity
+
+1. 同一份 vsql,三方解析必须产出**一致的任务 DAG**(解析失败 = 无 DAG,为最高优先级对齐项)。
+2. 渲染文本差异(如注解行呈现方式、段头)属输出契约差异,登记于各自计划文档,不影响 DAG 判据。
+3. 金样语料以 vsql-mbt `tests/golden/` 为真源;任何一方改语义必须三方齐动并先行改本文。

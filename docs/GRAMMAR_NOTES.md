@@ -1,5 +1,7 @@
 # vsql 语法裁定笔记（GRAMMAR_NOTES）
 
+> **语法唯一真源已迁移：`SYNTAX/vsql_syntax.md`（现行态规范）。** 本文件降级为裁定笔记与历史依据，与真源冲突时以 `SYNTAX/` 为准。
+>
 > 裁定来源：`D:\work\Clip\Jump\docs\vsql_syntax.md`（2026-12-01 读档，21561 B，含 2026-11-24/11-30 修订）。
 > 用途：冻结 vsql-mbt 语法 v2 的现网兼容语义；是 `PLAN_DAG_MODES_20261201.md` v0.6 的裁定依据。
 > 纪律：现网构件**文法与语义一律沿用**；本仓新增工程级注解共四个（`--@after` / `--@block` / `--@dep` / 终结符 `--}`）。
