@@ -61,9 +61,10 @@ fn main {
       }
     }
     "run" => {
-      // R1:run 期入口输出执行就绪产物——run-kind 变量内联白名单 SQL 原文
-      // (零执行);真 sqlite 绑定由 T19.2 FFI 增量接入。
+      // R1:run 期入口。--db 给出时 run-kind 变量真执行(sqlite 内嵌);
+      // 缺省输出执行就绪产物(白名单 SQL 原文内联,零执行)。
       let doc = scan_or_die(template_text)
+      let db_path = db_flag(rest)
       let frags = resolve_fragments(doc, template_path)
       let resolve = fn(path : String) {
         match find_frag(frags, path) {
@@ -71,7 +72,12 @@ fn main {
           None => Err("no such fragment: " + path)
         }
       }
-      let eval = fn(v : @core.VarDef) { Ok(v.value) }
+      let eval = fn(v : @core.VarDef) {
+        match db_path {
+          Some(db) => sqlite_eval(db, v.value, v.line)
+          None => Ok(v.value)
+        }
+      }
       let render = match @core.render_run(doc, resolve, eval) {
         Err(e) => {
           eprintln(
@@ -208,6 +214,20 @@ fn dialect_flag(rest : Array[String]) -> String {
     i = i + 1
   }
   "spark"
+}
+
+///|
+/// Extracts the optional `--db <path>` flag (sqlite database for the `run`
+/// subcommand); None keeps the zero-execution passthrough behaviour.
+fn db_flag(rest : Array[String]) -> String? {
+  let mut i : Int32 = 1
+  while i < rest.length() - 1 {
+    if rest[i] == "--db" {
+      return Some(rest[i + 1])
+    }
+    i = i + 1
+  }
+  None
 }
 
 ///|
