@@ -53,6 +53,8 @@
 3. 可见性链:`flow_ctx` 内后面的定义可用前面的;循环变量(§4.2)渲染期注入 `flow_ctx`。
 4. `@run` 家族(含 `<~` 文件形态)在 bind 期执行求值;`@run` 无方言后缀走配置 `dialects.default`,缺省 `sqlite`。
 
+> mbt 实现对本模型的落地状态见 `PLAN_DUAL_CTX_20261203.md`(T15.2)。
+
 ---
 
 ## 4. 注解
@@ -74,9 +76,9 @@
 
 - 条目**必带 `;`**,块以 `--}` 收尾;支持内联形态 `--@var { A <- 'x' ; }`。
 - 行式 `--@var a 1` 为兼容形态(打弃用标记)。
-- 定义形式:字面量 / 表达式(bind 期求值:命名空间 `run_date`、`get_months/get_days/get_weeks`、`vDF/vPg` + 此前已定义变量;`list/tuple/set` → `,` 拼接、`None` → 空串、其余 `str()`)/ `<~` 文件 / `@run` 家族取值。
+- 定义形式:字面量 / 表达式(bind 期求值:命名空间 `run_date`、`get_months/get_days/get_weeks`、`vDF/vPg` + 本条目之前已定义的变量;`list/tuple/set` → `,` 拼接、`None` → 空串、其余 `str()`)/ `<~` 文件 / `@run` 家族取值。
 - `@run` 家族:`@run`(走 `dialects.default`,缺省 sqlite)/ `@run_sqlite` / `@run_pg` / `@run_mysql` / `@run_oracle` / `@run_spark`。取值规则:select/with 白名单、单列、limit 1000、多行 `,` 拼接、NULL 跳过、0 行空串。
-- 错误码:`E_VAR_POS`(不在置顶)/ `E_VAR_DUP`(多块)/ `E_VAR_SYNTAX` / `E_VAR_UNDEFINPUT`。
+- 错误码:`E_VAR_POS`(不在置顶)/ `E_VAR_DUP`(多块)/ `E_VAR_BLOCK_UNCLOSED`(块未收尾)/ `E_VAR_MISSING`(缺值)/ `E_VAR_NAME`(名非法)/ `E_VAR_ENTRY`(条目非法)/ `E_VAR_REDEFINE`(重定义)。
 
 ### 4.2 `--@loop` — 循环
 
@@ -93,11 +95,12 @@ canonical(paren 形态):
 - `mode`:字面量范围可解且实例数 ≤ 100 → `static`(编译期逐迭代展开);否则 `dynamic`(图上 1 个 loop 节点 + 实例数;动态实例 ≤ 5000)。
 - `parallel_work_id` 可省 ≡ `''` = 并行;非空 = 全部迭代钉该 id 串行(纯调度属性,不改图)。未知头部参数 → `E_LOOP_PARAM`。
 - range 形态 `--@loop <名> in A..B` 为 **vsql-mbt 私有扩展**(非三方规范),仅 mbt 支持。
-- 错误码:`E_LOOP_SYNTAX`(双形态文案)/ `E_LOOP_NAME` / `E_LOOP_RANGE`(range)/ `E_LOOP_NESTED`(不嵌套)/ `E_LOOP_LIMIT`(> 5000)/ `E_LOOP_PARAM`。
+- 错误码:`E_LOOP_SYNTAX`(双形态文案)/ `E_LOOP_NAME` / `E_LOOP_RANGE`(range)/ `E_LOOP_NESTED`(不嵌套)/ `E_LOOP_UNCLOSED`(未收尾)/ `E_LOOP_DANGLING`(悬挂引用)/ `E_LOOP_LIMIT`(> 5000)/ `E_LOOP_PARAM`。
 
 ### 4.3 `--@check` — 闸门
 
 模式:`meta` / `assert` / `tb` / `result`;`legacy` 三元组(`target op expected`)兼容保留,由 lint 报 `W_CHECK_LEGACY`。未识别 mode 头 → `legacy` 判定。
+- 错误码:`E_CHECK_CONFLICT`(模式冲突)/ `E_CHECK_PARAM`(参数缺失或非法)/ `E_CHECK_INT`(期望值非整数)。
 
 ### 4.4 `--@depgate` / `--@resgate`
 
@@ -110,7 +113,7 @@ canonical(paren 形态):
 --@sql <名>
 ```
 
-- 名 = 合法标识符,文件内唯一;重复 → `E_SQL_DUP`,非法 → `E_SQL_NAME`。
+- 名 = 合法标识符,文件内唯一;错误码:`E_SQL_EMPTY`(缺名)/ `E_SQL_NAME`(名非法)/ `E_SQL_DUP`(重复,lint)。
 - **纯段命名**,不做片段内联;片段内联走 `--@include`(§4.6)。
 
 ### 4.6 `--@include` — 片段内联
@@ -156,7 +159,7 @@ canonical 两形态:
 ```
 
 - 多语句合并为单个原子节点,可被 `--@after #<名>` 寻址;不嵌套、体内禁 loop、仅顶层、必须有名。
-- 错误码:`E_BLOCK_LOOP` / `E_BLOCK_UNMATCHED`(野生 `--}`)。
+- 错误码:`E_BLOCK_LOOP`(体内 loop)/ `E_BLOCK_NAME`(名非法)/ `E_BLOCK_NESTED`(嵌套)/ `E_BLOCK_SYNTAX` / `E_BLOCK_UNCLOSED`(未收尾)/ `E_BLOCK_UNMATCHED`(野生 `--}`)。
 
 ### 4.10 `--@transform` — 段修饰:算中变形
 
@@ -169,6 +172,7 @@ canonical 两形态:
 - 锚定 `DataFrame.transform`:按声明顺序链式 `df = fn(df, ctx)`;函数体由参数 `df`/`ctx` 传入,不得引用模块级变量。
 - `col= type=` → 单列类型收敛;`col= as=` → 重命名。
 - 可多次(链式);失败即段失败。静态层只识别 + 结构化(`transforms: Array[TransformSpec]`,spec 逐字透传),**不导入、不执行**。
+- 错误码:`E_TRANSFORM_EMPTY`(缺 spec)/ `E_TRANSFORM_PARAM`(spec 参数非法,lint)。
 
 ### 4.11 `--@sink` — 段修饰:结果出口
 
@@ -182,7 +186,7 @@ canonical 两形态:
 - 可多次 = 多出口;多 sink 时同一 df 只算一次。
 - `hive:` = 落 Hive;`pg:` = 原样表;`mail:` = 压缩分片;`parquet:` = 单文件。
 - 与 `@save` 分工:`@save` 落 SQL 文本,`--@sink` 落结果集。
-- 静态层:识别 + 结构化(`sinks: Array[SinkSpec]`),校验端点名与必需参数,**不连库、不写文件**;错误码:`E_SINK_UNKNOWN` / `E_SINK_MODE`。
+- 静态层:识别 + 结构化(`sinks: Array[SinkSpec]`),校验端点名与必需参数,**不连库、不写文件**;错误码:`E_SINK_EMPTY`(缺 spec)/ `E_SINK_MODE`(mode 非法)/ `E_SINK_UNKNOWN`(端点未知,lint)。
 
 ### 4.12 `--@dialect` — 段修饰:执行方言
 
@@ -224,13 +228,23 @@ canonical 两形态:
 | `E_SQL_DUP` | error | `@sql` 段名重复 |
 | `E_SQL_NAME` | error | `@sql` 名非法 |
 | `E_LOOP_LIMIT` | error | 动态实例 > 5000 |
+| `E_LOOP_DANGLING` | error | loop 名被引用但无对应 loop |
+| `E_LOOP_UNCLOSED` | error | loop 未收尾 |
 | `E_SAVE_NO_WRITE` | error | 有 save 无写段 |
+| `E_SAVE_LOOP_FIXED` | error | 循环体内 save 路径未含循环变量 |
 | `E_PARALLEL_VAR` | error | `parallel_work_id` 引用未定义变量 |
-| `W_VAR_UNBOUND` | warning | `${X}` 未绑定(不在 flow_ctx) |
+| `E_SINK_UNKNOWN` | error | sink 端点未知 |
+| `E_TRANSFORM_PARAM` | error | transform spec 参数非法 |
+| `E_DIALECT_UNKNOWN` | error | dialect 名不在可用集 |
+| `W_VAR_UNBOUND` | warning | `${X}` 未绑定(不在 flow_ctx;对齐中,见 PLAN_DUAL_CTX) |
 | `W_CHECK_LEGACY` | warning | legacy 检查站 |
 | `W_UNKNOWN_ANNOTATION` | warning | 未知注解透传 |
-| `W_DIALECT_UNKNOWN` | warning | dialect 名不在静态可用集 |
+| `W_DIALECT_UNSUPPORTED` | warning | dialect 名不在静态可用集 |
 | `W_MULTI_DIALECT` | warning | 段内多个 `--@dialect` |
+| `W_DANGEROUS` | warning | 危险语句 |
+| `W_FULL_TABLE_SCAN` | warning | 全表扫描 |
+| `W_MISSING_ANNOTATION` | warning | 缺少必要注解 |
+| `W_DANGLING_AFTER` | warning | `--@after` 悬挂(其后无段可吸附) |
 | `E_DANGLING_MODIFIER` | error | 修饰符悬空(其后无段可吸附) |
 
 severity 可经配置块 `lint:` 调整。
