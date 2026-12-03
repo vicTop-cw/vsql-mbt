@@ -119,3 +119,14 @@ test "boundary: join_path with trailing separator" {
   assert_eq(join_path("E:\\dir\\", "f.sql"), "E:\\dir\\f.sql")
   assert_eq(join_path("E:\\dir/", "f.sql"), "E:\\dir/f.sql")
 }
+
+///|
+/// T19.1:`run` 是合法子命令(R1:输出执行就绪产物,零执行)。
+test "split_command: run subcommand recognized" {
+  match split_command(["run", "t.vsql"]) {
+    (cmd, rest) => {
+      assert_eq(cmd, "run")
+      assert_eq(rest.length(), 1)
+    }
+  }
+}

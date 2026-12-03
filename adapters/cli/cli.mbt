@@ -32,7 +32,7 @@ fn main {
   }
 
   let (cmd, rest) = split_command(args)
-  let usage = "usage: vsql <emit-sql|emit-plan|deps|graph|lint|dialect|dialect-diff|preflight> <template.vsql> [-o out] [--dialect spark|postgres]  (default: emit-sql)"
+  let usage = "usage: vsql <emit-sql|emit-plan|deps|graph|lint|dialect|dialect-diff|preflight|run> <template.vsql> [-o out] [--dialect spark|postgres]  (default: emit-sql)"
   let (template_path, out_path) = locate_template(rest)
   if template_path == None {
     eprintln(usage)
@@ -58,6 +58,37 @@ fn main {
       match out_path {
         Some(p) => write_or_die(p, sql)
         None => println(sql)
+      }
+    }
+    "run" => {
+      // R1:run 期入口输出执行就绪产物——run-kind 变量内联白名单 SQL 原文
+      // (零执行);真 sqlite 绑定由 T19.2 FFI 增量接入。
+      let doc = scan_or_die(template_text)
+      let frags = resolve_fragments(doc, template_path)
+      let resolve = fn(path : String) {
+        match find_frag(frags, path) {
+          Some(c) => Ok(c)
+          None => Err("no such fragment: " + path)
+        }
+      }
+      let eval = fn(v : @core.VarDef) { Ok(v.value) }
+      let render = match @core.render_run(doc, resolve, eval) {
+        Err(e) => {
+          eprintln(
+            "render error at line " +
+            e.line.to_string() +
+            ": [" +
+            e.code +
+            "] " +
+            e.message,
+          )
+          abort("render error: [" + e.code + "] " + e.message)
+        }
+        Ok(s) => s
+      }
+      match out_path {
+        Some(p) => write_or_die(p, render)
+        None => println(render)
       }
     }
     "dialect" => {
@@ -149,7 +180,8 @@ fn split_command(args : Array[String]) -> (String, Array[String]) {
       a == "lint" ||
       a == "dialect" ||
       a == "dialect-diff" ||
-      a == "preflight" {
+      a == "preflight" ||
+      a == "run" {
       let rest : Array[String] = []
       let mut i : Int32 = 1
       while i < args.length() {
