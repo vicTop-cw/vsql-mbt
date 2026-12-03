@@ -971,3 +971,20 @@ test "scan A3: save dir form validated" {
     },
   )
 }
+
+///|
+test "render: nested braces around var substitutes and keeps braces (护栏)" {
+  // PLAN_ALIGN_GRAMMAR §4 护栏格:{{a${dt}}} 内嵌变量。
+  // 实测锚定(与对端期望一致):双括号保留 + 内部 ${dt} 照常替换 →
+  // {{a2026-11-28}};本仓实现天然满足,无漂移。金样锁死该真值。
+  let doc = match
+    @core.scan("--@var dt 2026-11-28\nSELECT '{{a${dt}}}' AS x;\n") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  match @core.render(doc, resolve) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(s) => assert_eq(s, "SELECT '{{a2026-11-28}}' AS x;\n")
+  }
+}
