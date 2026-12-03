@@ -70,10 +70,18 @@ test "datefmt: is_date_expr and base name" {
 }
 
 ///|
-test "datefmt: date list (order pending vools diff, R4)" {
+test "datefmt: date list (vools 对拍 2026-12-03 实测)" {
   let base : String? = Some("20261203")
   match @core.eval_date_expr("run_days>2", base) {
     Ok(s) => assert_eq(s, "'20261203'，'20261204'，'20261205'")
+    Err(_) => abort("expected Ok")
+  }
+  match @core.eval_date_expr("run_weeks>1&3", base) {
+    Ok(s) => assert_eq(s, "'20261203'，'20261209'")
+    Err(_) => abort("expected Ok")
+  }
+  match @core.eval_date_expr("run_months<1&15", base) {
+    Ok(s) => assert_eq(s, "'20261115'，'20261203'")
     Err(_) => abort("expected Ok")
   }
 }

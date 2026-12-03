@@ -325,3 +325,88 @@ test "project golden 330: unregistered dialect is E_RUN_CONFIG (config layer)" {
       }
   }
 }
+
+///|
+test "project golden 346: 两阶段渲染 lenient + --date(日期表达式编译期算掉)" {
+  let text = read_pg("tests/golden/project/346_two_phase_date.vsql")
+  let d = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("346 scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match @core.render(d, resolve, base=Some("20261203")) {
+    Ok(r) => r
+    Err(e) => abort("346 render: \{e.code}")
+  }
+  assert_eq(rendered, read_pg("tests/golden/project/346_two_phase_date.sql"))
+}
+
+///|
+test "project golden 347: lenient 无 --date 日期表达式原样透传" {
+  let text = read_pg("tests/golden/project/347_two_phase_passthrough.vsql")
+  let d = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("347 scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match @core.render(d, resolve) {
+    Ok(r) => r
+    Err(e) => abort("347 render: \{e.code}")
+  }
+  assert_eq(
+    rendered,
+    read_pg("tests/golden/project/347_two_phase_passthrough.sql"),
+  )
+}
+
+///|
+test "project golden 348: strict 拦截未绑定变量与未绑定 run_date*" {
+  let text = read_pg("tests/golden/project/347_two_phase_passthrough.vsql")
+  let d = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("348 scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  // strict 下第一个未绑定占位符(MONS)即报错
+  match @core.render(d, resolve, mode=@core.strict_mode()) {
+    Err(e) => assert_eq(e.code, "E_VAR_UNDEFINED")
+    Ok(_) => abort("348: expected E_VAR_UNDEFINED")
+  }
+  // run_date* 未显式绑定 -> E_DATE_UNBOUND(即使给了 --date)
+  let text2 = read_pg("tests/golden/project/346_two_phase_date.vsql")
+  let d2 = match @core.scan(text2) {
+    Ok(d) => d
+    Err(e) => abort("348 scan2: \{e.code}")
+  }
+  match
+    @core.render(d2, resolve, mode=@core.strict_mode(), base=Some("20261203")) {
+    Err(e) => assert_eq(e.code, "E_DATE_UNBOUND")
+    Ok(_) => abort("348: expected E_DATE_UNBOUND")
+  }
+}
+
+///|
+test "project golden 349: 两阶段渲染——上层预渲染后二次渲染无残留" {
+  let text = read_pg("tests/golden/project/349_two_phase_rerender.vsql")
+  let d1 = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("349 scan1: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  // 第一次:上层 lenient(无 --date),只替换 flow_ctx 已定变量
+  let pass1 = match @core.render(d1, resolve) {
+    Ok(r) => r
+    Err(e) => abort("349 render1: \{e.code}")
+  }
+  assert_eq(pass1, "SELECT m1, ${run_date-1};\n")
+  // 第二次:执行层补充 base 后再次渲染,日期全部算掉、无占位符残留
+  let d2 = match @core.scan(pass1) {
+    Ok(d) => d
+    Err(e) => abort("349 scan2: \{e.code}")
+  }
+  let pass2 = match @core.render(d2, resolve, base=Some("20261203")) {
+    Ok(r) => r
+    Err(e) => abort("349 render2: \{e.code}")
+  }
+  assert_eq(pass2, "SELECT m1, 20261202;\n")
+}

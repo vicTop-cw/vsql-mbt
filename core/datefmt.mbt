@@ -128,7 +128,6 @@ pub fn eval_date_expr(
       // (R4) — the self-consistent choice here is base-first ascending
       // for `>` and base-last descending for `<`.
       let count = if spec.off < 0 { -spec.off } else { spec.off }
-      let future = spec.list_dir > 0
       let item : (Int32, Int32, Int32) = match spec.kind {
         DDates => civil_from_days(z0)
         DWeeks => {
@@ -159,23 +158,48 @@ pub fn eval_date_expr(
         }
         _ => civil_from_days(z0)
       }
-      let items : Array[String] = []
-      for i in 0..<=count {
-        let z_i = if future {
-          days_from_civil(item.0, item.1, item.2) + i * step(spec.kind)
-        } else {
-          days_from_civil(item.0, item.1, item.2) - i * step(spec.kind)
+      // 对拍(vools EnhancedDateFormatter,2026-12-03 实测):目标集 =
+      // anchor + k×step(k=1..count),并总是包含基准日本身;按时间升序。
+      let anchor_z = days_from_civil(item.0, item.1, item.2)
+      let z_items : Array[Int32] = []
+      for k in 1..<=count {
+        let z_t = match spec.kind {
+          DMonths => {
+            let (ty, tm) = add_months(by, bm, spec.list_dir * k)
+            let dd = match spec.wd {
+              -1 => bd
+              d => d
+            }
+            let td = if dd > days_in_month(ty, tm) {
+              days_in_month(ty, tm)
+            } else {
+              dd
+            }
+            days_from_civil(ty, tm, td)
+          }
+          _ => anchor_z + spec.list_dir * k * step(spec.kind)
         }
-        items.push("'\{fmt_date(civil_from_days(z_i), spec.std)}'")
+        z_items.push(z_t)
       }
-      if !future {
-        // descending: reverse in place
-        let len = items.length()
-        for i in 0..<(len / 2) {
-          let tmp = items[i]
-          items[i] = items[len - 1 - i]
-          items[len - 1 - i] = tmp
+      z_items.push(z0)
+      // 时间升序(过去式目标在前,未来式基准在前)
+      let n = z_items.length()
+      let mut i = 0
+      while i < n - 1 {
+        let mut j = 0
+        while j < n - 1 - i {
+          if z_items[j] > z_items[j + 1] {
+            let tmp = z_items[j]
+            z_items[j] = z_items[j + 1]
+            z_items[j + 1] = tmp
+          }
+          j = j + 1
         }
+        i = i + 1
+      }
+      let items : Array[String] = []
+      for z_i in z_items {
+        items.push("'\{fmt_date(civil_from_days(z_i), spec.std)}'")
       }
       Ok(items.join("，"))
     }

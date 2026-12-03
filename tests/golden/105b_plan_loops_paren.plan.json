@@ -19,7 +19,7 @@
       "deps": [],
       "partitions": [],
       "full_table_scan": false,
-      "text": "--@loop lp1(var, 'x')\nSELECT 1;\n--@endloop"
+      "text": "--@loop lp1(var, 'x')\nSELECT ${var};\n--@endloop"
     },
     {
       "line": 3,
