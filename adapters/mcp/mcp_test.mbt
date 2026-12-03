@@ -54,7 +54,7 @@ test "mcp tools/call vsql_emit postgres frame (W3 identity transform)" {
 
 ///|
 test "mcp tools/call vsql_emit inline fragments" {
-  let params = "{\"name\":\"vsql_emit\",\"arguments\":{\"template\":\"--@var s ods\\n--@sql f.sql\\nSELECT 2;\\n\"," +
+  let params = "{\"name\":\"vsql_emit\",\"arguments\":{\"template\":\"--@var s ods\\n--@include f.sql\\nSELECT 2;\\n\"," +
     "\"fragments\":{\"f.sql\":\"SELECT 1 FROM ${s}.t;\\n\"}}}"
   let got = @mcp.tools_call_response(5, params)
   let want = "{\"jsonrpc\":\"2.0\",\"id\":5,\"result\":{\"content\":[{\"type\":\"text\"," +

@@ -4,7 +4,9 @@
 ///|
 test "emit_sql end to end with fragment" {
   match
-    @core.scan("--@var schema dwh\n--@sql frag.sql\nSELECT '${schema}' AS s;\n") {
+    @core.scan(
+      "--@var schema dwh\n--@include frag.sql\nSELECT '${schema}' AS s;\n",
+    ) {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
       let resolve = fn(p : String) {
@@ -50,7 +52,7 @@ test "emit_sql carries save targets" {
 
 ///|
 test "emit_sql missing fragment error" {
-  match @core.scan("--@sql missing.sql\n") {
+  match @core.scan("--@include missing.sql\n") {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
       let resolve = fn(p : String) { Err("no such fragment: " + p) }
