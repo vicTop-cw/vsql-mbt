@@ -658,7 +658,7 @@ fn split_semis(s : String) -> Array[String] {
 }
 
 ///|
-/// Parses one `--@var` block entry (T0r2.2).
+/// Parses one `--@var` block entry.
 ///
 /// Grammar: `NAME <- 'text'` (str) / `NAME <- expr` (expr) /
 /// `NAME <~ 'path'` (file), with the run family as a right-value prefix

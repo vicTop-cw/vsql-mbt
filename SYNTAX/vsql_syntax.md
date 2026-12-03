@@ -74,7 +74,7 @@
 --}
 ```
 
-- 条目**必带 `;`**,块以 `--}` 收尾;支持内联形态 `--@var { A <- 'x' ; }`。
+- 条目**必带 `;`**,块以 `--}` 收尾;支持内联形态 `--@var { A <- 'x' ; }`。vsql-mbt 另接受省略 `;` 的宽容超集(三方交集以本条为准)。
 - 行式 `--@var a 1` 为兼容形态(打弃用标记)。
 - 定义形式:字面量 / 表达式(bind 期求值:命名空间 `run_date`、`get_months/get_days/get_weeks`、`vDF/vPg` + 本条目之前已定义的变量;`list/tuple/set` → `,` 拼接、`None` → 空串、其余 `str()`)/ `<~` 文件 / `@run` 家族取值。
 - `@run` 家族:置于条目右值,**无括号**:`NAME <- @run 'sql'`(走 `dialects.default`,缺省 sqlite)/ `NAME <- @run_pg 'sql'` / `NAME <- @run_mysql 'sql'` / `NAME <- @run_oracle 'sql'` / `NAME <- @run_spark 'sql'`。取值规则:select/with 白名单、单列、limit 1000、多行 `,` 拼接、NULL 跳过、0 行空串。未知方言后缀 → `E_RUN_DIALECT`。
@@ -233,6 +233,7 @@ canonical 两形态:
 | `E_SAVE_NO_WRITE` | error | 有 save 无写段 |
 | `E_SAVE_LOOP_FIXED` | error | 循环体内 save 路径未含循环变量 |
 | `E_PARALLEL_VAR` | error | `parallel_work_id` 引用未定义变量 |
+| `E_RUN_DIALECT` | error | `@run` 家族方言后缀不在可用集 |
 | `E_SINK_UNKNOWN` | error | sink 端点未知 |
 | `E_TRANSFORM_PARAM` | error | transform spec 参数非法 |
 | `E_DIALECT_UNKNOWN` | error | dialect 名不在可用集 |
