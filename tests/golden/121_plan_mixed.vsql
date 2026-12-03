@@ -1,7 +1,7 @@
 --@var dt 2026-11-28
 --@var schema dwh
 --@check rows_loaded > 0
---@save out/mixed.sql
+--@save 'out/mixed.sql'
 --@loop i in 1..2
 INSERT OVERWRITE TABLE ${schema}.mx1 PARTITION (dt='${dt}')
 SELECT x FROM ${schema}.mx1_src WHERE dt = '${dt}'

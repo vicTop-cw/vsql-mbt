@@ -518,8 +518,26 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
           VsqlError("E_SAVE_EMPTY", line_no, "--@save requires a path"),
         )
       }
-      saves.push(SaveSpec(path, line_no))
-      segments.push(Save(path, line_no, line))
+      // canonical 两形态(A3):`dir:'目录'` / `'…sql'`(引号);
+      // 裸路径保留为兼容形态(映射 file),不破坏存量语料。
+      // 引号形态剥引号后存储,save 路径对消费者保持干净。
+      let mut store = path
+      if path.has_prefix("dir:") {
+        let d = path[4:].trim().to_owned()
+        if !(d.length() >= 2 && d.has_prefix("'") && d.has_suffix("'")) {
+          return Err(
+            VsqlError(
+              "E_SAVE_SYNTAX", line_no, "save dir form must be quoted: dir:'<dir>'",
+            ),
+          )
+        }
+      } else if path.length() >= 2 &&
+        path.has_prefix("'") &&
+        path.has_suffix("'") {
+        store = path[1:path.length() - 1].to_owned()
+      }
+      saves.push(SaveSpec(store, line_no))
+      segments.push(Save(store, line_no, line))
     } else if is_annotation(trimmed, "--@transform") {
       let rest = trimmed[12:].trim().to_owned()
       if rest.is_empty() {

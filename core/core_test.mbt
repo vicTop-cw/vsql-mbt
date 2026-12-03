@@ -933,3 +933,41 @@ test "scan A1: dual-form E_LOOP_SYNTAX message" {
     },
   )
 }
+
+///|
+test "scan A3: save quoted form strips quotes" {
+  let doc = match @core.scan("--@save 'out/a.sql'\nSELECT 1;\n") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  assert_eq(doc.saves.length(), 1)
+  assert_eq(doc.saves[0].path, "out/a.sql")
+}
+
+///|
+test "scan A3: save bare path kept as compat (file form)" {
+  let doc = match @core.scan("--@save out/b.sql\nSELECT 1;\n") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  assert_eq(doc.saves.length(), 1)
+  assert_eq(doc.saves[0].path, "out/b.sql")
+}
+
+///|
+test "scan A3: save dir form validated" {
+  // dir:'目录' canonical 形态:合法,verbatim 存储。
+  let doc = match @core.scan("--@save dir:'out/d'\nSELECT 1;\n") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  assert_eq(doc.saves.length(), 1)
+  assert_eq(doc.saves[0].path, "dir:'out/d'")
+  // dir: 未引号 → E_SAVE_SYNTAX。
+  assert_true(
+    match @core.scan("--@save dir:out/d\nSELECT 1;\n") {
+      Err(e) => e.code == "E_SAVE_SYNTAX"
+      Ok(_) => false
+    },
+  )
+}
