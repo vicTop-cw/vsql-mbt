@@ -2,10 +2,27 @@
 
 > **Annotated SQL → Plan.** AI 时代的数据工作流里，SQL 不是"一条裸 SQL"——它带变量、循环、到达检查、落盘路径，还要在 Spark / PostgreSQL 等方言之间迁移。vsql-mbt 把这些语义收敛成一层**注解 DSL**，用 [MoonBit](https://moonbitlang.com) 实现一个纯编译前端：注解 SQL 进，目标方言 SQL / 执行计划 JSON / 表级依赖 / 血缘图 / lint 诊断出。
 
-- **不做执行器、不连数据库**：零执行、零连接、零私有数据进仓；执行与编排交给下游 runtime（如 fist-mbt）。
+- **不做执行器、不连数据库服务**：零连接、零私有数据进仓；执行与编排交给下游 runtime 矩阵（jvm-runtime / pg-runtime / oracle-runtime / mysql-runtime）。**唯一内置执行例外：sqlite**（嵌入式库，native FFI / js sql.js，编译+执行一体）。
 - **core 零第三方依赖**：`js` 与 `native` 双后端可编（另兼容 wasm / wasm-gc）；对外交付 JS CLI、浏览器 playground 与 MCP server，对内作为 fist-mbt 的包级依赖。
 - **透传原则**：未识别语句原样输出并打 `pass_through` 标记——宁可少解析，不可阻断真实工作流。
 - **示例全部脱敏**；许可证 Apache-2.0；`v0.1.0` 已发布 [mooncakes](https://mooncakes.io/packages/vicTop-cw/vsql-mbt)。
+
+## 命名：vsql 的 v = virtual（虚拟）
+
+SQL = **Structured Query Language**（结构化查询语言；前身是 IBM System R 的 SEQUEL，因商标问题改名）。不是 "Search Query Language"。
+
+vsql = **virtual SQL**：写模板的机器上**没有数据库，也不连接任何数据库**——`.vsql` 注解 SQL 不是"去执行的语句"，而是**已经排好的任务计划**。编译器离线把工程排成 DAG（plan.json / plan.db），执行由下游运行时在真实引擎上发生：
+
+> **plan.db 说明**：编译器产出 `plan.sql`（sqlite 视图脚本，`SYNTAX` 同内容契约）；`plan.db` 由消费方对 `plan.sql` 执行 sqlite 得到，编译器本身不内嵌执行。
+
+```text
+无库机器（编译期）：.vsql 工程 ──编译──> plan（DAG 任务表）     ← 虚拟：纯字符串进出，零连接
+有库引擎（执行期）：plan ──拓扑序──> 逐节点执行  ← 虚拟落为真实
+
+runtime 矩阵（同一 plan 契约）：**jvm-runtime**（Spark SQL，jar 内捆绑 mbt CLI）/
+**pg-runtime** / **oracle-runtime** / **mysql-runtime**（JVM 执行核 + JDBC，一核三发行）；
+**sqlite** 由本仓内置（native FFI libsqlite3 / js sql.js，native 与 js 双后端实现）。
+```
 
 ## 快速开始（quickstart）
 
