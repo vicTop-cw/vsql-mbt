@@ -15,11 +15,39 @@
 ///
 /// `resolve_fragment` is the only IO escape hatch; core itself is pure.
 /// Errors carry the 1-based line of the offending segment.
+
+///|
+/// Rendering strictness, selected per call layer (两阶段渲染):
+/// upper layers pre-render leniently (unbound placeholders pass through),
+/// the execution layer renders strictly (unbound = error).
+#derive(Debug, Eq)
+pub enum RenderMode {
+  Lenient
+  StrictExecute
+}
+
+///|
+/// Convenience constructor for external callers/tests (strict execution
+/// layer rendering).
+pub fn strict_mode() -> RenderMode {
+  StrictExecute
+}
+
+///|
+/// Convenience constructor for external callers/tests (lenient upper-layer
+/// rendering, the default).
+pub fn lenient_mode() -> RenderMode {
+  Lenient
+}
+
+///|
 pub fn render(
   doc : Document,
   resolve_fragment : (String) -> Result[String, String],
+  mode~ : RenderMode = Lenient,
+  base~ : String? = None,
 ) -> Result[String, VsqlError] {
-  render_doc_with(doc, doc.vars, resolve_fragment)
+  render_doc_with(doc, doc.vars, resolve_fragment, mode~, base~)
 }
 
 ///|
@@ -30,6 +58,8 @@ fn render_doc_with(
   doc : Document,
   vars : Array[(String, VarDef)],
   resolve_fragment : (String) -> Result[String, String],
+  mode~ : RenderMode = Lenient,
+  base~ : String? = None,
 ) -> Result[String, VsqlError] {
   let parts : Array[String] = []
   for seg in doc.segments {
@@ -54,13 +84,19 @@ fn render_doc_with(
             )
           Ok(content) =>
             match
-              substitute_vars(strip_trailing_newlines(content), vars, line) {
+              substitute_vars(
+                strip_trailing_newlines(content),
+                vars,
+                line,
+                mode~,
+                base~,
+              ) {
               Err(e) => return Err(e)
               Ok(c) => parts.push(c)
             }
         }
       Raw(text, line) =>
-        match substitute_vars(text, vars, line) {
+        match substitute_vars(text, vars, line, mode~, base~) {
           Err(e) => return Err(e)
           Ok(c) => parts.push(c)
         }
@@ -91,17 +127,25 @@ pub fn substitute_vars(
   text : String,
   vars : Array[(String, VarDef)],
   line : Int32,
+  mode~ : RenderMode = Lenient,
+  base~ : String? = None,
 ) -> Result[String, VsqlError] {
   let sb = StringBuilder()
   let mut rest : StringView = text
   while rest.length() > 0 {
     match rest.find("$") {
       None => {
-        write_brace_escaped(sb, rest)
+        match write_brace_escaped(sb, rest, mode~, base~, vars~, line~) {
+          Err(e) => return Err(e)
+          Ok(_) => ()
+        }
         break
       }
       Some(p) => {
-        write_brace_escaped(sb, rest[0:p])
+        match write_brace_escaped(sb, rest[0:p], mode~, base~, vars~, line~) {
+          Err(e) => return Err(e)
+          Ok(_) => ()
+        }
         rest = rest[p:]
         // rest 以 `$` 开头:依次判 `$$`(转义)、`${`(替换)、裸 `$`(字面量)。
         if rest.length() >= 2 && rest[1:2].to_owned() == "$" {
@@ -116,7 +160,53 @@ pub fn substitute_vars(
             }
             Some(j) => {
               let name = after[0:j].to_owned()
-              if !is_ident(name) {
+              if find_var(vars, name) is Some(def) {
+                sb.write_stringview(def.value)
+              } else if is_date_expr(name) {
+                // 日期表达式先于 is_ident(run_date-1 非标识符)。
+                // strict 日期接管:run_date* 必须显式 run_date <- run_date。
+                if mode is StrictExecute &&
+                  date_expr_base_name(name) == "run_date" &&
+                  find_var(vars, "run_date") is None {
+                  return Err(
+                    VsqlError(
+                      "E_DATE_UNBOUND", line, "run_date* used without explicit binding; add `run_date <- run_date ;`",
+                    ),
+                  )
+                }
+                match eval_date_expr(name, base) {
+                  Ok(v) => sb.write_string(v)
+                  Err(MissingBase) =>
+                    if mode is StrictExecute {
+                      return Err(
+                        VsqlError(
+                          "E_DATE_UNBOUND",
+                          line,
+                          "date expression requires --date base: " + name,
+                        ),
+                      )
+                    } else {
+                      // lenient:原样保留,留给执行层渲染
+                      sb.write_string("${")
+                      sb.write_string(name)
+                      sb.write_string("}")
+                    }
+                  Err(InvalidExpr) =>
+                    if mode is StrictExecute {
+                      return Err(
+                        VsqlError(
+                          "E_DATE_EXPR",
+                          line,
+                          "invalid date expression: " + name,
+                        ),
+                      )
+                    } else {
+                      sb.write_string("${")
+                      sb.write_string(name)
+                      sb.write_string("}")
+                    }
+                }
+              } else if !is_ident(name) {
                 return Err(
                   VsqlError(
                     "E_VAR_BAD_NAME",
@@ -124,16 +214,21 @@ pub fn substitute_vars(
                     "invalid variable name in substitution: " + name,
                   ),
                 )
-              }
-              match find_var(vars, name) {
-                None => {
-                  // 未绑定变量原样透传(双 ctx 模型:base_ctx 归执行器;
-                  // 循环变量 dynamic 透传、static 展开期绑定)。
-                  sb.write_string("${")
-                  sb.write_string(name)
-                  sb.write_string("}")
+              } else {
+                // 未绑定变量:lenient 原样透传(双 ctx:base_ctx 归执行器);
+                // strict 与 Clip MissingVar 对齐,报错禁止静默透传。
+                if mode is StrictExecute {
+                  return Err(
+                    VsqlError(
+                      "E_VAR_UNDEFINED",
+                      line,
+                      "variable " + name + " is not bound by any --@var",
+                    ),
+                  )
                 }
-                Some(def) => sb.write_stringview(def.value)
+                sb.write_string("${")
+                sb.write_string(name)
+                sb.write_string("}")
               }
               rest = after[j + 1:]
             }
@@ -151,34 +246,104 @@ pub fn substitute_vars(
 ///|
 /// Writes `view` to `sb`, unescaping `{{...}}` -> `{...}` (§4 占位符
 /// 转义); an unmatched `{{` or a missing closing `}}` stays literal.
+/// Single `{...}` braces holding a date expression are evaluated per
+/// `mode`/`base` (formatEx 兼容); other single braces stay literal.
 /// Called on chunks that contain no `$`, so `${...}` substitution is
 /// never affected.
-fn write_brace_escaped(sb : StringBuilder, view : StringView) -> Unit {
+fn write_brace_escaped(
+  sb : StringBuilder,
+  view : StringView,
+  mode~ : RenderMode = Lenient,
+  base~ : String? = None,
+  vars~ : Array[(String, VarDef)] = [],
+  line~ : Int32 = 0,
+) -> Result[Unit, VsqlError] {
   let mut rest = view
   while rest.length() > 0 {
-    match rest.find("{{") {
+    match rest.find("{") {
       None => {
         sb.write_stringview(rest)
         break
       }
       Some(p) => {
         sb.write_stringview(rest[0:p])
-        let inner = rest[p + 2:]
-        match inner.find("}}") {
-          None => {
-            sb.write_stringview(rest[p:])
-            break
+        rest = rest[p:]
+        // {{ ... }} 转义优先(§4):{{X}} -> {X},内部不做日期计算
+        if rest.length() >= 2 && rest[1:2].to_owned() == "{" {
+          match rest[2:].find("}}") {
+            None => {
+              sb.write_stringview(rest)
+              break
+            }
+            Some(j) => {
+              sb.write_string("{")
+              sb.write_stringview(rest[2:2 + j])
+              sb.write_string("}")
+              rest = rest[2 + j + 2:]
+            }
           }
-          Some(j) => {
-            sb.write_string("{")
-            sb.write_stringview(inner[0:j])
-            sb.write_string("}")
-            rest = inner[j + 2:]
+        } else {
+          // 单 { ... }:仅日期表达式按 mode 计算(formatEx 兼容),其余原样
+          match rest.find("}") {
+            None => {
+              sb.write_stringview(rest)
+              break
+            }
+            Some(j) => {
+              let name = rest[1:j].to_owned()
+              if is_date_expr(name) {
+                if mode is StrictExecute &&
+                  date_expr_base_name(name) == "run_date" &&
+                  find_var(vars, "run_date") is None {
+                  return Err(
+                    VsqlError(
+                      "E_DATE_UNBOUND", line, "run_date* used without explicit binding; add `run_date <- run_date ;`",
+                    ),
+                  )
+                }
+                match eval_date_expr(name, base) {
+                  Ok(v) => {
+                    sb.write_string(v)
+                    rest = rest[j + 1:]
+                  }
+                  Err(MissingBase) =>
+                    if mode is StrictExecute {
+                      return Err(
+                        VsqlError(
+                          "E_DATE_UNBOUND",
+                          line,
+                          "date expression requires --date base: " + name,
+                        ),
+                      )
+                    } else {
+                      sb.write_stringview(rest[0:j + 1])
+                      rest = rest[j + 1:]
+                    }
+                  Err(InvalidExpr) =>
+                    if mode is StrictExecute {
+                      return Err(
+                        VsqlError(
+                          "E_DATE_EXPR",
+                          line,
+                          "invalid date expression: " + name,
+                        ),
+                      )
+                    } else {
+                      sb.write_stringview(rest[0:j + 1])
+                      rest = rest[j + 1:]
+                    }
+                }
+              } else {
+                sb.write_stringview(rest[0:j + 1])
+                rest = rest[j + 1:]
+              }
+            }
           }
         }
       }
     }
   }
+  Ok(())
 }
 
 ///|
@@ -253,6 +418,8 @@ fn render_seg_into(
   extra_name : String,
   extra_value : String,
   parts : Array[String],
+  mode~ : RenderMode = Lenient,
+  base~ : String? = None,
 ) -> Result[Unit, VsqlError] {
   let vars : Array[(String, VarDef)] = []
   for v in doc.vars {
@@ -281,13 +448,20 @@ fn render_seg_into(
             VsqlError("E_SQL_NO_FILE", line, "fragment not found: " + msg),
           )
         Ok(content) =>
-          match substitute_vars(strip_trailing_newlines(content), vars, line) {
+          match
+            substitute_vars(
+              strip_trailing_newlines(content),
+              vars,
+              line,
+              mode~,
+              base~,
+            ) {
             Err(e) => return Err(e)
             Ok(c) => parts.push(c)
           }
       }
     Raw(text, line) =>
-      match substitute_vars(text, vars, line) {
+      match substitute_vars(text, vars, line, mode~, base~) {
         Err(e) => return Err(e)
         Ok(c) => parts.push(c)
       }
@@ -318,6 +492,8 @@ fn loop_mode_of(doc : Document, name : String) -> String {
 pub fn expand_loops(
   doc : Document,
   resolve_fragment : (String) -> Result[String, String],
+  mode~ : RenderMode = Lenient,
+  base~ : String? = None,
 ) -> Result[String, VsqlError] {
   let parts : Array[String] = []
   let segs = doc.segments
@@ -383,7 +559,16 @@ pub fn expand_loops(
             let mut m = i
             while m <= j {
               match
-                render_seg_into(segs[m], doc, resolve_fragment, "", "", parts) {
+                render_seg_into(
+                  segs[m],
+                  doc,
+                  resolve_fragment,
+                  "",
+                  "",
+                  parts,
+                  mode~,
+                  base~,
+                ) {
                 Err(e) => return Err(e)
                 Ok(_) => ()
               }
@@ -395,7 +580,16 @@ pub fn expand_loops(
           let mut m = i
           while m <= j {
             match
-              render_seg_into(segs[m], doc, resolve_fragment, "", "", parts) {
+              render_seg_into(
+                segs[m],
+                doc,
+                resolve_fragment,
+                "",
+                "",
+                parts,
+                mode~,
+                base~,
+              ) {
               Err(e) => return Err(e)
               Ok(_) => ()
             }
@@ -405,7 +599,17 @@ pub fn expand_loops(
         i = j + 1
       }
       _ => {
-        match render_seg_into(segs[i], doc, resolve_fragment, "", "", parts) {
+        match
+          render_seg_into(
+            segs[i],
+            doc,
+            resolve_fragment,
+            "",
+            "",
+            parts,
+            mode~,
+            base~,
+          ) {
           Err(e) => return Err(e)
           Ok(_) => ()
         }
@@ -431,6 +635,8 @@ pub fn render_run(
   doc : Document,
   resolve_fragment : (String) -> Result[String, String],
   run_eval : (VarDef) -> Result[String, VsqlError],
+  mode~ : RenderMode = Lenient,
+  base~ : String? = None,
 ) -> Result[String, VsqlError] {
   let vars : Array[(String, VarDef)] = []
   for (name, v) in doc.vars {
@@ -443,7 +649,7 @@ pub fn render_run(
       vars.push((name, v))
     }
   }
-  render_doc_with(doc, vars, resolve_fragment)
+  render_doc_with(doc, vars, resolve_fragment, mode~, base~)
 }
 
 ///|

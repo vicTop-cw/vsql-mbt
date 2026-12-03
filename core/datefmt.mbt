@@ -1,0 +1,497 @@
+// Date expression engine for the two-phase render model.
+//
+// Implements the formatEx-compatible subset (vools datetime/dates_format.py
+// as the behaviour baseline): basic variables, single-date offsets and date
+// lists. Pure functions only — no system clock, no timezone, no third-party
+// dependency. The base date must be passed in explicitly; with no base the
+// caller decides to pass through (lenient) or fail (strict).
+
+///|
+/// Why a date expression could not be evaluated.
+#derive(Debug, Eq)
+pub enum DateExprError {
+  MissingBase
+  InvalidExpr
+}
+
+///|
+/// Returns true when `expr` is a date expression (basic variable, single-date
+/// offset or date list). Checked BEFORE `is_ident`, so names like
+/// `run_date-1` no longer fall into E_VAR_BAD_NAME.
+pub fn is_date_expr(expr : String) -> Bool {
+  parse_date_expr(expr) is Ok(_)
+}
+
+///|
+/// The base variable this expression derives from (run_date / run_week /
+/// run_month / run_day / plural forms), for lint reporting.
+pub fn date_expr_base_name(expr : String) -> String {
+  match parse_date_expr(expr) {
+    Ok(spec) => {
+      let plural = spec.kind is DDates ||
+        spec.kind is DWeeks ||
+        spec.kind is DMonths
+      let stem = match spec.kind {
+        DDate | DDates => "date"
+        DDay => "day"
+        DWeek | DWeekBegin | DWeekEnd | DWeeks => "week"
+        DMonth | DMonthBegin | DMonthEnd | DMonths => "month"
+      }
+      let b = if spec.begin_end == 1 {
+        "_begin"
+      } else if spec.begin_end == -1 {
+        "_end"
+      } else {
+        ""
+      }
+      if plural {
+        "run_\{stem}"
+      } else {
+        "run_\{stem}\{b}"
+      }
+    }
+    Err(_) => ""
+  }
+}
+
+///|
+/// Evaluates a date expression against an explicit base date
+/// (`yyyyMMdd` or `yyyy-MM-dd`). Returns the formatted replacement.
+pub fn eval_date_expr(
+  expr : String,
+  base : String?,
+) -> Result[String, DateExprError] {
+  let spec = match parse_date_expr(expr) {
+    Ok(s) => s
+    Err(e) => return Err(e)
+  }
+  let base_str = match base {
+    Some(b) => b
+    None => return Err(MissingBase)
+  }
+  let base_t = match parse_base(base_str) {
+    Ok(t) => t
+    Err(_) => return Err(InvalidExpr)
+  }
+  let (by, bm, bd) = base_t
+  let z0 = days_from_civil(by, bm, bd)
+  match spec.kind {
+    DDate | DDay => {
+      let z = z0 + spec.off
+      Ok(fmt_date(civil_from_days(z), spec.std))
+    }
+    DWeek => {
+      // base week Monday + (w-1) days + N weeks; w omitted -> base weekday
+      let w = match spec.wd {
+        -1 => iso_week(z0)
+        w => w
+      }
+      if w < 1 || w > 7 {
+        return Err(InvalidExpr)
+      }
+      let monday = z0 - (iso_week(z0) - 1)
+      Ok(fmt_date(civil_from_days(monday + (w - 1) + spec.off * 7), spec.std))
+    }
+    DWeekBegin => {
+      let monday = z0 - (iso_week(z0) - 1)
+      Ok(fmt_date(civil_from_days(monday + spec.off * 7), spec.std))
+    }
+    DWeekEnd => {
+      let sunday = z0 - (iso_week(z0) - 1) + 6
+      Ok(fmt_date(civil_from_days(sunday + spec.off * 7), spec.std))
+    }
+    DMonth => {
+      // base month + N months, day from &d or the base day; truncate to
+      // month end when the target month is shorter.
+      let d = match spec.wd {
+        -1 => bd
+        d => d
+      }
+      if d < 1 || d > 31 {
+        return Err(InvalidExpr)
+      }
+      let (ty, tm) = add_months(by, bm, spec.off)
+      let td = if d > days_in_month(ty, tm) { days_in_month(ty, tm) } else { d }
+      Ok(fmt_date((ty, tm, td), spec.std))
+    }
+    DMonthBegin => {
+      let (ty, tm) = add_months(by, bm, spec.off)
+      Ok(fmt_date((ty, tm, 1), spec.std))
+    }
+    DMonthEnd => {
+      let (ty, tm) = add_months(by, bm, spec.off)
+      Ok(fmt_date((ty, tm, days_in_month(ty, tm)), spec.std))
+    }
+    DDates | DWeeks | DMonths => {
+      // Date list: always includes the base date itself, then `count`
+      // projected dates. ORDER/PROJECTION still pending a vools diff
+      // (R4) — the self-consistent choice here is base-first ascending
+      // for `>` and base-last descending for `<`.
+      let count = if spec.off < 0 { -spec.off } else { spec.off }
+      let future = spec.list_dir > 0
+      let item : (Int32, Int32, Int32) = match spec.kind {
+        DDates => civil_from_days(z0)
+        DWeeks => {
+          let w = match spec.wd {
+            -1 => iso_week(z0)
+            w => w
+          }
+          if w < 1 || w > 7 {
+            return Err(InvalidExpr)
+          }
+          civil_from_days(z0 - (iso_week(z0) - 1) + (w - 1))
+        }
+        DMonths => {
+          let d = match spec.wd {
+            -1 => bd
+            d => d
+          }
+          if d < 1 || d > 31 {
+            return Err(InvalidExpr)
+          }
+          let (ty, tm) = add_months(by, bm, 0)
+          let td = if d > days_in_month(ty, tm) {
+            days_in_month(ty, tm)
+          } else {
+            d
+          }
+          (ty, tm, td)
+        }
+        _ => civil_from_days(z0)
+      }
+      let items : Array[String] = []
+      for i in 0..<=count {
+        let z_i = if future {
+          days_from_civil(item.0, item.1, item.2) + i * step(spec.kind)
+        } else {
+          days_from_civil(item.0, item.1, item.2) - i * step(spec.kind)
+        }
+        items.push("'\{fmt_date(civil_from_days(z_i), spec.std)}'")
+      }
+      if !future {
+        // descending: reverse in place
+        let len = items.length()
+        for i in 0..<(len / 2) {
+          let tmp = items[i]
+          items[i] = items[len - 1 - i]
+          items[len - 1 - i] = tmp
+        }
+      }
+      Ok(items.join("，"))
+    }
+  }
+}
+
+///|
+fn step(kind : DateKind) -> Int32 {
+  match kind {
+    DDates => 1
+    DWeeks => 7
+    DMonths => 30 // unused: months walk via add_months below
+    _ => 1
+  }
+}
+
+// ── parsing �──
+
+///|
+priv enum DateKind {
+  DDate
+  DDay
+  DWeek
+  DMonth
+  DWeekBegin
+  DWeekEnd
+  DMonthBegin
+  DMonthEnd
+  DDates
+  DWeeks
+  DMonths
+}
+
+///|
+
+///|
+priv struct DateSpec {
+  kind : DateKind
+  std : Bool
+  off : Int32
+  wd : Int32 // &w / &d, -1 = omitted
+  begin_end : Int32 // 0 none; 1 begin; -1 end
+  list_dir : Int32 // 0 single; +1 future; -1 past
+}
+
+///|
+fn parse_date_expr(expr : String) -> Result[DateSpec, DateExprError] {
+  let bad : Result[DateSpec, DateExprError] = Err(InvalidExpr)
+  if !expr.has_prefix("run_") {
+    return bad
+  }
+  let rest = expr[4:].to_owned()
+  // plural list forms first (days/weeks/months)
+  for pair in [(DDates, "days"), (DWeeks, "weeks"), (DMonths, "months")] {
+    let (k, name) = pair
+    if rest.has_prefix(name) {
+      let after = rest[name.length():].to_owned()
+      let (std, after) = take_std(after)
+      if after.is_empty() {
+        return bad
+      }
+      let (dir, after) = if after[0] == 0x3E {
+        (1, after[1:].to_owned())
+      } else if after[0] == 0x3C {
+        (-1, after[1:].to_owned())
+      } else {
+        return bad
+      }
+      if after.is_empty() {
+        return bad
+      }
+      let (count, after) = take_int(after)
+      let (wd, after) = take_amp(after)
+      if !after.is_empty() || count == 0 {
+        return bad
+      }
+      if k is DWeeks && wd != -1 && (wd < 1 || wd > 7) {
+        return bad
+      }
+      if k is DMonths && wd != -1 && (wd < 1 || wd > 31) {
+        return bad
+      }
+      return Ok({ kind: k, std, off: count, wd, begin_end: 0, list_dir: dir, })
+    }
+  }
+  // single-date forms
+  for
+    pair in [(DDay, "day"), (DDate, "date"), (DWeek, "week"), (DMonth, "month")] {
+    let (k, name) = pair
+    if rest.has_prefix(name) {
+      let after = rest[name.length():].to_owned()
+      let (be, after) = take_begin_end(after)
+      let (std, after) = take_std(after)
+      let (has_off, off, after) = if after.is_empty() {
+        (false, 0, after)
+      } else {
+        take_signed(after)
+      }
+      let (wd, after) = take_amp(after)
+      if !after.is_empty() {
+        return bad
+      }
+      if k is DWeek && wd != -1 && (wd < 1 || wd > 7) {
+        return bad
+      }
+      if k is DMonth && wd != -1 && (wd < 1 || wd > 31) {
+        return bad
+      }
+      // bare run_week / run_month are not basic variables, but an explicit
+      // offset (even +0) makes it a valid dated expression
+      if !has_off && be == 0 && !(k is DDate) {
+        if k is DWeek || k is DMonth {
+          return bad
+        }
+      }
+      // begin/end force w/d at evaluation time; promote the kind so the
+      // evaluator can dispatch (run_week_begin -> DWeekBegin, ...)
+      let kind2 : DateKind = match (k, be) {
+        (DWeek, 1) => DWeekBegin
+        (DWeek, -1) => DWeekEnd
+        (DMonth, 1) => DMonthBegin
+        (DMonth, -1) => DMonthEnd
+        (k, _) => k
+      }
+      return Ok({ kind: kind2, std, off, wd, begin_end: be, list_dir: 0, })
+    }
+  }
+  bad
+}
+
+///|
+fn take_std(s : String) -> (Bool, String) {
+  if s.has_prefix("_std") {
+    (true, s[4:].to_owned())
+  } else {
+    (false, s)
+  }
+}
+
+///|
+fn take_begin_end(s : String) -> (Int32, String) {
+  if s.has_prefix("_begin") {
+    (1, s[6:].to_owned())
+  } else if s.has_prefix("_end") {
+    (-1, s[4:].to_owned())
+  } else {
+    (0, s)
+  }
+}
+
+///|
+fn take_signed(s : String) -> (Bool, Int32, String) {
+  let mut i = 0
+  let n = s.length()
+  if i < n && (s[i] == 0x2B || s[i] == 0x2D) {
+    i = i + 1
+    let start = i
+    while i < n && s[i] >= 0x30 && s[i] <= 0x39 {
+      i = i + 1
+    }
+    if i == start {
+      return (false, 0, s)
+    }
+    let v = parse_int(s[start:i].to_owned())
+    (true, if s[0] == 0x2D { -v } else { v }, s[i:].to_owned())
+  } else {
+    (false, 0, s)
+  }
+}
+
+///|
+fn take_int(s : String) -> (Int32, String) {
+  let n = s.length()
+  let mut i = 0
+  while i < n && s[i] >= 0x30 && s[i] <= 0x39 {
+    i = i + 1
+  }
+  if i == 0 {
+    (0, s)
+  } else {
+    (parse_int(s[0:i].to_owned()), s[i:].to_owned())
+  }
+}
+
+///|
+fn take_amp(s : String) -> (Int32, String) {
+  if s.has_prefix("&") {
+    take_int(s[1:].to_owned())
+  } else {
+    (-1, s)
+  }
+}
+
+///|
+fn parse_int(s : String) -> Int32 {
+  let mut n = 0
+  let mut i = 0
+  while i < s.length() {
+    let c = s[i].to_int()
+    if c < 0x30 || c > 0x39 {
+      return 0
+    }
+    n = n * 10 + (c - 0x30)
+    i = i + 1
+  }
+  n
+}
+
+// ── civil calendar (Howard Hinnant algorithm, zero-dependency) ──
+
+///|
+fn days_from_civil(y : Int32, m : Int32, d : Int32) -> Int32 {
+  let y = if m <= 2 { y - 1 } else { y }
+  let era = (if y >= 0 { y } else { y - 399 }) / 400
+  let yoe = y - era * 400
+  let mp = (m + 9) % 12
+  let doy = (153 * mp + 2) / 5 + d - 1
+  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+  era * 146097 + doe - 719468
+}
+
+///|
+fn civil_from_days(z : Int32) -> (Int32, Int32, Int32) {
+  let z = z + 719468
+  let era = (if z >= 0 { z } else { z - 146096 }) / 146097
+  let doe = z - era * 146097
+  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+  let y = yoe + era * 400
+  let doy = doe - (365 * yoe + yoe / 4 - yoe / 36524)
+  let mp = (5 * doy + 2) / 153
+  let d = doy - (153 * mp + 2) / 5 + 1
+  let m = if mp < 10 { mp + 3 } else { mp - 9 }
+  (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+///|
+fn is_leap(y : Int32) -> Bool {
+  y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+}
+
+///|
+fn days_in_month(y : Int32, m : Int32) -> Int32 {
+  match m {
+    1 | 3 | 5 | 7 | 8 | 10 | 12 => 31
+    4 | 6 | 9 | 11 => 30
+    2 => if is_leap(y) { 29 } else { 28 }
+    _ => 30
+  }
+}
+
+///|
+/// ISO weekday (Monday = 1 .. Sunday = 7).
+fn iso_week(z : Int32) -> Int32 {
+  (z + 3) % 7 + 1
+}
+
+///|
+fn add_months(y : Int32, m : Int32, off : Int32) -> (Int32, Int32) {
+  let total = y * 12 + m - 1 + off
+  (total / 12, total % 12 + 1)
+}
+
+///|
+fn parse_base(s : String) -> Result[(Int32, Int32, Int32), DateExprError] {
+  // accepts yyyyMMdd and yyyy-MM-dd
+  if s.length() == 8 {
+    let y = parse_int(s[0:4].to_owned())
+    let m = parse_int(s[4:6].to_owned())
+    let d = parse_int(s[6:8].to_owned())
+    if y > 0 && m >= 1 && m <= 12 && d >= 1 && d <= days_in_month(y, m) {
+      return Ok((y, m, d))
+    }
+    Err(InvalidExpr)
+  } else if s.length() == 10 {
+    let y = parse_int(s[0:4].to_owned())
+    let m = parse_int(s[5:7].to_owned())
+    let d = parse_int(s[8:10].to_owned())
+    if y > 0 && m >= 1 && m <= 12 && d >= 1 && d <= days_in_month(y, m) {
+      return Ok((y, m, d))
+    }
+    Err(InvalidExpr)
+  } else {
+    Err(InvalidExpr)
+  }
+}
+
+///|
+
+///|
+fn pad2(n : Int32) -> String {
+  if n < 10 {
+    "0\{n}"
+  } else {
+    n.to_string()
+  }
+}
+
+///|
+fn pad4(n : Int32) -> String {
+  let s = n.to_string()
+  let mut out = s
+  while out.length() < 4 {
+    out = "0\{out}"
+  }
+  out
+}
+
+///|
+fn fmt_date(t : (Int32, Int32, Int32), std : Bool) -> String {
+  let (y, m, d) = t
+  let y_s = pad4(y)
+  let m_s = pad2(m)
+  let d_s = pad2(d)
+  if std {
+    "\{y_s}-\{m_s}-\{d_s}"
+  } else {
+    "\{y_s}\{m_s}\{d_s}"
+  }
+}

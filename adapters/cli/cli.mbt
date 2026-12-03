@@ -48,7 +48,12 @@ fn main {
   match cmd {
     "emit-sql" => {
       let doc = scan_or_die(template_text)
-      let render = render_or_die(doc, template_path)
+      let render = render_or_die(
+        doc,
+        template_path,
+        mode=render_mode_flag(rest),
+        base=date_flag(rest),
+      )
       let dialect = @dialect.SparkDialect() as &@dialect.Dialect
       let sql = dialect.transform_statement(render)
       for save in doc.saves {
@@ -78,7 +83,14 @@ fn main {
           None => Ok(v.value)
         }
       }
-      let render = match @core.render_run(doc, resolve, eval) {
+      let render = match
+        @core.render_run(
+          doc,
+          resolve,
+          eval,
+          mode=render_mode_flag(rest),
+          base=date_flag(rest),
+        ) {
         Err(e) => {
           eprintln(
             "render error at line " +
@@ -231,6 +243,34 @@ fn db_flag(rest : Array[String]) -> String? {
 }
 
 ///|
+/// Extracts the optional `--date YYYYMMDD` flag (explicit base date for
+/// date-expression evaluation; two-phase render, D3).
+fn date_flag(rest : Array[String]) -> String? {
+  let mut i : Int32 = 1
+  while i < rest.length() - 1 {
+    if rest[i] == "--date" {
+      return Some(rest[i + 1])
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+/// Extracts the optional `--render-mode lenient|strict` flag (two-phase
+/// render, D3); default is lenient.
+fn render_mode_flag(rest : Array[String]) -> @core.RenderMode {
+  let mut i : Int32 = 1
+  while i < rest.length() - 1 {
+    if rest[i] == "--render-mode" && rest[i + 1] == "strict" {
+      return @core.strict_mode()
+    }
+    i = i + 1
+  }
+  @core.lenient_mode()
+}
+
+///|
 /// Selects the dialect reference by name (spark default; unknown -> spark).
 fn dialect_by_name(name : String) -> &@dialect.Dialect {
   if name == "postgres" {
@@ -337,7 +377,12 @@ fn render_best_effort(doc : @core.Document, template_path : String) -> String {
 }
 
 ///|
-fn render_or_die(doc : @core.Document, template_path : String) -> String {
+fn render_or_die(
+  doc : @core.Document,
+  template_path : String,
+  mode~ : @core.RenderMode = @core.lenient_mode(),
+  base~ : String? = None,
+) -> String {
   let frags = resolve_fragments(doc, template_path)
   let resolve = fn(path : String) {
     match find_frag(frags, path) {
@@ -345,7 +390,7 @@ fn render_or_die(doc : @core.Document, template_path : String) -> String {
       None => Err("no such fragment: " + path)
     }
   }
-  match @core.render(doc, resolve) {
+  match @core.render(doc, resolve, mode~, base~) {
     Err(e) => {
       eprintln(
         "render error at line " +

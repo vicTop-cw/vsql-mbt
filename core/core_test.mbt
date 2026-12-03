@@ -867,7 +867,8 @@ test "split_statements: top-level semicolons, quotes and comments (W2)" {
 
 ///|
 test "scan A1: paren named" {
-  let doc = match @core.scan("--@loop lp1(var, 'x')\nSELECT 1;\n--@endloop") {
+  let doc = match
+    @core.scan("--@loop lp1(var, 'x')\nSELECT ${var};\n--@endloop") {
     Ok(d) => d
     Err(e) => abort("unexpected: \{e.code}")
   }
@@ -876,6 +877,21 @@ test "scan A1: paren named" {
   assert_eq(doc.loops[0].loop_var, "var")
   assert_eq(doc.loops[0].sep, "x")
   assert_eq(doc.loops[0].mode, "dynamic")
+}
+
+///|
+test "render A1: paren dynamic loop var passes through (双 ctx)" {
+  // 动态 paren 循环的循环变量由执行器注入:渲染期原样透传。
+  let doc = match
+    @core.scan("--@loop lp1(var, 'x')\nSELECT ${var};\n--@endloop") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  match @core.render(doc, resolve) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(s) => assert_eq(s, "--@loop lp1(var, 'x')\nSELECT ${var};\n--@endloop")
+  }
 }
 
 ///|
@@ -981,5 +997,97 @@ test "render: nested braces around var substitutes and keeps braces (护栏)" {
   match @core.render(doc, resolve) {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(s) => assert_eq(s, "SELECT '{{a2026-11-28}}' AS x;\n")
+  }
+}
+
+///|
+test "render T20: lenient date passthrough without --date" {
+  let doc = match
+    @core.scan(
+      "--@var {\nMONS <- 'm1'\n--}\nSELECT ${MONS}, ${run_date-1}, {run_month-1&1};\n",
+    ) {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  match @core.render(doc, fn(_ : String) { Err("no fragments") }) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(s) => assert_eq(s, "SELECT m1, ${run_date-1}, {run_month-1&1};\n")
+  }
+}
+
+///|
+test "render T20: lenient --date evaluates date exprs" {
+  let doc = match @core.scan("SELECT ${run_date-1}, {run_month-1&1};\n") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  match
+    @core.render(
+      doc,
+      fn(_ : String) { Err("no fragments") },
+      base=Some("20261203"),
+    ) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(s) => assert_eq(s, "SELECT 20261202, 20261101;\n")
+  }
+}
+
+///|
+test "render T20: strict rejects unbound var and unbound run_date" {
+  let doc = match @core.scan("SELECT ${X}, ${run_date-1};\n") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  match
+    @core.render(
+      doc,
+      fn(_ : String) { Err("no fragments") },
+      mode=@core.strict_mode(),
+    ) {
+    Err(e) => assert_eq(e.code, "E_VAR_UNDEFINED")
+    Ok(_) => abort("expected E_VAR_UNDEFINED")
+  }
+  // explicit binding satisfies strict
+  let doc2 = match
+    @core.scan("--@var {\nrun_date <- run_date\n--}\nSELECT ${run_date-1};\n") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  match
+    @core.render(
+      doc2,
+      fn(_ : String) { Err("no fragments") },
+      mode=@core.strict_mode(),
+      base=Some("20261203"),
+    ) {
+    Err(e) => abort("unexpected: \{e.code} \{e.message}")
+    Ok(s) => assert_eq(s, "SELECT 20261202;\n")
+  }
+  // no explicit binding -> E_DATE_UNBOUND even with base (doc has no ${X})
+  let doc3 = match @core.scan("SELECT ${run_date-1};\n") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  match
+    @core.render(
+      doc3,
+      fn(_ : String) { Err("no fragments") },
+      mode=@core.strict_mode(),
+      base=Some("20261203"),
+    ) {
+    Err(e) => assert_eq(e.code, "E_DATE_UNBOUND")
+    Ok(_) => abort("expected E_DATE_UNBOUND")
+  }
+}
+
+///|
+test "render T20: escape regression 327 intact" {
+  let doc = match @core.scan("SELECT $${X}, $$, {{X}};\n") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  match @core.render(doc, fn(_ : String) { Err("no fragments") }) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(s) => assert_eq(s, "SELECT ${X}, $, {X};\n")
   }
 }

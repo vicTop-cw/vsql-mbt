@@ -1,0 +1,79 @@
+// Black-box tests for the date expression engine (T20.D1).
+// Fixed base 20261203 (Thursday). Date-list ordering is a self-consistent
+// placeholder pending the vools diff (R4) — see PLAN_TWO_PHASE_RENDER §5.
+
+///|
+test "datefmt: basic variables" {
+  let base : String? = Some("20261203")
+  assert_eq(@core.eval_date_expr("run_date", base), Ok("20261203"))
+  assert_eq(@core.eval_date_expr("run_date_std", base), Ok("2026-12-03"))
+  assert_eq(@core.eval_date_expr("run_week_begin", base), Ok("20261130"))
+  assert_eq(@core.eval_date_expr("run_week_begin_std", base), Ok("2026-11-30"))
+  assert_eq(@core.eval_date_expr("run_week_end", base), Ok("20261206"))
+  assert_eq(@core.eval_date_expr("run_month_begin", base), Ok("20261201"))
+  assert_eq(@core.eval_date_expr("run_month_end", base), Ok("20261231"))
+  assert_eq(@core.eval_date_expr("run_month_end_std", base), Ok("2026-12-31"))
+}
+
+///|
+test "datefmt: single date offsets" {
+  let base : String? = Some("20261203")
+  assert_eq(@core.eval_date_expr("run_date-1", base), Ok("20261202"))
+  assert_eq(@core.eval_date_expr("run_date+1", base), Ok("20261204"))
+  assert_eq(@core.eval_date_expr("run_day-1", base), Ok("20261202"))
+  assert_eq(@core.eval_date_expr("run_month-1&1", base), Ok("20261101"))
+  assert_eq(@core.eval_date_expr("run_month-1&31", base), Ok("20261130"))
+  assert_eq(@core.eval_date_expr("run_week-1&5", base), Ok("20261127"))
+  assert_eq(@core.eval_date_expr("run_week+0&3", base), Ok("20261202"))
+  assert_eq(@core.eval_date_expr("run_week+0&4", base), Ok("20261203"))
+}
+
+///|
+test "datefmt: base accepts both formats" {
+  assert_eq(
+    @core.eval_date_expr("run_date-1", Some("2026-12-03")),
+    Ok("20261202"),
+  )
+}
+
+///|
+test "datefmt: missing base" {
+  match @core.eval_date_expr("run_date-1", None) {
+    Err(@core.MissingBase) => ()
+    _ => abort("expected MissingBase")
+  }
+}
+
+///|
+test "datefmt: invalid expressions" {
+  let base : String? = Some("20261203")
+  // illegal w/d values must error, never degrade silently
+  assert_true(@core.eval_date_expr("run_week-1&0", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_week-1&8", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_month-1&32", base) is Err(_))
+  // bare run_week / run_month are not basic variables
+  assert_true(@core.eval_date_expr("run_week", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_month", base) is Err(_))
+  // not a date expression at all
+  assert_true(@core.is_date_expr("SELECT 1") is false)
+}
+
+///|
+test "datefmt: is_date_expr and base name" {
+  assert_true(@core.is_date_expr("run_date-1"))
+  assert_true(@core.is_date_expr("run_date"))
+  assert_true(@core.is_date_expr("run_month_begin"))
+  assert_true(@core.is_date_expr("run_days>2"))
+  assert_true(@core.is_date_expr("run_date_std") && !@core.is_date_expr("MONS"))
+  assert_eq(@core.date_expr_base_name("run_date-1"), "run_date")
+  assert_eq(@core.date_expr_base_name("run_week_begin"), "run_week_begin")
+}
+
+///|
+test "datefmt: date list (order pending vools diff, R4)" {
+  let base : String? = Some("20261203")
+  match @core.eval_date_expr("run_days>2", base) {
+    Ok(s) => assert_eq(s, "'20261203'，'20261204'，'20261205'")
+    Err(_) => abort("expected Ok")
+  }
+}
