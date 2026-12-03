@@ -455,7 +455,7 @@ test "ruling: stmts counts only top-level semicolons (W6)" {
 test "var block: entries carry kind / dialect / run_form (W6 T0r2.2)" {
   match
     @core.scan(
-      "--@var {\nDT <- '2026-11-28'\nMONS <- get_months(run_date, 3)\nF <~ 'frag/x.sql'\n--@run CHK <- 'select max(ds) from db.cal'\n--@run_pg RATE <~ 'f/pg.sql'\n--@run_spark SP <- 'select 1'\n--}\nSELECT 1;\n",
+      "--@var {\nDT <- '2026-11-28'\nMONS <- get_months(run_date, 3)\nF <~ 'frag/x.sql'\nCHK <- @run 'select max(ds) from db.cal'\nRATE <~ @run_pg 'f/pg.sql'\nSP <- @run_spark 'select 1'\n--}\nSELECT 1;\n",
     ) {
     Err(e) => abort("scan: \{e.code}")
     Ok(doc) => {
@@ -492,9 +492,7 @@ test "var block: inline form with several entries (W6 T0r2.2)" {
 test "var block: malformed / misplaced / duplicate are rejected (W6 T0r2.2)" {
   assert_true(@core.scan("--@var {\nDT <- 'x'\n") is Err(_)) // unclosed
   assert_true(@core.scan("--@var {\nDT 'x'\n--}\n") is Err(_)) // no arrow
-  assert_true(
-    @core.scan("--@var {\n--@run_sqlserver X <- 'q'\n--}\n") is Err(_),
-  ) // bad dialect
+  assert_true(@core.scan("--@var {\nX <- @run_sqlserver 'q'\n--}\n") is Err(_)) // bad dialect
   assert_true(@core.scan("--@var {\nDT <- 'a'\nDT <- 'b'\n--}\n") is Err(_)) // duplicate
   assert_true(@core.scan("SELECT 1;\n--@var {\nDT <- 'x'\n--}\n") is Err(_)) // not at top
   assert_true(
@@ -791,7 +789,7 @@ test "expand_loops: dynamic keeps verbatim passthrough" {
 test "render_run: run-kind vars resolve via callback, build never evaluates" {
   match
     @core.scan(
-      "--@var {\n--@run CHK <- 'select max(ds) from db.cal'\n--}\nSELECT '${CHK}';\n",
+      "--@var {\nCHK <- @run 'select max(ds) from db.cal'\n--}\nSELECT '${CHK}';\n",
     ) {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
@@ -819,7 +817,7 @@ test "render_run: run-kind vars resolve via callback, build never evaluates" {
 test "render_run: run_eval error passthrough" {
   match
     @core.scan(
-      "--@var {\n--@run CHK <- 'select max(ds) from db.cal'\n--}\nSELECT '${CHK}';\n",
+      "--@var {\nCHK <- @run 'select max(ds) from db.cal'\n--}\nSELECT '${CHK}';\n",
     ) {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {

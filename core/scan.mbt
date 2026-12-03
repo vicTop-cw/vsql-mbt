@@ -661,57 +661,16 @@ fn split_semis(s : String) -> Array[String] {
 /// Parses one `--@var` block entry (T0r2.2).
 ///
 /// Grammar: `NAME <- 'text'` (str) / `NAME <- expr` (expr) /
-/// `NAME <~ 'path'` (file), optionally prefixed by the run family
-/// `--@run` / `--@run_sqlite` / `--@run_pg` / `--@run_mysql` /
-/// `--@run_oracle` / `--@run_spark` (kind = run; dialect = the suffix,
-/// empty for plain `--@run` = configured default).
+/// `NAME <~ 'path'` (file), with the run family as a right-value prefix
+/// (Clip 形态,无括号):`NAME <- @run 'sql'` / `NAME <- @run_pg 'sql'`
+/// (kind = run; dialect = the suffix, empty for plain `@run` = configured
+/// default).
 fn parse_var_entry(
   t : String,
   line_no : Int32,
 ) -> Result[(String, String, String, String, String), VsqlError] {
-  let mut body = t
-  let mut run : Bool = false
-  let mut dialect : String = ""
-  if body.has_prefix("--@run") {
-    run = true
-    let suffixes : Array[String] = [
-      "_sqlite", "_pg", "_mysql", "_oracle", "_spark",
-    ]
-    let mut matched : String = ""
-    for suf in suffixes {
-      if body.has_prefix("--@run" + suf) {
-        matched = suf
-      }
-    }
-    if matched.is_empty() {
-      if body.length() > 6 && body[6] != 0x20 {
-        let token = match split_once_space(body) {
-          (head, _rest) => head
-        }
-        return Err(
-          VsqlError(
-            "E_RUN_DIALECT",
-            line_no,
-            "--@run suffix is not a known dialect (sqlite|pg|mysql|oracle|spark): " +
-            token,
-          ),
-        )
-      }
-      body = body[6:].trim().to_owned()
-    } else {
-      dialect = matched[1:matched.length()].to_owned()
-      body = body[6 + matched.length():].trim().to_owned()
-    }
-    if body.is_empty() {
-      return Err(
-        VsqlError(
-          "E_VAR_ENTRY", line_no, "--@run requires `NAME <- 'sql'` / `NAME <~ 'path'`",
-        ),
-      )
-    }
-  }
-  let lt = body.find("<-")
-  let lf = body.find("<~")
+  let lt = t.find("<-")
+  let lf = t.find("<~")
   let op : String = match (lt, lf) {
     (Some(a), Some(b)) => if a < b { "<-" } else { "<~" }
     (Some(_), None) => "<-"
@@ -727,22 +686,55 @@ fn parse_var_entry(
       )
   }
   let (name0, value0) = if op == "<-" {
-    match body.find("<-") {
-      Some(p) => (body[0:p], body[p + 2:])
-      None => (body, "")
+    match t.find("<-") {
+      Some(p) => (t[0:p], t[p + 2:])
+      None => (t, "")
     }
   } else {
-    match body.find("<~") {
-      Some(p) => (body[0:p], body[p + 2:])
-      None => (body, "")
+    match t.find("<~") {
+      Some(p) => (t[0:p], t[p + 2:])
+      None => (t, "")
     }
   }
   let name = name0.trim().to_owned()
-  let raw = value0.trim().to_owned()
   if name.is_empty() || !is_ident(name) {
     return Err(
       VsqlError("E_VAR_NAME", line_no, "invalid variable name: " + name),
     )
+  }
+  // 右值 @run 家族(Clip 形态):NAME <- @run[方言] 'sql';无括号形态。
+  let mut run = false
+  let mut dialect = ""
+  let mut raw = value0.trim().to_owned()
+  if raw.has_prefix("@run") {
+    run = true
+    let mut after = raw[4:].trim().to_owned()
+    let suffixes : Array[String] = [
+      "_sqlite", "_pg", "_mysql", "_oracle", "_spark",
+    ]
+    let mut matched = ""
+    for suf in suffixes {
+      if after.has_prefix(suf) {
+        matched = suf
+      }
+    }
+    if matched != "" {
+      dialect = matched[1:matched.length()].to_owned()
+      after = after[matched.length():].trim().to_owned()
+    } else if after != "" && !after.has_prefix("'") {
+      let token = match split_once_space(after) {
+        (head, _rest) => head
+      }
+      return Err(
+        VsqlError(
+          "E_RUN_DIALECT",
+          line_no,
+          "--@run suffix is not a known dialect (sqlite|pg|mysql|oracle|spark): " +
+          token,
+        ),
+      )
+    }
+    raw = after
   }
   if raw.is_empty() {
     return Err(

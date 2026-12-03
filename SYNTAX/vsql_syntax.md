@@ -70,14 +70,14 @@
   dt <- '2026-11-28' ;
   run_date <- run_date ;
   src <~ 'vars/base.sql' ;
-  ids <- @run('select id from t') ;
+  ids <- @run 'select id from t' ;
 --}
 ```
 
 - 条目**必带 `;`**,块以 `--}` 收尾;支持内联形态 `--@var { A <- 'x' ; }`。
 - 行式 `--@var a 1` 为兼容形态(打弃用标记)。
 - 定义形式:字面量 / 表达式(bind 期求值:命名空间 `run_date`、`get_months/get_days/get_weeks`、`vDF/vPg` + 本条目之前已定义的变量;`list/tuple/set` → `,` 拼接、`None` → 空串、其余 `str()`)/ `<~` 文件 / `@run` 家族取值。
-- `@run` 家族:`@run`(走 `dialects.default`,缺省 sqlite)/ `@run_sqlite` / `@run_pg` / `@run_mysql` / `@run_oracle` / `@run_spark`。取值规则:select/with 白名单、单列、limit 1000、多行 `,` 拼接、NULL 跳过、0 行空串。
+- `@run` 家族:置于条目右值,**无括号**:`NAME <- @run 'sql'`(走 `dialects.default`,缺省 sqlite)/ `NAME <- @run_pg 'sql'` / `NAME <- @run_mysql 'sql'` / `NAME <- @run_oracle 'sql'` / `NAME <- @run_spark 'sql'`。取值规则:select/with 白名单、单列、limit 1000、多行 `,` 拼接、NULL 跳过、0 行空串。未知方言后缀 → `E_RUN_DIALECT`。
 - 错误码:`E_VAR_POS`(不在置顶)/ `E_VAR_DUP`(多块)/ `E_VAR_BLOCK_UNCLOSED`(块未收尾)/ `E_VAR_MISSING`(缺值)/ `E_VAR_NAME`(名非法)/ `E_VAR_ENTRY`(条目非法)/ `E_VAR_REDEFINE`(重定义)。
 
 ### 4.2 `--@loop` — 循环
