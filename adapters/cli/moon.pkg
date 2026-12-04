@@ -11,5 +11,5 @@ import {
 pkgtype(kind: "executable")
 
 options(
-  "native-stub": [ "sqlite_bridge.c" ],
+  "native-stub": [ "sqlite3.c", "sqlite_bridge.c" ],
 )

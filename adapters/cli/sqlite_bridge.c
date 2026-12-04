@@ -9,22 +9,8 @@
  *   -4 no columns    -5 buffer too small
  */
 
-typedef struct sqlite3 sqlite3;
-typedef struct sqlite3_stmt sqlite3_stmt;
-
-extern int sqlite3_open(const char *path, sqlite3 **db);
-extern int sqlite3_prepare_v2(
-  sqlite3 *db,
-  const char *sql,
-  int n,
-  sqlite3_stmt **st,
-  const char **tail
-);
-extern int sqlite3_step(sqlite3_stmt *st);
-extern int sqlite3_column_count(sqlite3_stmt *st);
-extern const unsigned char *sqlite3_column_text(sqlite3_stmt *st, int i);
-extern int sqlite3_finalize(sqlite3_stmt *st);
-extern int sqlite3_close(sqlite3 *db);
+#include <stdint.h>
+#include "sqlite3.h"
 
 int32_t vsql_sqlite_eval(
   char *path,
