@@ -65,8 +65,8 @@
 - 渲染模式由调用方选择(`--render-mode lenient|strict`,默认 lenient);strict/lenient 是按调用层选择的渲染模式,不是全局放宽。
 - 同一份模板可被多次渲染:上层只替换已确定的变量,剩余占位符留给下层;下层补充后可再次渲染。
 - 日期表达式(formatEx 兼容子集,非新造语法):
-  - 基础变量:`run_date`/`run_date_std`、`run_week_begin[_std]`/`run_week_end[_std]`、`run_month_begin[_std]`/`run_month_end[_std]`(compact `yyyyMMdd` / standard `yyyy-MM-dd`)。
-  - 单日期:`run_(date|day|week|month)(_begin|_end)?(_std)?([+-]N)?(&K)?`;周 w∈1..7(周一=1),月 d∈1..31(超月末截断);`_begin`/`_end` 强制对齐。
+  - 基础变量:`run_date`/`run_date_std`、`run_day`/`run_day_std`、`run_week_begin[_std]`/`run_week_end[_std]`、`run_month_begin[_std]`/`run_month_end[_std]`(compact `yyyyMMdd` / standard `yyyy-MM-dd`)。
+  - 单日期:`run_(week|month)(_begin|_end)?(_std)?([+-]N)?(&K)?`(周 w∈1..7 周一=1,月 d∈1..31 超月末截断,`_begin`/`_end` 强制对齐);`run_(date|day)(_std)?([+-]N)?`——date/day 系**不支持** `_begin`/`_end` 与 `&K` 截断组,带之报 `E_DATE_EXPR`。
   - 日期列表:`run_(days|weeks|months)(_std)?([<>]N)(&K)?`;`>` 向未来、`<` 向过去;结果含基准日,单引号包裹、中文逗号连接。
   - 非法 w/d(0、8、32 等)报表达式错误,不静默降级;lenient 下非法/无 base 的日期表达式原样保留。
 - 执行层强制:使用 `run_date*` 表达式的模板必须显式 `run_date <- run_date ;`(strict 报 `E_DATE_UNBOUND`;lenient 仅 lint 出 `W_DATE_WITHOUT_BIND`)。
