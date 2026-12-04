@@ -32,8 +32,10 @@ java -jar vsql-runtime.jar --plan plan.json --config runtime.yaml
 
 ## 状态
 
-- [x] 目录骨架与架构说明(本提交)
-- [ ] plan.json 最小解析(段表/语句/依赖)
-- [ ] JDBC 执行核(pg/mysql/oracle 三发行)
-- [ ] musl mbt CLI 内嵌与子进程调用
-- [ ] 每方言 3 用例验收(W8)
+- [x] 目录骨架与架构说明
+- [x] plan.json 最小解析(PlanStats:version/template/dialect 分布/statements/vars)
+- [x] JDBC 执行核骨架(JdbcExec:单列白名单/NULL 跳过/limit 1000/逗号拼接,与 sqlite 桥同契约;驱动 classpath 部署侧提供)
+- [x] 方言 URL 构建器(DialectUrls:pg/mysql/oracle 一核三发行)
+- [x] musl mbt CLI 子进程接线(PlanEmitter:emit-plan 端到端真跑)
+- [ ] JDBC 真跑验收(需部署侧驱动;W8 每方言 3 用例)
+- [ ] musl mbt CLI 二进制内嵌 jar 打包
