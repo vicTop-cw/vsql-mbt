@@ -44,19 +44,16 @@ final class JdbcExec {
                 int rows = 0;
                 while (rs.next() && rows < LIMIT_ROWS) {
                     String v = rs.getString(1);
-                    if (!first) {
-                        sb.append(',');
-                    }
-                    if (v != null) {
-                        sb.append(v);
-                        first = false;
-                    } else {
-                        // NULL row: separator already emitted for the next
-                        // non-NULL value; keep parity with the C bridge by
-                        // not appending the value and not marking first.
+                    if (v == null) {
+                        // NULL row: skipped entirely (no separator) — same
+                        // contract as the C bridge vsql_sqlite_eval.
                         rows++;
                         continue;
                     }
+                    if (!first) {
+                        sb.append(',');
+                    }
+                    sb.append(v);
                     first = false;
                     rows++;
                 }
