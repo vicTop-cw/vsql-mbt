@@ -2,6 +2,7 @@ package vsql.runtime;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 
 /**
  * vsql jvm-runtime entry point: consumes the plan contract emitted by the
@@ -11,7 +12,7 @@ import java.nio.file.Path;
  *
  * <p>Skeleton (W8, incremental): the JSON parsing and the JDBC core land in
  * follow-up increments; this entry currently loads the plan file and reports
- * basic statistics.</p>
+ * basic statistics via {@link PlanStats}.</p>
  */
 public final class VsqlRuntime {
 
@@ -40,21 +41,13 @@ public final class VsqlRuntime {
         }
         String text = Files.readString(plan);
         System.out.println("plan loaded: " + plan + " (" + text.length() + " bytes)");
-        System.out.println("segments (by line markers): " + count(text, "\"line\""));
-        System.out.println("dialect keys: " + count(text, "\"dialect\""));
+        Map<String, String> stats = PlanStats.stats(text);
+        System.out.println("version:  " + stats.get("version"));
+        System.out.println("template: " + stats.get("template"));
+        System.out.println("dialects: " + stats.get("dialects"));
         System.out.println("NOTE: execution core is a skeleton — pending increments:");
         for (String p : PENDING) {
             System.out.println("  - " + p);
         }
-    }
-
-    private static int count(String haystack, String needle) {
-        int n = 0;
-        int at = 0;
-        while ((at = haystack.indexOf(needle, at)) >= 0) {
-            n++;
-            at += needle.length();
-        }
-        return n;
     }
 }
