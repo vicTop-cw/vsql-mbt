@@ -27,16 +27,32 @@ public final class VsqlRuntime {
     private VsqlRuntime() {
     }
 
-    /** CLI entry: {@code java -jar vsql-runtime.jar --plan plan.json}. */
+    /** CLI entry: {@code java -jar vsql-runtime.jar --cli <vsql-cli> --file t.vsql}. */
     public static void main(String[] args) throws Exception {
         Path plan = null;
+        Path cli = null;
+        Path template = null;
         for (int i = 0; i < args.length - 1; i++) {
             if ("--plan".equals(args[i])) {
                 plan = Path.of(args[i + 1]);
+            } else if ("--cli".equals(args[i])) {
+                cli = Path.of(args[i + 1]);
+            } else if ("--file".equals(args[i])) {
+                template = Path.of(args[i + 1]);
             }
         }
+        // end-to-end path: emit the plan first, then load its stats
+        if (plan == null && cli != null && template != null) {
+            Path out = template.resolveSibling("plan.json");
+            int code = PlanEmitter.emit(cli, template, out);
+            if (code != 0) {
+                System.err.println("emit-plan failed, exit=" + code);
+                System.exit(code);
+            }
+            plan = out;
+        }
         if (plan == null || !Files.exists(plan)) {
-            System.err.println("usage: vsql-runtime --plan plan.json");
+            System.err.println("usage: vsql-runtime (--plan plan.json | --cli <vsql-cli> --file t.vsql)");
             System.exit(2);
         }
         String text = Files.readString(plan);
