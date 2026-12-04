@@ -43,7 +43,7 @@ cd playground && ./build.sh   # = moon build --target js + 拷贝 bundle
 
 ## 子命令一览
 
-`emit-sql` / `emit-plan` / `deps` / `graph` / `lint` / `dialect` / `dialect-diff` / `preflight`
+`emit-sql` / `emit-plan` / `deps` / `graph` / `lint` / `dialect` / `dialect-diff` / `preflight` / `run`（内嵌 sqlite 执行 `@run` 家族，见 USAGE §10）
 （直接传 `.vsql` 路径时默认走 `emit-sql`，保持 W1 兼容）。完整参数与示例见 [USAGE.md](USAGE.md)。
 
 ```sh
