@@ -71,6 +71,11 @@ public final class VsqlRuntime {
         for (Map.Entry<String, String> e : vars.entrySet()) {
             System.out.println("  var " + e.getKey() + " = " + e.getValue());
         }
+        java.util.List<String> deps = PlanStats.deps(text);
+        System.out.println("deps: " + deps.size());
+        for (String d : deps) {
+            System.out.println("  lineage> " + d);
+        }
         System.out.println("NOTE: execution core is a skeleton — pending increments:");
         for (String p : PENDING) {
             System.out.println("  - " + p);

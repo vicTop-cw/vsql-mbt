@@ -61,6 +61,16 @@ final class PlanStats {
         return out;
     }
 
+    /** Extracts lineage edges (kind -> table) from all deps arrays, in plan order. */
+    static java.util.List<String> deps(String json) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        Matcher m = Pattern.compile("\"kind\"\\s*:\\s*\"([^\"]*)\"\\s*,\\s*\"table\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
+        while (m.find()) {
+            out.add(m.group(2) + " (" + m.group(1) + ")");
+        }
+        return out;
+    }
+
     private static String match(String json, String regex) {
         Matcher m = Pattern.compile(regex).matcher(json);
         return m.find() ? m.group(1) : "";
