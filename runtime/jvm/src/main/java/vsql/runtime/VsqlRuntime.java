@@ -66,6 +66,11 @@ public final class VsqlRuntime {
         for (String s : stmts) {
             System.out.println("  SQL> " + s);
         }
+        Map<String, String> vars = PlanStats.vars(text);
+        System.out.println("vars: " + vars.size());
+        for (Map.Entry<String, String> e : vars.entrySet()) {
+            System.out.println("  var " + e.getKey() + " = " + e.getValue());
+        }
         System.out.println("NOTE: execution core is a skeleton — pending increments:");
         for (String p : PENDING) {
             System.out.println("  - " + p);

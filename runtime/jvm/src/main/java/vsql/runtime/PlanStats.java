@@ -51,6 +51,16 @@ final class PlanStats {
         return out;
     }
 
+    /** Extracts the (name, value) pairs of plan variables, in plan order. */
+    static Map<String, String> vars(String json) {
+        Map<String, String> out = new LinkedHashMap<>();
+        Matcher m = Pattern.compile("\"name\"\\s*:\\s*\"([^\"]*)\"\\s*,\\s*\"value\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(json);
+        while (m.find()) {
+            out.put(m.group(1), m.group(2));
+        }
+        return out;
+    }
+
     private static String match(String json, String regex) {
         Matcher m = Pattern.compile(regex).matcher(json);
         return m.find() ? m.group(1) : "";
