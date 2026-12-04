@@ -410,3 +410,79 @@ test "project golden 349: 两阶段渲染——上层预渲染后二次渲染无
   }
   assert_eq(pass2, "SELECT m1, 20261202;\n")
 }
+
+///|
+test "project golden 350: strict 列表日期表达式(week 对齐含基准日)" {
+  let text = read_pg("tests/golden/project/350_strict_list.vsql")
+  let d = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("350 scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match
+    @core.render(d, resolve, mode=@core.strict_mode(), base=Some("20261203")) {
+    Ok(r) => r
+    Err(e) => abort("350 render: \{e.code} \{e.message}")
+  }
+  assert_eq(rendered, read_pg("tests/golden/project/350_strict_list.sql"))
+}
+
+///|
+test "project golden 351: _std 列表(standard 格式)" {
+  let text = read_pg("tests/golden/project/351_std_list.vsql")
+  let d = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("351 scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match @core.render(d, resolve, base=Some("20261203")) {
+    Ok(r) => r
+    Err(e) => abort("351 render: \{e.code}")
+  }
+  assert_eq(rendered, read_pg("tests/golden/project/351_std_list.sql"))
+}
+
+///|
+test "project golden 352: 转义与日期表达式交互(escape-wins)" {
+  let text = read_pg("tests/golden/project/352_escape_date.vsql")
+  let d = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("352 scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match @core.render(d, resolve, base=Some("20261203")) {
+    Ok(r) => r
+    Err(e) => abort("352 render: \{e.code}")
+  }
+  assert_eq(rendered, read_pg("tests/golden/project/352_escape_date.sql"))
+}
+
+///|
+test "project golden 353: 闰年与月末截断" {
+  let text = read_pg("tests/golden/project/353_leap_year.vsql")
+  let d = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("353 scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match @core.render(d, resolve, base=Some("20240229")) {
+    Ok(r) => r
+    Err(e) => abort("353 render: \{e.code}")
+  }
+  assert_eq(rendered, read_pg("tests/golden/project/353_leap_year.sql"))
+}
+
+///|
+test "project golden 354: strict 非法日期表达式 → E_DATE_EXPR" {
+  let text = read_pg("tests/golden/project/354_invalid_date.vsql")
+  let d = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("354 scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  match
+    @core.render(d, resolve, mode=@core.strict_mode(), base=Some("20261203")) {
+    Err(e) => assert_eq(e.code, "E_DATE_EXPR")
+    Ok(_) => abort("354: expected E_DATE_EXPR")
+  }
+}

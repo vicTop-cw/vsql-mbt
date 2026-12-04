@@ -23,6 +23,27 @@ pub fn is_date_expr(expr : String) -> Bool {
 }
 
 ///|
+/// Loose probe: `run_` + a known date stem, without validating ranges.
+/// Used by the renderer to distinguish "shape looks like a date expression
+/// but is invalid" (`E_DATE_EXPR`) from "not a date expression at all".
+pub fn looks_like_date_expr(expr : String) -> Bool {
+  if not(expr.has_prefix("run_")) {
+    return false
+  }
+  let rest = expr[4:]
+  let stems = [
+    "date_std", "date", "day", "week_begin", "week_end", "week",
+    "month_begin", "month_end", "month", "days", "weeks", "months",
+  ]
+  for s in stems {
+    if rest.has_prefix(s) {
+      return true
+    }
+  }
+  false
+}
+
+///|
 /// The base variable this expression derives from (run_date / run_week /
 /// run_month / run_day / plural forms), for lint reporting.
 pub fn date_expr_base_name(expr : String) -> String {
