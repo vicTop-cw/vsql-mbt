@@ -279,6 +279,17 @@ W:1 W_FULL_TABLE_SCAN statement reads a table without a partition-like predicate
 - 错误码:`E_TRANSFORM_EMPTY/PARAM/VALUE`、`E_SINK_EMPTY/UNKNOWN/MODE`、`E_DIALECT_SYNTAX/UNKNOWN/UNSUPPORTED`;lint 另有 `W_DIALECT_UNSUPPORTED` / `E_DANGLING_MODIFIER`(悬挂,error) / `W_MULTI_DIALECT`。
 - **不支持 `--@etl`**(Clip 已删除):历史文件按未知注解原样透传,不报错。
 
+## 10. `run` — 内嵌 sqlite 执行(`@run` 家族真跑)
+
+```sh
+vsql run <template.vsql> --db data.db [--date YYYYMMDD] [--render-mode lenient|strict]
+```
+
+- `--db <sqlite 文件>`：启用内嵌 sqlite 执行。`@run`（缺省）与 `@run_sqlite` 的取值查询在该库上真执行（白名单 SQL、单列、limit 1000、NULL 跳过、`,` 拼接），结果内联渲染进输出 SQL。
+- 方言守卫：`@run_pg` / `@run_mysql` / `@run_oracle` / `@run_spark` 遇 `--db` 报 `E_RUN_CONFIG`（各自方言的执行器在对应 runtime，见 `runtime/jvm/`）。
+- 不传 `--db` 时 `@run` 变量原样透传（同 lenient 语义）。
+- R1 合规：执行只发生在 `run` 子命令；`build` 路径（emit-sql / emit-plan / deps / graph / lint）永不执行任何 SQL。
+
 ## MCP server（进程级接入）
 
 `adapters/mcp_stdio` 暴露 JSON-RPC（stdio）MCP server，四工具：
