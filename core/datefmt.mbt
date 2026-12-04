@@ -27,7 +27,7 @@ pub fn is_date_expr(expr : String) -> Bool {
 /// Used by the renderer to distinguish "shape looks like a date expression
 /// but is invalid" (`E_DATE_EXPR`) from "not a date expression at all".
 pub fn looks_like_date_expr(expr : String) -> Bool {
-  if not(expr.has_prefix("run_")) {
+  if !expr.has_prefix("run_") {
     return false
   }
   let rest = expr[4:]
@@ -232,7 +232,6 @@ fn step(kind : DateKind) -> Int32 {
   match kind {
     DDates => 1
     DWeeks => 7
-    DMonths => 30 // unused: months walk via add_months below
     _ => 1
   }
 }
