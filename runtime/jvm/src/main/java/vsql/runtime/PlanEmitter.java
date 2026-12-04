@@ -17,16 +17,26 @@ final class PlanEmitter {
 
     /**
      * Runs {@code <cli> emit-plan <template> -o <out>} and returns the CLI
-     * exit code (0 = success).
+     * exit code (0 = success, negative = local failure before the CLI ran).
      */
     static int emit(Path cli, Path template, Path out) throws Exception {
-        Process p = new ProcessBuilder(
-            cli.toAbsolutePath().toString(),
-            "emit-plan",
-            template.toAbsolutePath().toString(),
-            "-o",
-            out.toAbsolutePath().toString()
-        ).inheritIO().start();
+        if (!Files.exists(cli)) {
+            System.err.println("vsql CLI not found: " + cli.toAbsolutePath());
+            return -1;
+        }
+        Process p;
+        try {
+            p = new ProcessBuilder(
+                cli.toAbsolutePath().toString(),
+                "emit-plan",
+                template.toAbsolutePath().toString(),
+                "-o",
+                out.toAbsolutePath().toString()
+            ).inheritIO().start();
+        } catch (java.io.IOException e) {
+            System.err.println("failed to launch vsql CLI: " + e.getMessage());
+            return -2;
+        }
         return p.waitFor();
     }
 }
