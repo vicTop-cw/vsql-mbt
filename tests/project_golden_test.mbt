@@ -486,3 +486,19 @@ test "project golden 354: strict 非法日期表达式 → E_DATE_EXPR" {
     Ok(_) => abort("354: expected E_DATE_EXPR")
   }
 }
+
+///|
+test "project golden 355: strict 转义优先 + 日期表达式组合" {
+  let text = read_pg("tests/golden/project/355_strict_escape.vsql")
+  let d = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("355 scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match
+    @core.render(d, resolve, mode=@core.strict_mode(), base=Some("20261203")) {
+    Ok(r) => r
+    Err(e) => abort("355 render: \{e.code}")
+  }
+  assert_eq(rendered, read_pg("tests/golden/project/355_strict_escape.sql"))
+}
