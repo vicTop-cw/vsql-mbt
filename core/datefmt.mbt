@@ -32,8 +32,8 @@ pub fn looks_like_date_expr(expr : String) -> Bool {
   }
   let rest = expr[4:]
   let stems = [
-    "date_std", "date", "day", "week_begin", "week_end", "week",
-    "month_begin", "month_end", "month", "days", "weeks", "months",
+    "date_std", "date", "day", "week_begin", "week_end", "week", "month_begin", "month_end",
+    "month", "days", "weeks", "months",
   ]
   for s in stems {
     if rest.has_prefix(s) {
@@ -337,9 +337,9 @@ fn parse_date_expr(expr : String) -> Result[DateSpec, DateExprError] {
       }
       // begin/end force w/d at evaluation time; promote the kind so the
       // evaluator can dispatch (run_week_begin -> DWeekBegin, ...)
-      // begin/end 仅 week/month 系支持;date/day 系带之属非法
-      // (vools 基础变量表无 run_date_begin / run_day_end)
-      if (k is DDate || k is DDay) && be != 0 {
+      // begin/end 与 & 截断组仅 week/month 系支持; date/day 系带之属非法
+      // (vools 正则: run_date([+-]N)? 无 & 组; wd 哨兵 -1 = omitted)
+      if (k is DDate || k is DDay) && (be != 0 || wd != -1) {
         return bad
       }
       let kind2 : DateKind = match (k, be) {
