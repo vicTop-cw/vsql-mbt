@@ -2,6 +2,29 @@
 // R1: execution happens in the run phase only, never in `build`.
 
 ///|
+/// Evaluates a run-kind variable against the given sqlite db, enforcing the
+/// dialect guard: only `@run` (default) / `@run_sqlite` runs locally; other
+/// dialects map to `E_RUN_CONFIG` (their executor lives elsewhere).
+pub fn run_eval(
+  v : @core.VarDef,
+  db_path : String,
+) -> Result[String, @core.VsqlError] {
+  if v.dialect == "" || v.dialect == "sqlite" {
+    sqlite_eval(db_path, v.value, v.line)
+  } else {
+    Err(
+      @core.VsqlError(
+        "E_RUN_CONFIG",
+        v.line,
+        "dialect '" +
+        v.dialect +
+        "' requires its own executor; only sqlite is embedded",
+      ),
+    )
+  }
+}
+
+///|
 /// Executes `sql` against the sqlite database at `db_path` and returns the
 /// single-column rows joined by "," (NULL rows skipped, limit 1000).
 /// Failure maps to `E_RUN_CONFIG`.

@@ -4,6 +4,22 @@
 
 ///|
 /// js/wasm backends have no sqlite3 FFI binding yet.
+pub fn run_eval(
+  v : @core.VarDef,
+  db_path : String,
+) -> Result[String, @core.VsqlError] {
+  let _ = db_path
+  Err(
+    @core.VsqlError(
+      "E_RUN_CONFIG",
+      v.line,
+      "sqlite eval requires the native build (moon build --target native)",
+    ),
+  )
+}
+
+///|
+/// js/wasm backends have no sqlite3 FFI binding yet.
 pub fn sqlite_eval(
   db_path : String,
   sql : String,

@@ -79,7 +79,7 @@ fn main {
       }
       let eval = fn(v : @core.VarDef) {
         match db_path {
-          Some(db) => sqlite_eval(db, v.value, v.line)
+          Some(db) => run_eval(v, db)
           None => Ok(v.value)
         }
       }
