@@ -53,7 +53,9 @@ int32_t vsql_sqlite_eval(
     rows++;
     rc = sqlite3_step(st);
   }
-  if (rc != 101 /* SQLITE_DONE */) {
+  /* rc==100 here means the 1000-row limit was hit: a legitimate truncation,
+   * not an error. Any other non-DONE rc is a real failure. */
+  if (rc != 101 /* SQLITE_DONE */ && rc != 100) {
     sqlite3_finalize(st);
     sqlite3_close(db);
     return -2;
