@@ -5,7 +5,7 @@
 /// Executes `sql` against the sqlite database at `db_path` and returns the
 /// single-column rows joined by "," (NULL rows skipped, limit 1000).
 /// Failure maps to `E_RUN_CONFIG`.
-fn sqlite_eval(
+pub fn sqlite_eval(
   db_path : String,
   sql : String,
   line : Int32,

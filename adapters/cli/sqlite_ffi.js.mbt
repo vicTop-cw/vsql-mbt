@@ -4,7 +4,7 @@
 
 ///|
 /// js/wasm backends have no sqlite3 FFI binding yet.
-fn sqlite_eval(
+pub fn sqlite_eval(
   db_path : String,
   sql : String,
   line : Int32,
