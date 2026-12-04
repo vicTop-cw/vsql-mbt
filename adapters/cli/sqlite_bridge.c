@@ -12,6 +12,10 @@
 #include <stdint.h>
 #include "sqlite3.h"
 
+int32_t vsql_buf_get(char *buf, int32_t i) {
+  return (int32_t)(unsigned char)buf[i];
+}
+
 int32_t vsql_sqlite_eval(
   char *path,
   char *sql,

@@ -175,7 +175,7 @@ pub fn substitute_vars(
               let name = after[0:j].to_owned()
               if find_var(vars, name) is Some(def) {
                 sb.write_stringview(def.value)
-              } else if is_date_expr(name) {
+              } else if looks_like_date_expr(name) {
                 // 日期表达式先于 is_ident(run_date-1 非标识符)。
                 // strict 日期接管:run_date* 必须显式 run_date <- run_date。
                 if mode is StrictExecute &&
