@@ -33,7 +33,7 @@ java -jar vsql-runtime.jar --plan plan.json --config runtime.yaml
 ## 状态
 
 - [x] 目录骨架与架构说明
-- [x] plan.json 最小解析(PlanStats:version/template/dialect 分布/statements/vars)
+- [x] plan.json 最小解析(PlanStats:version/template/dialect 分布/statements/vars/deps 血缘)
 - [x] JDBC 执行核骨架(JdbcExec:单列白名单/NULL 跳过/limit 1000/逗号拼接,与 sqlite 桥同契约;驱动 classpath 部署侧提供)
 - [x] 方言 URL 构建器(DialectUrls:pg/mysql/oracle 一核三发行)
 - [x] musl mbt CLI 子进程接线(PlanEmitter:emit-plan 端到端真跑)
