@@ -13,7 +13,7 @@
 | 输入 | 一个工程目录:`project.yaml` + `**/*.vsql` |
 | 输出 | `plan.json`(唯一交换契约)+ 可选 `plan.db`(同内容 sqlite 视图)+ 目标方言 SQL + workflow |
 | 注解形态 | 行首 `--@<名> [参数…]`,行注释语法,与 SQL 共存于同一文件 |
-| 未知注解 | `--@x` 一律**原样透传**(进段正文),解析不报错;拼写防呆由 lint `W_UNKNOWN_ANNOTATION` 承担 |
+| 未知注解 | `--@x` 一律**原样透传**(进段正文),解析不报错;lint 亦无告警(拼写防呆暂缺) |
 | 终结符 | 块统一以 `--}` 收尾(`@var{` / `@block` / `@loop`);`--@endloop` 作为 loop 收尾的兼容形态保留 |
 | 方言注册表 | `spark` / `pg` 由运行环境直接提供;`sqlite` / `mysql` / `oracle` 等由 `dialects:` 配置(发现顺序:`--config` > `project.yaml` > `~/.vsql/config.yaml`)。名字归一:`sparksql→spark`、`postgres|postgresql→pg` |
 
@@ -115,7 +115,7 @@ canonical(paren 形态):
 
 ### 4.3 `--@check` — 闸门
 
-模式:`meta` / `assert` / `tb` / `result`;`legacy` 三元组(`target op expected`)兼容保留,由 lint 报 `W_CHECK_LEGACY`。未识别 mode 头 → `legacy` 判定。
+模式:`meta` / `assert` / `tb` / `result`;`legacy` 三元组(`target op expected`)兼容保留(不额外告警)。未识别 mode 头 → `legacy` 判定。
 - 错误码:`E_CHECK_CONFLICT`(模式冲突)/ `E_CHECK_PARAM`(参数缺失或非法)/ `E_CHECK_INT`(期望值非整数)。
 
 ### 4.4 `--@depgate` / `--@resgate`
@@ -163,7 +163,7 @@ canonical 两形态:
 ```
 
 - 可堆叠,重复声明去重;吸附到紧随其后的段。
-- 错误码:`E_AFTER_SYNTAX` / `E_AFTER_OUTSIDE` / `E_AFTER_UNKNOWN` / `E_AFTER_SEG`。
+- 错误码:`E_AFTER_SYNTAX` / `E_AFTER_OUTSIDE` / `E_AFTER_SEG`。
 
 ### 4.9 `--@block` — 原子块
 
@@ -213,7 +213,7 @@ canonical 两形态:
 - 声明该段在哪个**已配置 runtime**上执行:配好哪个 `xx-runtime` 就能用哪个,未配置 fail-closed(不做隐式兜底)。
 - 名字归一复用 §1 注册表;缺省不写 = 继承运行上下文。
 - 与相邻概念分工:`@run_<dialect>` 管**变量取值**的连接;`--@dialect` 管**段 SQL 执行**的 runtime;`--@sink pg:` 管**结果落到哪**。三者共用同一份 `dialects` 注册表。
-- 静态层:名字合法/段内不重复 → 违反报 `E_DIALECT_SYNTAX`;运行期未配置 → `E_DIALECT_RUNTIME`(列出可用方言);lint `W_DIALECT_UNKNOWN` 软警告。
+- 静态层:名字合法/段内不重复 → 违反报 `E_DIALECT_SYNTAX`;运行期未配置 → `E_DIALECT_UNKNOWN`(列出可用方言);lint `W_DIALECT_UNSUPPORTED` 软警告。
 
 ### 4.13 `--@dep`
 
@@ -221,7 +221,7 @@ canonical 两形态:
 
 ### 4.14 未知注解
 
-`--@x` 一律透传进段正文,解析不报错;lint `W_UNKNOWN_ANNOTATION` 点名。
+`--@x` 一律透传进段正文,解析不报错;lint 亦无告警(拼写防呆暂缺)。
 
 ---
 
@@ -253,12 +253,18 @@ canonical 两形态:
 | `E_DATE_UNBOUND` | error | strict 下日期表达式无 base 日期,或 run_date* 未显式绑定 |
 | `E_DATE_EXPR` | error | strict 下日期表达式非法(如 w/d 越界) |
 | `W_DATE_WITHOUT_BIND` | warning | run_date* 表达式未显式 `run_date <- run_date`(执行层将拒绝) |
+| `E_BLOCK_IN_LOOP` | error | `--@block` 出现在 loop 内(禁) |
+| `E_RUN_CONFIG` | error | `@run` 执行配置缺失或 eval 失败(如 sqlite 未就绪) |
+| `E_TRANSFORM_VALUE` | error | transform 参数值非法 |
+| `E_VAR_BAD_NAME` | error | 渲染期占位符变量名非法 |
+| `W_AFTER_PRUNED` | warning | `--@after` 在去重/裁剪中被移除 |
+| `W_AFTER_REDUNDANT` | warning | 冗余 `--@after`(已被其它 after 覆盖) |
+| `W_ANN_DANGLING` | warning | 注解悬置(其后无内容) |
+| `W_VAR_LINE_DEPRECATED` | warning | 行式 `--@var a 1` 为弃用形态(请改块式) |
 | `E_SINK_UNKNOWN` | error | sink 端点未知 |
 | `E_TRANSFORM_PARAM` | error | transform spec 参数非法 |
 | `E_DIALECT_UNKNOWN` | error | dialect 名不在可用集 |
 | `W_VAR_UNBOUND` | warning | `${X}` 未绑定(不在 flow_ctx) |
-| `W_CHECK_LEGACY` | warning | legacy 检查站 |
-| `W_UNKNOWN_ANNOTATION` | warning | 未知注解透传 |
 | `W_DIALECT_UNSUPPORTED` | warning | dialect 名不在静态可用集 |
 | `W_MULTI_DIALECT` | warning | 段内多个 `--@dialect` |
 | `W_DANGEROUS` | warning | 危险语句 |
