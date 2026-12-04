@@ -61,6 +61,11 @@ public final class VsqlRuntime {
         System.out.println("version:  " + stats.get("version"));
         System.out.println("template: " + stats.get("template"));
         System.out.println("dialects: " + stats.get("dialects"));
+        java.util.List<String> stmts = PlanStats.statements(text);
+        System.out.println("statements: " + stmts.size());
+        for (String s : stmts) {
+            System.out.println("  SQL> " + s);
+        }
         System.out.println("NOTE: execution core is a skeleton — pending increments:");
         for (String p : PENDING) {
             System.out.println("  - " + p);

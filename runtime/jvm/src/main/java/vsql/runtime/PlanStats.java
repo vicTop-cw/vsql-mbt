@@ -41,6 +41,16 @@ final class PlanStats {
         return out;
     }
 
+    /** Extracts the rendered SQL text of each statement, in plan order. */
+    static java.util.List<String> statements(String json) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        Matcher m = Pattern.compile("\"text\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(json);
+        while (m.find()) {
+            out.add(m.group(1).replace("\\\\", "\u0000").replace("\\\"", "\"").replace("\\n", "\n").replace("\u0000", "\\"));
+        }
+        return out;
+    }
+
     private static String match(String json, String regex) {
         Matcher m = Pattern.compile(regex).matcher(json);
         return m.find() ? m.group(1) : "";
