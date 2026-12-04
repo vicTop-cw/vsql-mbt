@@ -151,6 +151,19 @@ pub fn substitute_vars(
         if rest.length() >= 2 && rest[1:2].to_owned() == "$" {
           sb.write_string("$")
           rest = rest[2:]
+          // escape-wins:`$$` 后紧跟的 {…} 原样输出,不参与日期/变量计算
+          if rest.length() >= 2 && rest[0:1].to_owned() == "{" {
+            match rest.find("}") {
+              Some(j) => {
+                sb.write_stringview(rest[0:j + 1])
+                rest = rest[j + 1:]
+              }
+              None => {
+                sb.write_stringview(rest)
+                break
+              }
+            }
+          }
         } else if rest.length() >= 2 && rest[1:2].to_owned() == "{" {
           let after = rest[2:]
           match after.find("}") {

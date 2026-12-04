@@ -85,3 +85,44 @@ test "datefmt: date list (vools 对拍 2026-12-03 实测)" {
     Err(_) => abort("expected Ok")
   }
 }
+
+///|
+test "datefmt: bugfind boundary corpus (T20 第2轮)" {
+  let base : String? = Some("20261203")
+  // 跨年与闰年截断
+  assert_eq(@core.eval_date_expr("run_month+2&31", base), Ok("20270228"))
+  assert_eq(@core.eval_date_expr("run_month+2&29", base), Ok("20270228"))
+  assert_eq(@core.eval_date_expr("run_month+3&31", base), Ok("20270331"))
+  assert_eq(@core.eval_date_expr("run_month-12&31", base), Ok("20251231"))
+  // 闰日基准
+  let leap : String? = Some("20240229")
+  assert_eq(@core.eval_date_expr("run_date+1", leap), Ok("20240301"))
+  assert_eq(@core.eval_date_expr("run_month-1&31", leap), Ok("20240131"))
+  assert_eq(@core.eval_date_expr("run_month_begin+1", leap), Ok("20240301"))
+  // 列表升序:< 过去也按时间升序
+  assert_eq(@core.eval_date_expr("run_days<2", base), Ok("'20261201'，'20261202'，'20261203'"))
+}
+
+///|
+test "datefmt: bugfind day/date must not accept _begin/_end (T20 第2轮)" {
+  let base : String? = Some("20261203")
+  // vools 基础变量表没有 run_date_begin / run_day_end:
+  // date/day 系带 _begin/_end 属非法表达式,不得误算成 run_date
+  assert_true(@core.eval_date_expr("run_date_begin", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_day_end-1", base) is Err(_))
+}
+
+///|
+test "render: escape interaction with date exprs (T20 第2轮)" {
+  // 转义优先:被转义的日期表达式保持字面,即使 --date 已给
+  let doc = match @core.scan("SELECT $${run_date-1}, {{run_date-1}}, ${run_date-1};\n") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  match
+    @core.render(doc, fn(_ : String) { Err("no fragments") },
+    base=Some("20261203")) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(s) => assert_eq(s, "SELECT ${run_date-1}, {run_date-1}, 20261202;\n")
+  }
+}

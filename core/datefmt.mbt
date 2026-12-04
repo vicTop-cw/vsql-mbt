@@ -317,6 +317,11 @@ fn parse_date_expr(expr : String) -> Result[DateSpec, DateExprError] {
       }
       // begin/end force w/d at evaluation time; promote the kind so the
       // evaluator can dispatch (run_week_begin -> DWeekBegin, ...)
+      // begin/end 仅 week/month 系支持;date/day 系带之属非法
+      // (vools 基础变量表无 run_date_begin / run_day_end)
+      if (k is DDate || k is DDay) && be != 0 {
+        return bad
+      }
       let kind2 : DateKind = match (k, be) {
         (DWeek, 1) => DWeekBegin
         (DWeek, -1) => DWeekEnd
