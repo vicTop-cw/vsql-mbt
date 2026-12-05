@@ -104,11 +104,7 @@ test "plan_to_json carries segment transforms/sinks/dialect (20261202 S6)" {
 ///|
 test "plan_to_json: 纯 @var 无语句模板 -> statements=[] (bugfind 第四批)" {
   let doc = doc_of("--@var dt 2026-11-28\n")
-  let plan = @emit.build_plan(
-    doc,
-    "",
-    "tests/golden/empty_body.vsql",
-  )
+  let plan = @emit.build_plan(doc, "", "tests/golden/empty_body.vsql")
   let json = @emit.plan_to_json(plan).stringify()
   assert_true(json.contains("\"statements\":[]"))
   assert_true(json.contains("\"name\":\"dt\""))

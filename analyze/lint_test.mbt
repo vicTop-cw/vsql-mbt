@@ -261,8 +261,7 @@ test "lint: run_date bound -> no W_DATE_WITHOUT_BIND (T20.D4)" {
 
 ///|
 test "lint: loop 变量不触发 W_DATE_WITHOUT_BIND (bugfind 第三批)" {
-  match
-    @core.scan("--@loop iter(day)\nSELECT ${day};\n--@endloop\n") {
+  match @core.scan("--@loop iter(day)\nSELECT ${day};\n--@endloop\n") {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
       let r = @analyze.lint(doc, "SELECT ${day};\n")

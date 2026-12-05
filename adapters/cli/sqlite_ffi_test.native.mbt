@@ -85,7 +85,6 @@ test "bugfind: render_run 最小面(lenient 无 C 桥)" {
   assert_eq(rendered, "SELECT 'select id from t' AS q;\n")
 }
 
-
 ///|
 test "golden 357a: strict + 只 MAXID(--db 缺省)" {
   let text = "--@var {\nMAXID <- @run 'select id from t'\n--}\nSELECT '${MAXID}' AS q;\n"

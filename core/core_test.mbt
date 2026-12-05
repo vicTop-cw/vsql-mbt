@@ -1112,7 +1112,8 @@ test "render: 引用绑定 run_date <- run_date 输出基准日(第1-3轮对拍 
 
 ///|
 test "render: 引用绑定在 lenient+base 下同样输出基准日(模式无关)" {
-  let doc = match @core.scan("--@var {\nrun_date <- run_date\n--}\nSELECT ${run_date};\n") {
+  let doc = match
+    @core.scan("--@var {\nrun_date <- run_date\n--}\nSELECT ${run_date};\n") {
     Ok(d) => d
     Err(e) => abort("scan: \{e.code}")
   }
