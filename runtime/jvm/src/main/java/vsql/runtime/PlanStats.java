@@ -71,6 +71,26 @@ final class PlanStats {
         return out;
     }
 
+    /** Extracts segment keys with their dialect, in plan order. */
+    static java.util.List<String> segments(String json) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        Matcher keys = Pattern.compile("\"key\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
+        Matcher dias = Pattern.compile("\"dialect\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
+        java.util.List<String> ks = new java.util.ArrayList<>();
+        while (keys.find()) {
+            ks.add(keys.group(1));
+        }
+        java.util.List<String> ds = new java.util.ArrayList<>();
+        while (dias.find()) {
+            ds.add(dias.group(1));
+        }
+        for (int i = 0; i < ks.size(); i++) {
+            String d = i < ds.size() ? ds.get(i) : "";
+            out.add(ks.get(i) + " [" + (d.isEmpty() ? "(default)" : d) + "]");
+        }
+        return out;
+    }
+
     private static String match(String json, String regex) {
         Matcher m = Pattern.compile(regex).matcher(json);
         return m.find() ? m.group(1) : "";

@@ -76,6 +76,11 @@ public final class VsqlRuntime {
         for (String d : deps) {
             System.out.println("  lineage> " + d);
         }
+        java.util.List<String> segs = PlanStats.segments(text);
+        System.out.println("segments: " + segs.size());
+        for (String s : segs) {
+            System.out.println("  seg> " + s);
+        }
         System.out.println("jdbc dialect coverage (doctor):");
         for (Map.Entry<String, String> e : DialectUrls.coverage().entrySet()) {
             System.out.println("  " + e.getKey() + " -> " + e.getValue());
