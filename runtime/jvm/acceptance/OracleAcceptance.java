@@ -5,9 +5,12 @@ import java.util.Properties;
 
 class OracleAcceptance {
   public static void main(String[] a) throws Exception {
+    // 密码可参数化: java OracleAcceptance <system密码>
+    // (os-dba 仅在 ORA_DBA OS 认证可用时生效; 否则传 FREE 安装时设置的 system 密码)
+    String sysPassword = a.length > 0 ? a[0] : "os-dba";
     java.util.Properties props = new java.util.Properties();
     props.put("user", "sys");
-    props.put("password", "os-dba");
+    props.put("password", sysPassword);
     props.put("internal_logon", "SYSDBA");
     Connection c = DriverManager.getConnection("jdbc:oracle:thin:@//localhost:1521/FREEPDB1", props);
     // 用例1 DDL
