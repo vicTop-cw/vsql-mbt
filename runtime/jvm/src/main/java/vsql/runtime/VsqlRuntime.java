@@ -76,6 +76,10 @@ public final class VsqlRuntime {
         for (String d : deps) {
             System.out.println("  lineage> " + d);
         }
+        System.out.println("jdbc dialect coverage (doctor):");
+        for (Map.Entry<String, String> e : DialectUrls.coverage().entrySet()) {
+            System.out.println("  " + e.getKey() + " -> " + e.getValue());
+        }
         System.out.println("NOTE: execution core is a skeleton — pending increments:");
         for (String p : PENDING) {
             System.out.println("  - " + p);
