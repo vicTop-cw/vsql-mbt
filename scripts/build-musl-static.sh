@@ -11,7 +11,8 @@ cd "$ROOT"
 
 export PATH="$HOME/.moon/bin:$PATH"
 
-# 1) native 构建(全部包)
+# 1) 依赖解析(干净 checkout 的 CI 环境必须先拉 .mooncakes) + native 构建
+moon update
 moon build --target native
 
 # 2) 全量 .o(runtime-* + 各包)
