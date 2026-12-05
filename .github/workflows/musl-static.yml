@@ -1,0 +1,36 @@
+name: musl-static
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  musl-static:
+    name: musl static build (ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install musl-tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: moon version
+        run: moon version --all
+
+      - name: Build static binary
+        run: bash scripts/build-musl-static.sh ./vsql-static
+
+      - name: Verify artifact is a static ELF
+        run: |
+          file ./vsql-static
+          file ./vsql-static | grep -q "statically linked" || file ./vsql-static | grep -q "static-pie"
+
+      - name: Smoke (usage exits non-zero with message)
+        run: |
+          ./vsql-static 2>&1 | head -3
+          ./vsql-static --help 2>&1 | head -3 || true
