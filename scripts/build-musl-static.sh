@@ -36,7 +36,8 @@ void *backtrace_create_state(const char *f, int th, void *err, void *d) { (void)
 EOF
 
 # 4) musl 静态重链(runtime 对象 libmoonbitrun.o + libbacktrace.a + -lm;
-#    sqlite3.c amalgamation 在启用 @run sqlite 分发时按同法加入链接列表)
+#    @run sqlite 分发已启用: Linux 下 native-stub 的 sqlite3.o/sqlite_bridge.o
+#    由 gcc 编译, find "*.o" 已涵盖)
 musl-gcc -O2 -static -o "$OUT" $O_LIST "$SHIM" \
   "$HOME/.moon/lib/libmoonbitrun.o" \
   "$HOME/.moon/lib/libbacktrace.a" \
