@@ -63,8 +63,7 @@ test "sqlite_eval: limit 1000 rows (BUG-1 回归)" {
 
 ///|
 test "sqlite_eval: 多语句仅执行首条(注入面安全语义)" {
-  match
-    sqlite_eval(":memory:", "select 1; drop table nothing; select 2", 1) {
+  match sqlite_eval(":memory:", "select 1; drop table nothing; select 2", 1) {
     Ok(v) => assert_eq(v, "1")
     Err(e) => abort("sqlite_eval failed: \{e.message}")
   }
