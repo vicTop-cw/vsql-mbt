@@ -100,3 +100,18 @@ test "plan_to_json carries segment transforms/sinks/dialect (20261202 S6)" {
   )
   assert_eq(json, @emit.plan_to_json(plan2).stringify())
 }
+
+///|
+test "plan_to_json: 纯 @var 无语句模板 -> statements=[] (bugfind 第四批)" {
+  let doc = doc_of("--@var dt 2026-11-28\n")
+  let plan = @emit.build_plan(
+    doc,
+    "",
+    "tests/golden/empty_body.vsql",
+  )
+  let json = @emit.plan_to_json(plan).stringify()
+  assert_true(json.contains("\"statements\":[]"))
+  assert_true(json.contains("\"name\":\"dt\""))
+  // 无 statement 的 plan 仍合法(消费方按空计划处理, 不得崩)
+  assert_false(json.contains("\"text\""))
+}
