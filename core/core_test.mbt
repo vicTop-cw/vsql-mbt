@@ -1130,3 +1130,24 @@ test "render: 引用绑定在 lenient+base 下同样输出基准日(模式无关
   }
   assert_eq(rendered2, "SELECT run_date;\n")
 }
+
+///|
+test "bugfind 第五批: @save 堆叠与指令剥离" {
+  match @core.scan("--@save out/a.sql\n--@save out/b.sql\nSELECT 1;\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => assert_eq(doc.saves.length(), 2)
+  }
+  // 渲染文本不含 save 指令(指令在 scan 期消费, 不下沉)
+  match @core.scan("--@save out/a.sql\nSELECT 1;\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      let rendered = match @core.render(doc, resolve) {
+        Ok(r) => r
+        Err(e) => abort("render: \{e.code}")
+      }
+      assert_false(rendered.contains("@save"))
+      assert_true(rendered.contains("SELECT 1;"))
+    }
+  }
+}
