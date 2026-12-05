@@ -2,6 +2,7 @@ package vsql.runtime;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.util.Map;
 
 /**
@@ -32,6 +33,7 @@ public final class VsqlRuntime {
         Path plan = null;
         Path cli = null;
         Path template = null;
+        String execUrl = null;
         for (int i = 0; i < args.length - 1; i++) {
             if ("--plan".equals(args[i])) {
                 plan = Path.of(args[i + 1]);
@@ -39,6 +41,8 @@ public final class VsqlRuntime {
                 cli = Path.of(args[i + 1]);
             } else if ("--file".equals(args[i])) {
                 template = Path.of(args[i + 1]);
+            } else if ("--exec-url".equals(args[i])) {
+                execUrl = args[i + 1];
             }
         }
         // end-to-end path: emit the plan first, then load its stats
@@ -80,6 +84,19 @@ public final class VsqlRuntime {
         System.out.println("segments: " + segs.size());
         for (String s : segs) {
             System.out.println("  seg> " + s);
+        }
+        if (execUrl != null && !execUrl.isEmpty()) {
+            // execution mode: run each statement through the JDBC core
+            Connection conn = JdbcExec.open("pg", execUrl);
+            int n = 0;
+            for (String s : stmts) {
+                String r = JdbcExec.eval(conn, s);
+                n++;
+                System.out.println("  exec[" + n + "]> " + r);
+            }
+            conn.close();
+            System.out.println("exec done: " + n + " statement(s)");
+            return;
         }
         System.out.println("jdbc dialect coverage (doctor):");
         for (Map.Entry<String, String> e : DialectUrls.coverage().entrySet()) {
