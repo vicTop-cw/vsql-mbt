@@ -17,4 +17,16 @@
     <maven.compiler.target>11</maven.compiler.target>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
   </properties>
+
+  <build>
+    <resources>
+      <!-- musl 静态二进制(vsql-static)由 scripts/build-musl-static.sh 或 CI
+           musl-static workflow 产出到 native/ 后, 打包进 jar 根目录;
+           VsqlRuntime 运行时解包到临时目录后以子进程方式调用。 -->
+      <resource>
+        <directory>${project.basedir}/native</directory>
+        <targetPath>vsql</targetPath>
+      </resource>
+    </resources>
+  </build>
 </project>
