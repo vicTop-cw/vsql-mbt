@@ -502,3 +502,19 @@ test "project golden 355: strict 转义优先 + 日期表达式组合" {
   }
   assert_eq(rendered, read_pg("tests/golden/project/355_strict_escape.sql"))
 }
+
+///|
+test "project golden 356: strict 引用绑定基准日 + 表达式 + 转义组合" {
+  let text = read_pg("tests/golden/project/356_strict_refbind.vsql")
+  let d = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("356 scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match
+    @core.render(d, resolve, mode=@core.strict_mode(), base=Some("20261203")) {
+    Ok(r) => r
+    Err(e) => abort("356 render: \{e.code}")
+  }
+  assert_eq(rendered, read_pg("tests/golden/project/356_strict_refbind.sql"))
+}
