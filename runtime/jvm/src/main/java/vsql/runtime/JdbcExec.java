@@ -14,7 +14,7 @@ import java.sql.Statement;
  * never embeds vendor drivers (R2: no database service connections from the
  * compiler).</p>
  */
-final class JdbcExec {
+public final class JdbcExec {
 
     /** Row cap aligned with the sqlite bridge contract. */
     private static final int LIMIT_ROWS = 1000;
@@ -23,7 +23,7 @@ final class JdbcExec {
     }
 
     /** Opens a connection for the given plan dialect ("" -> default). */
-    static Connection open(String dialect, String url) throws Exception {
+    public static Connection open(String dialect, String url) throws Exception {
         if (url == null || url.isEmpty()) {
             throw new IllegalArgumentException("no JDBC url configured for dialect '" + dialect + "'");
         }
@@ -35,7 +35,7 @@ final class JdbcExec {
      * skipping NULLs, capped at 1000 rows — same contract as the sqlite
      * bridge {@code vsql_sqlite_eval}.
      */
-    static String eval(Connection conn, String sql) throws Exception {
+    public static String eval(Connection conn, String sql) throws Exception {
         StringBuilder sb = new StringBuilder();
         try (Statement st = conn.createStatement()) {
             st.setMaxRows(LIMIT_ROWS);
