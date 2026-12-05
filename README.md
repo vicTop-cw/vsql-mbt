@@ -114,13 +114,15 @@ graph TD
 
 依赖方向单向：`core` 不 import `cli` / `mcp`，方言实现只依赖 trait 与 core 类型；详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
-## 状态（W4，2026-11-28）
+## 状态（W8 进行中，2026-12-05）
 
 - [x] W1：注解扫描器 + Spark emit-sql + CLI
 - [x] W2：plan IR + 依赖反演 + lint v0 + mermaid
 - [x] W3：PostgresDialect + 方言差异 + MCP server + fist-mbt preflight spike
 - [x] W4：README / USAGE / 架构说明 / 演示脚本 + 浏览器 playground（W4 发布项 v0.1.0 已提前完成）
-- [ ] 后续：dot 输出、语句级方言改写（INSERT OVERWRITE → PG 等价式）、MCP HTTP/SSE 传输层
+- [x] W5–W6：两阶段渲染(lenient/strict)+ 日期表达式引擎(对拍 vools)+ `@run` 家族方言化 + 双 ctx 透传
+- [x] W7–W8（进行中）：`run` 子命令内嵌 sqlite 真执行（FFI + vendored amalgamation 3.45.1）、jvm-runtime 消费方骨架（`runtime/jvm/`）、musl 静态构建 CI（`.github/workflows/musl-static.yml`）
+- [ ] 后续：dot 输出、语句级方言改写（INSERT OVERWRITE → PG 等价式）、MCP HTTP/SSE 传输层、musl CLI jar 内嵌打包、JDBC 真跑验收（W8 每方言 3 用例）
 
 ## 许可
 
