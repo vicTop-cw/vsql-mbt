@@ -1096,7 +1096,8 @@ test "render T20: escape regression 327 intact" {
 test "render: 引用绑定 run_date <- run_date 输出基准日(第1-3轮对拍 vools)" {
   // vools runtime.py: 绑定后 ${run_date} 剥 $ 归一 {run_date} 交 formatEx
   // 用 ctx 值计算 -> 输出基准日, 非字面标记
-  let doc = match @core.scan("--@var {\nrun_date <- run_date\n--}\nSELECT ${run_date};\n") {
+  let doc = match
+    @core.scan("--@var {\nrun_date <- run_date\n--}\nSELECT ${run_date};\n") {
     Ok(d) => d
     Err(e) => abort("scan: \{e.code}")
   }
@@ -1107,4 +1108,25 @@ test "render: 引用绑定 run_date <- run_date 输出基准日(第1-3轮对拍 
     Err(e) => abort("render: \{e.code}")
   }
   assert_eq(rendered, "SELECT 20261203;\n")
+}
+
+///|
+test "render: 引用绑定在 lenient+base 下同样输出基准日(模式无关)" {
+  let doc = match @core.scan("--@var {\nrun_date <- run_date\n--}\nSELECT ${run_date};\n") {
+    Ok(d) => d
+    Err(e) => abort("scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  // lenient + base: 与 strict 同语义(绑定命中 -> 基准日)
+  let rendered = match @core.render(doc, resolve, base=Some("20261203")) {
+    Ok(r) => r
+    Err(e) => abort("render: \{e.code}")
+  }
+  assert_eq(rendered, "SELECT 20261203;\n")
+  // lenient 无 base: 字面透传(执行器侧注入)
+  let rendered2 = match @core.render(doc, resolve) {
+    Ok(r) => r
+    Err(e) => abort("render2: \{e.code}")
+  }
+  assert_eq(rendered2, "SELECT run_date;\n")
 }
