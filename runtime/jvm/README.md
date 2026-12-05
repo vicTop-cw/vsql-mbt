@@ -13,8 +13,15 @@
 │  │  子进程拿 plan)  │   │ ├ MySQL(mysql)        │ │
 │  └──────────────────┘   │ └ Oracle(oracle)      │ │
 │                         └────────────────────────┘ │
+│                         ┌────────────────────────┐ │
+│                         │ SparkExec(第四发行)    │ │
+│                         │ SparkSession 嵌入式,   │ │
+│                         │ 非 JDBC —— 见下        │ │
+│                         └────────────────────────┘ │
 └────────────────────────────────────────────────────┘
 ```
+
+- **Spark 方言 = 第四发行(非 JDBC)**:spark 不是"被连接的数据库"而是宿主计算引擎——对拍 Clip 生产实现(`vsql_runtime.run_pipeline`:`dialect=spark` → `run_sql_dialect` → SparkSession df API)。`SparkExec`(规划中)以 SparkSession 接口执行 spark 方言段,jvm-runtime 需部署在 Spark 集群 driver 端(classpath 含 spark-sql)。plan 契约与 pg/mysql 完全相同,仅执行核接口不同。
 
 - **plan 来源**:`vsql emit-plan`(mbt CLI,musl 静态)产 `plan.json` / `plan.db`。
 - **执行核**:JDBC `one-core-three-distributions`——同一执行流,按 plan 段的 `dialect` 选择 JDBC URL/驱动。
