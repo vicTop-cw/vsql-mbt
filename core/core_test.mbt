@@ -1091,3 +1091,20 @@ test "render T20: escape regression 327 intact" {
     Ok(s) => assert_eq(s, "SELECT ${X}, $, {X};\n")
   }
 }
+
+///|
+test "render: 引用绑定 run_date <- run_date 输出基准日(第1-3轮对拍 vools)" {
+  // vools runtime.py: 绑定后 ${run_date} 剥 $ 归一 {run_date} 交 formatEx
+  // 用 ctx 值计算 -> 输出基准日, 非字面标记
+  let doc = match @core.scan("--@var {\nrun_date <- run_date\n--}\nSELECT ${run_date};\n") {
+    Ok(d) => d
+    Err(e) => abort("scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match
+    @core.render(doc, resolve, mode=@core.strict_mode(), base=Some("20261203")) {
+    Ok(r) => r
+    Err(e) => abort("render: \{e.code}")
+  }
+  assert_eq(rendered, "SELECT 20261203;\n")
+}

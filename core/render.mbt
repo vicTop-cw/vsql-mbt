@@ -174,7 +174,16 @@ pub fn substitute_vars(
             Some(j) => {
               let name = after[0:j].to_owned()
               if find_var(vars, name) is Some(def) {
-                sb.write_stringview(def.value)
+                // 引用绑定(run_date <- run_date): 输出基准日——对齐 vools
+                // formatEx 用 ctx 值计算 {run_date}; base 缺省时保留字面透传。
+                if def.value == name && looks_like_date_expr(name) {
+                  match base {
+                    Some(b) => sb.write_string(b)
+                    None => sb.write_stringview(def.value)
+                  }
+                } else {
+                  sb.write_stringview(def.value)
+                }
               } else if looks_like_date_expr(name) {
                 // 日期表达式先于 is_ident(run_date-1 非标识符)。
                 // strict 日期接管:run_date* 必须显式 run_date <- run_date。
