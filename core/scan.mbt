@@ -44,6 +44,7 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
   let transforms : Array[TransformSpec] = []
   let sinks : Array[SinkSpec] = []
   let dialects : Array[String] = []
+  let renders : Array[String] = []
   let var_line_deprecated : Array[Int32] = []
   // `--@block` state (single level; nesting is rejected).
   let mut block_open : Bool = false
@@ -571,6 +572,66 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
       }
       dialects.push(rest)
       segments.push(Dialect(rest, line_no, line))
+    } else if is_annotation(trimmed, "--@render") {
+      // Clip parity (vsql.py L677-690): --@render auto | none | vars=a,b
+      let rd = trimmed[9:].trim().to_owned()
+      let low = ascii_lower(rd)
+      let decl = if low == "auto" {
+        "auto"
+      } else if low == "none" {
+        "none"
+      } else if low.has_prefix("vars=") {
+        let parts = low["vars=".length():].split(",")
+        let names = StringBuilder()
+        let mut first = true
+        let mut ok = true
+        for p in parts {
+          let x = p.trim().to_owned()
+          if !is_ident(x) {
+            ok = false
+            break
+          }
+          if !first {
+            names.write_char(',')
+          }
+          names.write_string(x)
+          first = false
+        }
+        if !ok {
+          return Err(
+            VsqlError(
+              "E_RENDER_SYNTAX",
+              line_no,
+              "--@render 只支持 auto | none | vars=a,b：" + rd,
+            ),
+          )
+        }
+        "vars=" + names.to_string()
+      } else {
+        return Err(
+          VsqlError(
+            "E_RENDER_SYNTAX",
+            line_no,
+            "--@render 只支持 auto | none | vars=a,b：" + rd,
+          ),
+        )
+      }
+      // 同段重复: 相邻两个声明(中间无正文段)即重复(Clip L689 语义)
+      if segments.length() > 0 {
+        match segments[segments.length() - 1] {
+          Render(_, _, _) =>
+            return Err(
+              VsqlError(
+                "E_RENDER_SYNTAX",
+                line_no,
+                "同一段重复 --@render",
+              ),
+            )
+          _ => ()
+        }
+      }
+      renders.push(decl)
+      segments.push(Render(decl, line_no, line))
     } else if trimmed.has_suffix("--}") {
       // Unified block terminator (W6): closes the open `--@block`, else the
       // open `--@loop` (both `--@endloop` and `--}` are accepted for loops).
@@ -622,9 +683,24 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
   Ok(
     Document(
       segments, vars, checks, includes, saves, loops, ends_nl, afters, doc_segs,
-      var_line_deprecated, transforms, sinks, dialects,
+      var_line_deprecated, transforms, sinks, dialects, renders,
     ),
   )
+}
+
+///|
+/// ASCII lowercase for `--@render` three-state parsing (Clip `rd.lower()`).
+fn ascii_lower(s : String) -> String {
+  let sb = StringBuilder()
+  for ch in s {
+    let code = ch.to_int()
+    if code >= 65 && code <= 90 {
+      sb.write_char((code + 32).to_char().unwrap())
+    } else {
+      sb.write_char(ch)
+    }
+  }
+  sb.to_string()
 }
 
 ///|

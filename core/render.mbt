@@ -61,11 +61,23 @@ fn render_doc_with(
   mode~ : RenderMode = Lenient,
   base~ : String? = None,
 ) -> Result[String, VsqlError] {
+  // 渲染守卫(Clip --@render): 文档级 refs 全集 vs 各声明断言。
+  // 守卫只加断言, 不改替换行为(与 lenient/strict 正交)。
+  if doc.render_decls.length() > 0 {
+    let refs = collect_refs(doc)
+    for decl in doc.render_decls {
+      match check_render_declaration(decl, refs) {
+        Err(e) => return Err(e)
+        Ok(_) => ()
+      }
+    }
+  }
   let parts : Array[String] = []
   for seg in doc.segments {
     match seg {
       Var(_, _, _, _) => ()
       Save(_, _, _) => ()
+      Render(_, _, _) => ()
       LoopStart(_, _, _, _, raw) => parts.push(raw)
       LoopEnd(raw, _) => parts.push(raw)
       Check(_, _, raw) => parts.push(raw)
@@ -380,6 +392,7 @@ pub fn pass_through_text(doc : Document) -> String {
     match seg {
       Var(_, _, _, _) => ()
       Save(_, _, _) => ()
+      Render(_, _, _) => ()
       Check(_, _, raw) => parts.push(raw)
       After(_, _, raw) => parts.push(raw)
       BlockStart(_, _, raw) => parts.push(raw)
@@ -453,6 +466,7 @@ fn render_seg_into(
   match seg {
     Var(_, _, _, _) => ()
     Save(_, _, _) => ()
+    Render(_, _, _) => ()
     LoopStart(_, _, _, _, raw) => parts.push(raw)
     LoopEnd(raw, _) => parts.push(raw)
     Check(_, _, raw) => parts.push(raw)

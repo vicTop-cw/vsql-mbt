@@ -155,6 +155,8 @@ pub enum Segment {
   Sink(String, Int32, String)
   /// `--@dialect <name>`: dialect name (normalized at the parse layer).
   Dialect(String, Int32, String)
+  /// `--@render <auto|none|vars=...>`: render guard declaration (Clip parity).
+  Render(String, Int32, String)
 }
 
 ///|
@@ -182,6 +184,8 @@ pub struct Document {
   sinks : Array[SinkSpec]
   /// `--@dialect` names in declaration order (normalized at parse layer).
   dialects : Array[String]
+  /// `--@render` declarations in document order (render guard, Clip parity).
+  render_decls : Array[String]
 }
 
 ///|
@@ -275,6 +279,7 @@ pub fn Document::Document(
   transforms : Array[TransformSpec],
   sinks : Array[SinkSpec],
   dialects : Array[String],
+  render_decls : Array[String],
 ) -> Document {
   {
     segments,
@@ -290,6 +295,7 @@ pub fn Document::Document(
     transforms,
     sinks,
     dialects,
+    render_decls,
   }
 }
 
