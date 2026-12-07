@@ -153,6 +153,31 @@ pub fn collect_refs(doc : Document) -> Array[String] {
 }
 
 ///|
+/// 段级 refs(行范围 [start_line, end_line] 内的 Raw 行)——渲染守卫的
+/// 段级作用域(Clip seg.render_decl 对拍)。
+pub fn collect_refs_range(
+  doc : Document,
+  start_line : Int,
+  end_line : Int,
+) -> Array[String] {
+  let refs : Array[String] = []
+  for seg in doc.segments {
+    match seg {
+      Raw(text, line) =>
+        if line >= start_line && line <= end_line {
+          for r in render_sites(text) {
+            if !(contains_str(refs, r)) {
+              refs.push(r)
+            }
+          }
+        }
+      _ => ()
+    }
+  }
+  refs
+}
+
+///|
 fn push_ref(refs : Array[String], seen : Array[String], expr : String) -> Unit {
   if contains_str(seen, expr) {
     return

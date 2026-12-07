@@ -61,12 +61,12 @@ fn render_doc_with(
   mode~ : RenderMode = Lenient,
   base~ : String? = None,
 ) -> Result[String, VsqlError] {
-  // 渲染守卫(Clip --@render): 文档级 refs 全集 vs 各声明断言。
-  // 守卫只加断言, 不改替换行为(与 lenient/strict 正交)。
-  if doc.render_decls.length() > 0 {
-    let refs = collect_refs(doc)
-    for decl in doc.render_decls {
-      match check_render_declaration(decl, refs) {
+  // 渲染守卫(Clip --@render): 段级断言——每个声明了 render 的逻辑段,
+  // 用该段行范围内的 refs 校验。守卫只加断言, 不改替换行为。
+  for ds in doc.doc_segs {
+    if ds.render_decl != "" {
+      let refs = collect_refs_range(doc, ds.line, ds.end_line)
+      match check_render_declaration(ds.render_decl, refs) {
         Err(e) => return Err(e)
         Ok(_) => ()
       }

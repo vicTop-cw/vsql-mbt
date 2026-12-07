@@ -235,6 +235,8 @@ pub struct DocSeg {
   sinks : Array[String]
   /// `--@dialect` name attached to this segment ("" = unset).
   dialect : String
+  /// `--@render` guard attached to this segment ("" = unset, Clip parity).
+  render_decl : String
 }
 
 ///|
@@ -249,6 +251,7 @@ pub fn DocSeg::DocSeg(
   transforms : Array[String],
   sinks : Array[String],
   dialect : String,
+  render_decl : String,
 ) -> DocSeg {
   {
     idx,
@@ -261,6 +264,7 @@ pub fn DocSeg::DocSeg(
     transforms,
     sinks,
     dialect,
+    render_decl,
   }
 }
 

@@ -518,3 +518,89 @@ test "project golden 356: strict 引用绑定基准日 + 表达式 + 转义组�
   }
   assert_eq(rendered, read_pg("tests/golden/project/356_strict_refbind.sql"))
 }
+
+///|
+test "project golden 357: --@render auto 缺省(变量照常渲染)" {
+  let text = read_pg("tests/golden/project/357_render_auto.vsql")
+  let d = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("357 scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match @core.render(d, resolve) {
+    Ok(r) => r
+    Err(e) => abort("357 render: \{e.code}")
+  }
+  assert_eq(rendered, read_pg("tests/golden/project/357_render_auto.sql"))
+}
+
+///|
+test "project golden 358: --@render none 无引用(通过)" {
+  let text = read_pg("tests/golden/project/358_render_none_ok.vsql")
+  let d = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("358 scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match @core.render(d, resolve) {
+    Ok(r) => r
+    Err(e) => abort("358 render: \{e.code}")
+  }
+  assert_eq(rendered, read_pg("tests/golden/project/358_render_none_ok.sql"))
+}
+
+///|
+test "project golden 359: --@render none + 有引用(E_RENDER_GUARD)" {
+  let text = read_pg("tests/golden/project/359_render_none_violation.vsql")
+  let d = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("359 scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  match @core.render(d, resolve) {
+    Err(e) => assert_eq(e.code, "E_RENDER_GUARD")
+    Ok(_) => abort("359: expected E_RENDER_GUARD")
+  }
+}
+
+///|
+test "project golden 360: --@render vars 一致(通过)" {
+  let text = read_pg("tests/golden/project/360_render_vars_ok.vsql")
+  let d = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("360 scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match @core.render(d, resolve) {
+    Ok(r) => r
+    Err(e) => abort("360 render: \{e.code}")
+  }
+  assert_eq(rendered, read_pg("tests/golden/project/360_render_vars_ok.sql"))
+}
+
+///|
+test "project golden 361: --@render vars 双向不一致(E_RENDER_GUARD)" {
+  let text = read_pg("tests/golden/project/361_render_vars_mismatch.vsql")
+  let d = match @core.scan(text) {
+    Ok(d) => d
+    Err(e) => abort("361 scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  match @core.render(d, resolve) {
+    Err(e) => {
+      assert_eq(e.code, "E_RENDER_GUARD")
+      assert_true(e.message.contains("b"))
+      assert_true(e.message.contains("c"))
+    }
+    Ok(_) => abort("361: expected E_RENDER_GUARD")
+  }
+}
+
+///|
+test "project golden 362: 同段重复 --@render(E_RENDER_SYNTAX)" {
+  let text = read_pg("tests/golden/project/362_render_dup.vsql")
+  match @core.scan(text) {
+    Err(e) => assert_eq(e.code, "E_RENDER_SYNTAX")
+    Ok(_) => abort("362: expected E_RENDER_SYNTAX")
+  }
+}

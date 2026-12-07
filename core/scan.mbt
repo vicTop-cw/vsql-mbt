@@ -1192,8 +1192,16 @@ fn group_segments(
   let mut pending_t : Array[String] = []
   let mut pending_s : Array[String] = []
   let mut pending_d : Array[String] = []
+  let mut pending_r : Array[String] = []
   // 段内 --@dialect 重复由 lint 报 W_MULTI_DIALECT;DocSeg 只留首个。
   fn first_dialect(arr : Array[String]) -> String {
+    if arr.length() > 0 {
+      arr[0]
+    } else {
+      ""
+    }
+  }
+  fn first_render(arr : Array[String]) -> String {
     if arr.length() > 0 {
       arr[0]
     } else {
@@ -1250,6 +1258,7 @@ fn group_segments(
           pending_t,
           pending_s,
           first_dialect(pending_d),
+          first_render(pending_r),
         ),
       )
       pending = []
@@ -1257,6 +1266,7 @@ fn group_segments(
       pending_t = []
       pending_s = []
       pending_d = []
+      pending_r = []
     }
     if body.length() > 0 {
       body = []
@@ -1286,6 +1296,7 @@ fn group_segments(
       Transform(spec, _line, _raw) => pending_t.push(spec)
       Sink(spec, _line, _raw) => pending_s.push(spec)
       Dialect(name, _line, _raw) => pending_d.push(name)
+      Render(decl, _line, _raw) => pending_r.push(decl)
       BlockStart(name, line, _braw) => {
         // A whole `--@block … --}` region is one atomic segment.
         let body : Array[String] = []
@@ -1316,12 +1327,14 @@ fn group_segments(
             pending_t,
             pending_s,
             first_dialect(pending_d),
+            first_render(pending_r),
           ),
         )
         pending = []
         pending_t = []
         pending_s = []
         pending_d = []
+        pending_r = []
         i = next_i
         continue
       }
@@ -1359,12 +1372,14 @@ fn group_segments(
             pending_t,
             pending_s,
             first_dialect(pending_d),
+            first_render(pending_r),
           ),
         )
         pending = []
         pending_t = []
         pending_s = []
         pending_d = []
+        pending_r = []
         i = next_i
         continue
       }
@@ -1385,6 +1400,7 @@ fn group_segments(
         pending_t,
         pending_s,
         first_dialect(pending_d),
+        first_render(pending_r),
       ),
     )
   }
