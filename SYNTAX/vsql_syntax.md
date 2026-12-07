@@ -219,7 +219,27 @@ canonical 两形态:
 
 依赖声明,与 `--@after` 同族;`--@after` 为跨文件形态。
 
-### 4.14 未知注解
+### 4.14 `--@render` — 渲染守卫
+
+```
+--@render auto          # 缺省声明, 无守卫
+--@render none          # 断言: 本段无任何渲染引用
+--@render vars=a,b      # 白名单断言: 实际渲染引用集合 == {a,b}
+```
+
+三态语义(Clip 生产对拍):
+
+- `auto`(缺省):直接通过,无守卫。
+- `none`:断言本段**无任何渲染引用**——段内存在占位符引用即 `E_RENDER_GUARD`(典型场景:纯 DDL/静态段,保证执行层绝对不碰该段)。
+- `vars=a,b`:双向白名单断言——`missing`(实际有未声明)与 `extra`(声明了未出现)均报 `E_RENDER_GUARD`,消息含双向明细。
+
+约束与要点:
+
+- 同一段重复 `--@render` → `E_RENDER_SYNTAX`;非法值 → `E_RENDER_SYNTAX`。
+- 引用集(refs)三分类:日期表达式 / 纯标识符变量 / 其它表达式;转义(`{{…}}`/`$$`)与字面量(`{N}` 数字量词、引号型字面量)**不计入** refs。
+- 与 lenient/strict **正交**:守卫只加断言,不改替换行为;`none`/`vars` 不一致时渲染被拒绝(事前拒绝,与 lint 的 `W_VAR_UNBOUND` 事后提示互补)。
+
+### 4.15 未知注解
 
 `--@x` 一律透传进段正文,解析不报错;lint 亦无告警(拼写防呆暂缺)。
 
@@ -251,6 +271,8 @@ canonical 两形态:
 | `E_PARALLEL_VAR` | error | `parallel_work_id` 引用未定义变量 |
 | `E_RUN_DIALECT` | error | `@run` 家族方言后缀不在可用集 |
 | `E_DATE_UNBOUND` | error | strict 下日期表达式无 base 日期,或 run_date* 未显式绑定 |
+| `E_RENDER_GUARD` | error | `--@render` 守卫断言失败(none 段存在引用 / vars 双向不一致) |
+| `E_RENDER_SYNTAX` | error | `--@render` 三态语法非法或同段重复声明 |
 | `E_DATE_EXPR` | error | strict 下日期表达式非法(如 w/d 越界) |
 | `W_DATE_WITHOUT_BIND` | warning | run_date* 表达式未显式 `run_date <- run_date`(执行层将拒绝) |
 | `E_BLOCK_IN_LOOP` | error | `--@block` 出现在 loop 内(禁) |

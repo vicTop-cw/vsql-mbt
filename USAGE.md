@@ -275,6 +275,17 @@ W:1 W_FULL_TABLE_SCAN statement reads a table without a partition-like predicate
 --@dialect spark | pg | sqlite | mysql | oracle   # 别名:sparksql→spark,postgres|postgresql→pg
 ```
 
+`--@render`(渲染守卫,段级)与上述三个注解同格式,三态声明:
+
+```text
+--@render auto          # 缺省,无守卫
+--@render none          # 断言本段无任何渲染引用(纯 DDL/静态段)
+--@render vars=a,b      # 白名单断言: 实际渲染引用集合 == {a,b}
+```
+
+- 守卫只加断言,不改替换行为——与 lenient/strict 正交;不一致时渲染被拒绝(`E_RENDER_GUARD`,消息含 missing/extra 双向明细)。
+- 与 lint 的 `W_VAR_UNBOUND`(事后提示)互补:render guard 是事前拒绝。
+
 - 本仓只做**识别 + 结构化 + lint**:plan.json 段级含 `transforms` / `sinks` / `dialect`,执行由 Clip runtime 负责。
 - 错误码:`E_TRANSFORM_EMPTY/PARAM/VALUE`、`E_SINK_EMPTY/UNKNOWN/MODE`、`E_DIALECT_SYNTAX/UNKNOWN/UNSUPPORTED`;lint 另有 `W_DIALECT_UNSUPPORTED` / `E_DANGLING_MODIFIER`(悬挂,error) / `W_MULTI_DIALECT`。
 - **不支持 `--@etl`**(Clip 已删除):历史文件按未知注解原样透传,不报错。
