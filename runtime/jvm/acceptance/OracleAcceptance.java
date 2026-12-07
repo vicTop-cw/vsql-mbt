@@ -13,8 +13,13 @@ class OracleAcceptance {
     props.put("password", sysPassword);
     props.put("internal_logon", "SYSDBA");
     Connection c = DriverManager.getConnection("jdbc:oracle:thin:@//localhost:1521/FREEPDB1", props);
-    // 用例1 DDL
+    // 用例1 DDL(先删旧表保证幂等)
     try (var st = c.createStatement()) {
+      try {
+        st.execute("DROP TABLE vsql_accept");
+      } catch (Exception ignored) {
+        // 首跑时表不存在
+      }
       st.execute("CREATE TABLE vsql_accept (id NUMBER(9), note VARCHAR2(64))");
     }
     // 用例2 DML
@@ -26,7 +31,6 @@ class OracleAcceptance {
     String v = JdbcExec.eval(c, "SELECT id FROM vsql_accept WHERE id = 42");
     if (!"42".equals(v)) throw new IllegalStateException("eval=" + v);
     System.out.println("eval-value=" + v);
-    c.commit();
     System.out.println("ORACLE_ACCEPTANCE_OK (3 cases: DDL/DML/eval)");
   }
 }
