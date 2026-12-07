@@ -1152,3 +1152,83 @@ test "bugfind 第五批: @save 堆叠与指令剥离" {
     }
   }
 }
+
+///|
+test "render guard: auto 缺省(变量照常渲染)" {
+  let doc = match @core.scan("--@render auto\n--@var a '1'\nSELECT ${a};\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(d) => d
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match @core.render(doc, resolve) {
+    Ok(r) => r
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  assert_eq(rendered, "SELECT '1';\n")
+}
+
+///|
+test "render guard: none + 无引用(通过)" {
+  let doc = match @core.scan("--@render none\nSELECT 1;\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(d) => d
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match @core.render(doc, resolve) {
+    Ok(r) => r
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  assert_eq(rendered, "SELECT 1;\n")
+}
+
+///|
+test "render guard: none + 有引用(E_RENDER_GUARD)" {
+  let doc = match @core.scan("--@render none\n--@var a '1'\nSELECT ${a};\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(d) => d
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  match @core.render(doc, resolve) {
+    Err(e) => assert_eq(e.code, "E_RENDER_GUARD")
+    Ok(_) => abort("expected E_RENDER_GUARD")
+  }
+}
+
+///|
+test "render guard: vars 一致(通过)" {
+  let doc = match @core.scan("--@render vars=a\n--@var a '1'\nSELECT ${a};\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(d) => d
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match @core.render(doc, resolve) {
+    Ok(r) => r
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  assert_eq(rendered, "SELECT '1';\n")
+}
+
+///|
+test "render guard: vars 双向不一致(E_RENDER_GUARD)" {
+  let doc = match @core.scan("--@render vars=a,c\n--@var a '1'\nSELECT ${a}, ${b};\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(d) => d
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  match @core.render(doc, resolve) {
+    Err(e) => {
+      assert_eq(e.code, "E_RENDER_GUARD")
+      assert_true(e.message.contains("b"))
+      assert_true(e.message.contains("c"))
+    }
+    Ok(_) => abort("expected E_RENDER_GUARD")
+  }
+}
+
+///|
+test "render guard: 同段重复 --@render(E_RENDER_SYNTAX)" {
+  match @core.scan("--@render auto\n--@render none\nSELECT 1;\n") {
+    Err(e) => assert_eq(e.code, "E_RENDER_SYNTAX")
+    Ok(_) => abort("expected E_RENDER_SYNTAX")
+  }
+}
