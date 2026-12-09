@@ -33,7 +33,7 @@ vsql template placeholders are named `${name}` and are consumed at render time i
 
 ## 4. Same template, both dialects
 
-W3: `transform_statement` is identity for both dialects (pass-through principle), so the emit outputs below are identical — the difference lives in escaping / placeholders / types above. Statement-level transforms (e.g. `INSERT OVERWRITE`) land with statement splitting.
+`transform_statement` rewrites Spark `INSERT OVERWRITE TABLE` into the PostgreSQL equivalent (DELETE + INSERT overwrite semantics), so the postgres emit below differs from spark accordingly. Escaping / placeholders / type mapping differences live above.
 
 Template:
 
@@ -55,7 +55,6 @@ SELECT id FROM ods.orders WHERE dt = '2026-11-28';
 Emit under `postgres`:
 
 ```sql
-INSERT OVERWRITE TABLE dwh.orders_daily PARTITION (dt='2026-11-28')
-SELECT id FROM ods.orders WHERE dt = '2026-11-28';
-
+DELETE FROM dwh.orders_daily WHERE dt='2026-11-28';
+INSERT INTO dwh.orders_daily SELECT id FROM ods.orders WHERE dt = '2026-11-28';
 ```
