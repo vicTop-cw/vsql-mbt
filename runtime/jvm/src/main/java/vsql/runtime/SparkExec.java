@@ -1,6 +1,8 @@
 package vsql.runtime;
 
 import java.sql.Connection;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Properties;
 
 /**
@@ -42,6 +44,22 @@ public final class SparkExec {
         // 单列取值/NULL 跳过/逗号拼接与 JdbcExec.eval 同契约。
         throw new UnsupportedOperationException(
             "SparkExec is a skeleton: deploy-side spark-sql required (W8 pending)");
+    }
+
+    /**
+     * Evaluates a parsed plan document in plan order (= execution order).
+     *
+     * <p>契约（Clip 对拍）：plan order 即执行序；每条语句经宿主 SparkSession
+     * 执行，取值语义与 {@link JdbcExec#eval(Connection, String)} 同契约
+     * （单列/NULL 跳过/limit 1000/逗号拼接）。骨架：真实执行待部署侧
+     * spark-sql。</p>
+     */
+    public static List<String> evalPlan(Object sparkSession, PlanJson.PlanDocument doc) {
+        List<String> out = new ArrayList<>();
+        for (PlanJson.Stmt s : doc.statements) {
+            out.add(eval(sparkSession, s.text));
+        }
+        return out;
     }
 
     /** Row cap aligned with the sqlite bridge / JdbcExec contract. */
