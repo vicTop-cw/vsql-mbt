@@ -13,3 +13,5 @@ out/
 *.db-shm
 *.db-wal
 server.log
+runtime/jvm/acceptance/lib/
+runtime/jvm/acceptance/build/
