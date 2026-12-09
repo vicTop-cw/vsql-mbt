@@ -9,7 +9,7 @@ import java.sql.Connection;
  */
 public class SqlServerAcceptance {
   public static void main(String[] a) throws Exception {
-    // Windows 认证(integratedSecurity): 当前用户为 SQLEXPRESS Basic 安装时的 sysadmin。
+    // Windows 认证(integratedSecurity): Basic 安装时当前用户(victo)默认 sysadmin。
     // sqljdbc_auth.dll 由 -Djava.library.path 指向 acceptance/lib。
     String url = "jdbc:sqlserver://localhost:1433;encrypt=false;databaseName=master;integratedSecurity=true;authenticationScheme=NativeAuthentication";
     Connection c = DriverManager.getConnection(url);

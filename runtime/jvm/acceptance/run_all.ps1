@@ -52,7 +52,13 @@ foreach ($dia in $dialects) {
             java -cp $cp MysqlAcceptance
         }
         "sqlserver" {
-            java -cp $cp SqlServerAcceptance 123456
+            # Windows 认证: DLL 版本名须匹配驱动版本(mssql-jdbc_auth-<ver>.x64.dll)
+            $authDll = Join-Path $lib "mssql-jdbc_auth-12.8.1.x64.dll"
+            if (!(Test-Path $authDll)) {
+                $src = Join-Path $lib "mssql-jdbc_auth-x64.dll"
+                if (Test-Path $src) { Copy-Item $src $authDll }
+            }
+            java "-Djava.library.path=$lib" -cp "$build;$lib\mssql-jdbc.jar" SqlServerAcceptance 123456
         }
         default {
             Write-Host "unknown dialect: $dia (oracle|pg|mysql|sqlserver)"
