@@ -42,9 +42,7 @@ pub fn emit_dot(deps : @analyze.DepsReport) -> String {
     }
   }
   for (id, label) in nodes {
-    sb.write_stringview(
-      "  \"" + id + "\" [label=\"" + label + "\"];\n",
-    )
+    sb.write_stringview("  \"" + id + "\" [label=\"" + label + "\"];\n")
   }
   for (a, b) in edges {
     sb.write_stringview("  \"" + a + "\" -> \"" + b + "\";\n")

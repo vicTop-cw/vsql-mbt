@@ -215,7 +215,6 @@ test "emit dot: dependency graph (W8 second format)" {
   let report = @analyze.extract_deps(rendered)
   let dot = @emit.emit_dot(report)
   assert_eq(
-    dot,
-    "digraph G {\n  rankdir=LR;\n  \"ods_orders\" [label=\"ods.orders\"];\n  \"dwd_orders_daily\" [label=\"dwd.orders_daily\"];\n  \"ods_orders\" -> \"dwd_orders_daily\";\n}\n",
+    dot, "digraph G {\n  rankdir=LR;\n  \"ods_orders\" [label=\"ods.orders\"];\n  \"dwd_orders_daily\" [label=\"dwd.orders_daily\"];\n  \"ods_orders\" -> \"dwd_orders_daily\";\n}\n",
   )
 }

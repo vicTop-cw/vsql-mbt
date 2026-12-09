@@ -621,11 +621,7 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
         match segments[segments.length() - 1] {
           Render(_, _, _) =>
             return Err(
-              VsqlError(
-                "E_RENDER_SYNTAX",
-                line_no,
-                "同一段重复 --@render",
-              ),
+              VsqlError("E_RENDER_SYNTAX", line_no, "同一段重复 --@render"),
             )
           _ => ()
         }

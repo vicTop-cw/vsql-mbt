@@ -1210,7 +1210,8 @@ test "render guard: vars 一致(通过)" {
 
 ///|
 test "render guard: vars 双向不一致(E_RENDER_GUARD)" {
-  let doc = match @core.scan("--@render vars=a,c\n--@var a '1'\nSELECT ${a}, ${b};\n") {
+  let doc = match
+    @core.scan("--@render vars=a,c\n--@var a '1'\nSELECT ${a}, ${b};\n") {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(d) => d
   }
@@ -1231,4 +1232,39 @@ test "render guard: 同段重复 --@render(E_RENDER_SYNTAX)" {
     Err(e) => assert_eq(e.code, "E_RENDER_SYNTAX")
     Ok(_) => abort("expected E_RENDER_SYNTAX")
   }
+}
+
+///|
+test "render guard: render_sites 边界语料(转义/字面量/三形态)" {
+  // 直接边界测试(render_sites 单元级, 不经渲染管线)
+  // 1. $$ 转义: "$${a}" 整段字面量, 无 refs
+  // 2. {X} 数字/引号字面量排除
+  // 3. $X 裸标识符计入
+  // 4. ${X} 计入
+  // 5. 未闭合 { 跳过
+  // 6. 去重
+  let cases : Array[(String, Bool)] = [
+    ("$${a}", false),
+    ("{'json'}", false),
+    ("{123}", false),
+    ("{a b}", false),
+    ("${a}", true),
+    ("$a", true),
+    ("{a}", true),
+    ("{a}${a}", true), // 去重后单一 a
+    ("{a}b}", true), // 第一个 } 截断: a 计入
+    ("unterminated {", false),
+    ("", false),
+  ]
+  for (text, expect_ref) in cases {
+    let refs = @core.render_sites(text)
+    if expect_ref {
+      assert_true(refs.length() >= 1)
+    } else {
+      assert_eq(refs.length(), 0)
+    }
+  }
+  // 去重断言: {a}${a} 只一个 a
+  let dedup = @core.render_sites("{a}${a}")
+  assert_eq(dedup.length(), 1)
 }

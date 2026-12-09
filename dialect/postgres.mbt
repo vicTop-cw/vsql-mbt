@@ -97,7 +97,7 @@ fn ascii_lower_pg(s : String) -> String {
 pub fn rewrite_insert_overwrite(stmt : String) -> String {
   let low = ascii_lower_pg(stmt)
   let prefix = "insert overwrite table "
-  if !(low.has_prefix(prefix)) {
+  if !low.has_prefix(prefix) {
     return stmt
   }
   let body_start = prefix.length()

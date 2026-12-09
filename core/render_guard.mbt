@@ -101,13 +101,13 @@ pub fn check_render_declaration(
     }
     let missing : Array[String] = []
     for r in refs {
-      if !(contains_str(declared, r)) {
+      if !contains_str(declared, r) {
         missing.push(r)
       }
     }
     let extra : Array[String] = []
     for d in declared {
-      if !(contains_str(refs, d)) {
+      if !contains_str(refs, d) {
         extra.push(d)
       }
     }
@@ -142,7 +142,7 @@ pub fn collect_refs(doc : Document) -> Array[String] {
     match seg {
       Raw(text, _) =>
         for r in render_sites(text) {
-          if !(contains_str(refs, r)) {
+          if !contains_str(refs, r) {
             refs.push(r)
           }
         }
@@ -157,8 +157,8 @@ pub fn collect_refs(doc : Document) -> Array[String] {
 /// 段级作用域(Clip seg.render_decl 对拍)。
 pub fn collect_refs_range(
   doc : Document,
-  start_line : Int,
-  end_line : Int,
+  start_line : Int32,
+  end_line : Int32,
 ) -> Array[String] {
   let refs : Array[String] = []
   for seg in doc.segments {
@@ -166,7 +166,7 @@ pub fn collect_refs_range(
       Raw(text, line) =>
         if line >= start_line && line <= end_line {
           for r in render_sites(text) {
-            if !(contains_str(refs, r)) {
+            if !contains_str(refs, r) {
               refs.push(r)
             }
           }
@@ -211,7 +211,7 @@ fn join_refs(refs : Array[String]) -> String {
 }
 
 ///|
-fn find_closing_brace(text : String, start : Int) -> Int {
+fn find_closing_brace(text : String, start : Int32) -> Int32 {
   let n = text.length()
   let mut i = start
   while i < n {
@@ -224,12 +224,15 @@ fn find_closing_brace(text : String, start : Int) -> Int {
 }
 
 ///|
-fn slice_text(text : String, start : Int, end : Int) -> String {
+fn slice_text(text : String, start : Int32, end : Int32) -> String {
   text[start:end].to_owned()
 }
 
 ///|
 fn is_ident_char(code : UInt16) -> Bool {
   let c = code.to_int()
-  c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57)
+  c == 95 ||
+  (c >= 65 && c <= 90) ||
+  (c >= 97 && c <= 122) ||
+  (c >= 48 && c <= 57)
 }
