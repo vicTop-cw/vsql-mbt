@@ -1268,3 +1268,40 @@ test "render guard: render_sites 边界语料(转义/字面量/三形态)" {
   let dedup = @core.render_sites("{a}${a}")
   assert_eq(dedup.length(), 1)
 }
+
+///|
+test "render guard: check_render_declaration 边界语料(vars 白名单)" {
+  // 1. auto 直接通过
+  match @core.check_render_declaration("auto", ["a"]) {
+    Ok(_) => ()
+    Err(e) => abort("auto: \{e.code}")
+  }
+  // 2. vars= 空声明 + 空 refs → Ok
+  match @core.check_render_declaration("vars=", []) {
+    Ok(_) => ()
+    Err(e) => abort("vars= empty: \{e.code}")
+  }
+  // 3. vars= 空声明 + 有 refs → Err(missing)
+  match @core.check_render_declaration("vars=", ["a"]) {
+    Err(e) => {
+      assert_eq(e.code, "E_RENDER_GUARD")
+      assert_true(e.message.contains("a"))
+    }
+    Ok(_) => abort("vars= empty + refs: expected Err")
+  }
+  // 4. vars=a,a 重复声明 + refs=[a] → Ok(重复声明允许, 非守卫职责)
+  match @core.check_render_declaration("vars=a,a", ["a"]) {
+    Ok(_) => ()
+    Err(e) => abort("vars=a,a: unexpected \{e.code}")
+  }
+  // 5. vars= 带空格 → trim 生效
+  match @core.check_render_declaration("vars= a , b ", ["a", "b"]) {
+    Ok(_) => ()
+    Err(e) => abort("vars spaced: \{e.message}")
+  }
+  // 6. 非法 decl → Err
+  match @core.check_render_declaration("foo", []) {
+    Err(e) => assert_eq(e.code, "E_RENDER_GUARD")
+    Ok(_) => abort("foo: expected Err")
+  }
+}
