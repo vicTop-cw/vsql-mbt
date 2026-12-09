@@ -83,3 +83,18 @@ test "render_dialect: no --@dialect behaves like render" {
     }
   }
 }
+
+///|
+test "render_dialect: --@render guard line dropped, body unchanged (W8)" {
+  // 守卫行在方言渲染路径与 Var/Save/Dialect 同策略: 声明行不透传。
+  match @core.scan("--@render auto\n--@dialect pg\nSELECT 1;\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      match @dialect.render_dialect(doc, resolve) {
+        Err(e) => abort("unexpected: \{e.code}")
+        Ok(s) => assert_eq(s, "SELECT 1;\n")
+      }
+    }
+  }
+}

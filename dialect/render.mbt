@@ -53,6 +53,10 @@ pub fn render_dialect(
             i = i + 1
             continue
           }
+          Render(_, _, _) => {
+            i = i + 1
+            continue
+          }
           _ => ()
         }
         // 身体段:变量替换后过当前段方言的 transform_statement。
@@ -112,6 +116,7 @@ pub fn render_dialect(
           Var(_, _, _, _) => ""
           Save(_, _, _) => ""
           Dialect(_, _, _) => ""
+          Render(_, _, _) => ""
         }
         if has_renderer {
           match select_dialect(renderer_name) {
