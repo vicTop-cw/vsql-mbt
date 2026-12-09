@@ -90,8 +90,18 @@ public final class VsqlRuntime {
             System.out.println("  seg> " + s);
         }
         if (execUrl != null && !execUrl.isEmpty()) {
-            // execution mode: run each statement through the JDBC core
-            Connection conn = JdbcExec.open("pg", execUrl);
+            // execution mode: run each statement through the JDBC core.
+            // 方言路由: 取 plan 首个非空 segment dialect(缺省 pg)。
+            String dialect = "pg";
+            PlanJson.PlanDocument pd = PlanJson.parse(text);
+            for (PlanJson.Seg sg : pd.segments) {
+                if (sg.dialect != null && !sg.dialect.isEmpty()) {
+                    dialect = sg.dialect;
+                    break;
+                }
+            }
+            System.out.println("exec dialect: " + dialect);
+            Connection conn = JdbcExec.open(dialect, execUrl);
             int n = 0;
             for (String s : stmts) {
                 String r = JdbcExec.eval(conn, s);
