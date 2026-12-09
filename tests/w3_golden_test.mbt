@@ -200,3 +200,22 @@ test "w3 golden 419 preflight warning only (gate passes)" {
 test "w3 golden 420 pg positional param passthrough" {
   run_pg_golden("420_pg_positional_param")
 }
+
+///|
+test "emit dot: dependency graph (W8 second format)" {
+  let input = read_golden3("tests/golden/402_pg_overwrite_passthrough.vsql")
+  let doc = match @core.scan(input) {
+    Err(e) => abort("scan failed: \{e.code}")
+    Ok(d) => d
+  }
+  let rendered = match @core.render(doc, resolve3) {
+    Err(e) => abort("render failed: \{e.code}")
+    Ok(r) => r
+  }
+  let report = @analyze.extract_deps(rendered)
+  let dot = @emit.emit_dot(report)
+  assert_eq(
+    dot,
+    "digraph G {\n  rankdir=LR;\n  \"ods_orders\" [label=\"ods.orders\"];\n  \"dwd_orders_daily\" [label=\"dwd.orders_daily\"];\n  \"ods_orders\" -> \"dwd_orders_daily\";\n}\n",
+  )
+}
