@@ -45,7 +45,7 @@ public final class PlanJson {
     /** The full parsed plan document. */
     public static class PlanDocument {
         public int version;
-        public String template;
+        public String template = "";
         public List<Map<String, String>> vars = new ArrayList<>();
         public List<Stmt> statements = new ArrayList<>();
         public List<Seg> segments = new ArrayList<>();
