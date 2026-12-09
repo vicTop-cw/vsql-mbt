@@ -80,6 +80,10 @@ public final class VsqlRuntime {
         for (String d : deps) {
             System.out.println("  lineage> " + d);
         }
+        System.out.println("dependency tree (plan order):");
+        for (String t : PlanStats.dependencyTree(text)) {
+            System.out.println("  └ " + t);
+        }
         java.util.List<String> segs = PlanStats.segments(text);
         System.out.println("segments: " + segs.size());
         for (String s : segs) {
