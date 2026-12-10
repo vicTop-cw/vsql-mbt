@@ -50,7 +50,7 @@
 - `Dialect` trait：`name` / `escape_ident` / `transform_statement`。
 - `SparkDialect`（默认）：反引号标识符转义、分区语法、`INSERT OVERWRITE` 透传。
 - `PostgresDialect`：双引号转义（内嵌翻倍）、`$1` 位置占位约定、spark→pg 类型映射（`pg_type`）。
-- W3 的 `transform_statement` 对两方言恒等（透传原则）；方言差异锁定在标识符转义 / 占位符约定 / 类型映射三处，`render_diff_report` 输出对照报告（golden 415 锁定）。
+- `transform_statement` 的方言差异锁定在标识符转义 / 占位符约定 / 类型映射 / 语句级改写四处（PG 侧 `INSERT OVERWRITE TABLE` → DELETE+INSERT 等价式），`render_diff_report` 输出对照报告（golden 415 锁定）。
 
 ### analyze（纯函数，双后端可测）
 
@@ -104,7 +104,7 @@ Document { segments, vars, checks, includes, saves, loops }
 
 ## 4. golden 测试体系
 
-- **golden（`tests/golden/`，80 条）**：输入 `.vsql` + 期望输出（`.sql`/`.plan.json`/`.deps.txt`/`.graph.mmd`/`.lint.txt`），**逐字节比对（除空白规范化**——`normalize_ws` 把 token 流压平后比较）。三类来源：
+- **golden（`tests/golden/`，112 条）**：输入 `.vsql` + 期望输出（`.sql`/`.plan.json`/`.deps.txt`/`.graph.mmd`/`.lint.txt`），**逐字节比对（除空白规范化**——`normalize_ws` 把 token 流压平后比较）。三类来源：
   - **emit golden**（`golden_test.mbt`）：`scan → emit_sql(Spark) → 空白规范化 == 期望 .sql`。
   - **plan golden**（`w2_golden_test.mbt`）：`build_plan → emit_plan == 期望 .plan.json`。
   - **deps / graph / lint golden**（`w2_golden_test.mbt`/`w3_golden_test.mbt`）：依赖、mermaid、lint 诊断的逐行/逐 token 比对。
@@ -123,7 +123,7 @@ Document { segments, vars, checks, includes, saves, loops }
 
 ## 6. 已知边界与后续
 
-- W3 的 `transform_statement` 对两方言恒等（透传原则）：`INSERT OVERWRITE` 等语句级改写待语句级切分落地（当前透传并在 diff 报告标注）。
+- `INSERT OVERWRITE TABLE` 的 PG 等价式改写已落地（`rewrite_insert_overwrite`：DELETE+INSERT，DIRECTORY 目标仍透传）；更细的语句级切分（分区谓词下推等）为后续。
 - 依赖反演为**表级**（`from/join/insert/create`），列级血缘未做（PLAN P2）。
 - MCP 现仅 stdio 传输，HTTP/SSE 未实现。
 - 方言仅 Spark/PostgreSQL；Trino/DuckDB 等按 trait 可扩展。

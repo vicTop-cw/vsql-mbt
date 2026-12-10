@@ -216,7 +216,7 @@ cd playground && ./build.sh   # = moon build --target js + 拷贝 bundle
 
 ## 结尾（5:00）
 
-- 一句收口 + `moon test --target js --target native`（双后端全绿，80 条 golden）作为可信度背书。
+- 一句收口 + `moon test --target js --target native`（双后端全绿，112 条 golden）作为可信度背书。
 - 落版：仓库地址、Apache-2.0、"零执行 · 零数据库连接 · 示例全部脱敏"。
 
 ---

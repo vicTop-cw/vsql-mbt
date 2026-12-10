@@ -27,7 +27,7 @@ runtime 矩阵（同一 plan 契约）：**jvm-runtime**（Spark SQL，jar 内�
 ## 快速开始（quickstart）
 
 ```sh
-moon test --target js --target native   # 双后端全量测试（含 golden 80 条）
+moon test --target js --target native   # 双后端全量测试（含 golden 112 条）
 moon build --target js                  # 构建 JS CLI
 node _build/js/debug/build/adapters/cli/cli.js emit-sql examples/daily_etl.vsql
 ```
@@ -72,7 +72,7 @@ node _build/js/debug/build/adapters/cli/cli.js dialect   examples/daily_etl.vsql
 | Spark SQL | 默认 | 反引号 | `PARTITION (k='v')` | 支持（透传） | `${name}` 渲染期替换 |
 | PostgreSQL | W3 可插拔实现 | 双引号（内嵌翻倍） | 透传 | 无 → 透传并标注 | 位置参数 `$1…`（文档化差异） |
 
-W3 的 `transform_statement` 对两方言均为恒等（透传原则），差异锁定在**标识符转义 / 占位符约定 / 类型映射**三处，由 `dialect-diff` 子命令输出对照报告（golden 415 锁定）。新增方言只需实现 `Dialect` trait，不动 core。
+`transform_statement` 的方言差异锁定在**标识符转义 / 占位符约定 / 类型映射 / 语句级改写**四处（PG 侧 `INSERT OVERWRITE TABLE` → DELETE+INSERT 等价式），由 `dialect-diff` 子命令输出对照报告（golden 415 锁定）。新增方言只需实现 `Dialect` trait，不动 core。
 
 ## 架构一页图
 
@@ -109,7 +109,7 @@ graph TD
 | `adapters/playground/` | 浏览器 JS API（JS-only 包，`supported_targets = "js"`） |
 | `playground/` | 静态单页（粘贴 `.vsql` → Spark/PG 对照 + lint） |
 | `examples/` | 脱敏模板 |
-| `tests/golden/` | golden 80 条（`.vsql` + 期望输出） |
+| `tests/golden/` | golden 112 条（`.vsql` + 期望输出） |
 | `docs/` | 架构说明 / 演示脚本 |
 
 依赖方向单向：`core` 不 import `cli` / `mcp`，方言实现只依赖 trait 与 core 类型；详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。

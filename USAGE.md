@@ -205,7 +205,7 @@ vsql dialect <template.vsql> --dialect postgres [-o out.sql]
 ```
 
 - 与 `emit-sql` 相同管线，但用 `--dialect` 选择目标方言（`spark` 默认 / `postgres`）。
-- W3 的 `transform_statement` 对两方言恒等（透传原则）；方言差异锁定在标识符转义 / 占位符约定 / 类型映射，见 `dialect-diff`。
+- 方言差异锁定在标识符转义 / 占位符约定 / 类型映射 / 语句级改写（PG 侧 `INSERT OVERWRITE TABLE` → DELETE+INSERT），见 `dialect-diff`。
 
 ---
 
