@@ -38,18 +38,23 @@ def decompress_blob(b64: str) -> str:
     return decompress(b64)["src"]
 
 
-def build_temp_project(mbt_src: str, workdir: str) -> str:
+def build_temp_project(mbt_src: str, workdir: str, dependencies: str = "") -> str:
     """建临时 MoonBit 项目(moon.mod + src/main/{moon.pkg,main.mbt}), 返回项目根.
 
     场景4 实战固化的三语法约束:
     - moon.pkg 须 `pkgtype(kind: "executable")`(main 函数仅允许在 executable 包)
     - 源码 by 任务方提供(须 `fn main {` 无参语法 + `..<` 排除 range)
+    R8: dependencies 参数(moon.mod import 块文本, 空=无依赖)——
+    任务代码 import 外部库时编译不再失败(Cannot find import)。
     """
     proj = os.path.join(workdir, "proj")
     os.makedirs(os.path.join(proj, "src", "main"), exist_ok=True)
-    # moon.mod(最小可用)
+    # moon.mod(R8: 消费 dependencies 元数据写 import 块)
+    mod_content = 'name = "user/task"\nversion = "0.1.0"\n'
+    if dependencies.strip():
+        mod_content += dependencies.strip() + "\n"
     with io.open(os.path.join(proj, "moon.mod"), "w", encoding="utf-8", newline="\n") as f:
-        f.write('name = "user/task"\nversion = "0.1.0"\n')
+        f.write(mod_content)
     # moon.pkg(executable 包声明——main 函数必需)
     with io.open(os.path.join(proj, "src", "main", "moon.pkg"), "w", encoding="utf-8", newline="\n") as f:
         f.write('pkgtype(kind: "executable")\n')
@@ -181,7 +186,9 @@ def process_pending(conn, task_id=None):
                 # R6 骨架: vsql 任务走主项目编译链(emit-sql/plan)——待子项目孵化落地
                 status, output = "failed", "vsql task_type not yet implemented (subproject incubation pending)", "not_implemented", None, None
             else:
-                proj = build_temp_project(src, workdir)
+                # R8: dependencies 元数据消费(moon.mod import 块, 空=无依赖)
+                deps = _meta.get("dependencies", "")
+                proj = build_temp_project(src, workdir, dependencies=deps)
                 status, output, error_code, exit_code, duration_ms = compile_and_run(proj, target=target)
             # R7: 结构化回写(status/result/error_code/exit_code/duration_ms)
             cur.execute(

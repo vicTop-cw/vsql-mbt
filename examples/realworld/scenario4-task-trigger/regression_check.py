@@ -132,6 +132,35 @@ def bug9_structured_result():
           and "duration_ms INT" in sqlsrc and "retry_count INT" in sqlsrc)
 
 
+def bug10_dependencies():
+    """R8: codec v2 dependencies 元数据 + 临时项目 moon.mod import 块写入。"""
+    from codec import compress, decompress
+    import tempfile
+    # codec: dependencies 默认空 + 显式往返
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".mbt", delete=False, encoding="utf-8") as f:
+        f.write('fn main {\n  println("d")\n}\n')
+        src = f.name
+    m0 = decompress(compress(src))
+    m1 = decompress(compress(src, dependencies='import {\n  "moonbitlang/x/fs" @xfs,\n}'))
+    check("Bug10a codec dependencies metadata (empty default + explicit roundtrip)",
+          m0.get("dependencies") == "" and "moonbitlang/x" in m1.get("dependencies", ""))
+    # build_temp_project: dependencies 写入 moon.mod import 块
+    from run_task_executor import build_temp_project
+    wd = tempfile.mkdtemp(prefix="r8-reg-")
+    proj = build_temp_project('fn main {\n  println("d")\n}\n', wd,
+                dependencies='import {\n  "moonbitlang/x/fs" @xfs,\n}')
+    mod = io.open(os.path.join(proj, "moon.mod"), encoding="utf-8").read()
+    check("Bug10b temp project moon.mod has import block", "moonbitlang/x" in mod)
+    import shutil
+    shutil.rmtree(wd, ignore_errors=True)
+    os.unlink(src)
+    # 执行器: dependencies 元数据消费
+    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "run_task_executor.py"), encoding="utf-8").read()
+    check("Bug10c executor consumes dependencies metadata",
+          '_meta.get("dependencies"' in esrc and "build_temp_project(src, workdir, dependencies=deps)" in esrc)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -192,6 +221,7 @@ def main():
     bug7_target_routing()
     bug8_task_type_dispatch()
     bug9_structured_result()
+    bug10_dependencies()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
