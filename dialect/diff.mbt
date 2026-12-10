@@ -9,8 +9,9 @@
 // - parameter placeholder conventions (vsql named `${name}` is consumed at
 //   render time in both; native conventions differ)
 // - Spark SQL -> PostgreSQL type mapping rows (via `@dialect.postgres`)
-// - the same template emitted under both dialects (W3 transform is identity
-//   on both, so the emit outputs are identical; the report locks that in)
+// - the same template emitted under both dialects (postgres rewrites
+//   `INSERT OVERWRITE TABLE` via `rewrite_insert_overwrite`; the report locks
+//   the divergent output in)
 //
 // Pure rendering: no IO, no execution.
 

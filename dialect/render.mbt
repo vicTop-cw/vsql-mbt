@@ -9,10 +9,9 @@
 /// verbatim pass-through — lint flags them as `W_DIALECT_UNSUPPORTED`.
 /// Without any `--@dialect` the behavior matches `@core.render()`.
 ///
-/// Both shipped renderers are identity for now — statement-level
-/// transforms land with W2 statement splitting. Unlike `render()`, a
-/// body part goes through the selected renderer, so future dialect
-/// transforms apply per segment automatically.
+/// Both shipped renderers handle statement-level transforms per segment
+/// (`--@dialect` wiring). Unlike `render()`, a body part goes through the
+/// selected renderer, so dialect transforms apply per segment automatically.
 pub fn render_dialect(
   doc : @core.Document,
   resolve_fragment : (String) -> Result[String, String],

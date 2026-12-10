@@ -16,9 +16,9 @@
 //   the catalog API).
 // - Type mapping: Spark SQL -> PostgreSQL logical type mapping via
 //   `pg_type`; unmapped types pass through unchanged.
-// - Spark-specific statements (e.g. `INSERT OVERWRITE`) pass through
-//   unchanged: PostgresDialect.transform_statement is identity. Full
-//   statement-level transforms land with statement splitting, not in W3.
+// - Spark-specific statements: `INSERT OVERWRITE TABLE` is rewritten to the
+//   PostgreSQL equivalent (DELETE + INSERT, see `rewrite_insert_overwrite`).
+//   Other Spark statements pass through unchanged.
 
 ///|
 /// PostgreSQL dialect.
