@@ -1,0 +1,27 @@
+-- 场景3: 抽象性架构(下层再渲染持续补充)
+-- 方向: 建立抽象性架构(占位符/变量未绑定), 待下层(执行器/调度器)
+--        再次渲染时持续补充具体值。
+--
+-- 抽象约定:
+--   编译期 lenient 渲染: 未绑定占位符原样透传(不报错), 产出"半成品" SQL。
+--   下层渲染: 执行器注入具体值(如 ${env}, ${schema}, ${batch_id})后二次渲染。
+--   持续补充: 每层只填自己知道的值, 未知的留给下层——分层渲染, 逐级落地。
+--
+-- 本模板演示: 编译期产出含未绑定占位符的 SQL, 下层渲染时逐个补充。
+
+--@var schema dwd
+--@check rows_loaded > 0
+--@save out/scenario3_abstract_layer.sql
+
+-- 抽象层: schema 已绑定(dwd), env/batch_id 未绑定(留给下层)
+INSERT OVERWRITE TABLE ${schema}.${env}_events PARTITION (batch_id='${batch_id}')
+SELECT event_id, user_id, event_type, event_time
+FROM ${schema}.events_stg
+WHERE dt = '${biz_date}'
+
+-- 抽象层: 汇总模板(env/biz_date 未绑定)
+INSERT OVERWRITE TABLE ${schema}.${env}_summary PARTITION (batch_id='${batch_id}')
+SELECT user_id, COUNT(*) AS event_count
+FROM ${schema}.${env}_events
+WHERE batch_id = '${batch_id}'
+GROUP BY user_id

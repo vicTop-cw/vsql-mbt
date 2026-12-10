@@ -25,3 +25,7 @@ runtime/jvm/spark-warehouse/
 runtime/jvm/derby.log
 examples/realworld/**/plan.json
 examples/realworld/**/out/
+examples/realworld/**/spark_*.txt
+examples/realworld/**/metastore_db/
+examples/realworld/**/spark-warehouse/
+examples/realworld/**/derby.log
