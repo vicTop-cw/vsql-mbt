@@ -185,6 +185,26 @@ def bug11_vsql_landed():
     os.unlink(src)
 
 
+def bug12_concurrency_safety():
+    """R10: 执行侧并发安全——进程组隔离/孤儿回收/workdir 强清/泄漏清扫。"""
+    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "run_task_executor.py"), encoding="utf-8").read()
+    # 1. _run_isolated 存在(进程组隔离 helper)
+    check("Bug12a _run_isolated process-group helper",
+          "def _run_isolated" in esrc and "start_new_session" in esrc
+          and "CREATE_NEW_PROCESS_GROUP" in esrc)
+    # 2. 所有 subprocess.run 已接线 _run_isolated(无裸 subprocess.run 残留)
+    import re
+    bare_runs = re.findall(r'subprocess\.run\(', esrc)
+    # _run_isolated 内部有一处 subprocess.run(合法), 其它调用点应全走 _run_isolated
+    check("Bug12b all subprocess.run wired to _run_isolated",
+          len(bare_runs) <= 1 and esrc.count("_run_isolated([") >= 4)
+    # 3. _rmtree_force + _sweep_stale_workdirs 存在
+    check("Bug12c workdir force-clean + stale sweep",
+          "def _rmtree_force" in esrc and "def _sweep_stale_workdirs" in esrc
+          and "_rmtree_force(workdir)" in esrc and "_sweep_stale_workdirs(" in esrc)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -247,6 +267,7 @@ def main():
     bug9_structured_result()
     bug10_dependencies()
     bug11_vsql_landed()
+    bug12_concurrency_safety()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

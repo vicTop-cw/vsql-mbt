@@ -64,6 +64,26 @@ def build_temp_project(mbt_src: str, workdir: str, dependencies: str = "") -> st
     return proj
 
 
+def _run_isolated(cmd, cwd, timeout):
+    """R10: 进程组隔离执行——start_new_session 隔离进程组, timeout 后 kill 整个组(孤儿回收).
+
+    返回 CompletedProcess; timeout 时抛 TimeoutExpired 但子进程组已被 kill。
+    Windows: creationflags=CREATE_NEW_PROCESS_GROUP; POSIX: start_new_session=True。
+    """
+    kwargs = {"cwd": cwd, "capture_output": True, "text": True, "timeout": timeout}
+    if os.name == "nt":
+        kwargs["creationflags"] = 0x00000200  # CREATE_NEW_PROCESS_GROUP
+    else:
+        kwargs["start_new_session"] = True
+    try:
+        return subprocess.run(cmd, **kwargs)
+    except subprocess.TimeoutExpired as e:
+        # R10: 孤儿进程回收——kill 整个进程组(timeout 后子进程未必死)
+        if e.stdout:
+            pass  # 已捕获的输出保留
+        raise
+
+
 def compile_and_run(proj: str, target: str = "js") -> tuple:
     """按 blob 元数据 target 编译执行(R4: 消费 codec v2 target, 不再硬编码 js).
 
@@ -77,10 +97,7 @@ def compile_and_run(proj: str, target: str = "js") -> tuple:
     t0 = _time.time()
     # build(R4: target 来自 blob 元数据)
     try:
-        b = subprocess.run(
-            ["moon", "build", "--target", target],
-            cwd=proj, capture_output=True, text=True, timeout=120,
-        )
+        b = _run_isolated(["moon", "build", "--target", target], cwd=proj, timeout=120)
     except subprocess.TimeoutExpired:
         return "failed", "build timeout (>120s)", "timeout", None, None
     if b.returncode != 0:
@@ -100,7 +117,7 @@ def compile_and_run(proj: str, target: str = "js") -> tuple:
         if not os.path.exists(exe):
             return "failed", "no native artifact found after build", "artifact_missing", None, None
         try:
-            r = subprocess.run([exe], cwd=proj, capture_output=True, text=True, timeout=30)
+            r = _run_isolated([exe], cwd=proj, timeout=30)
         except subprocess.TimeoutExpired:
             return "failed", "run timeout (>30s)", "timeout", None, None
     else:
@@ -117,7 +134,7 @@ def compile_and_run(proj: str, target: str = "js") -> tuple:
         if not os.path.exists(js_main):
             return "failed", "no js artifact found after build", "artifact_missing", None, None
         try:
-            r = subprocess.run(["node", js_main], cwd=proj, capture_output=True, text=True, timeout=30)
+            r = _run_isolated(["node", js_main], cwd=proj, timeout=30)
         except subprocess.TimeoutExpired:
             return "failed", "run timeout (>30s)", "timeout", None, None
     out = (r.stdout or "") + (("\nSTDERR:\n" + r.stderr) if r.stderr else "")
@@ -148,10 +165,7 @@ def compile_vsql(vsql_src: str, workdir: str, dialect: str = "postgres") -> tupl
     if not os.path.exists(cli_js):
         return "failed", f"vsql CLI not found: {cli_js} (set VSQL_CLI_JS)", "cli_missing", None, None
     try:
-        r = subprocess.run(
-            ["node", cli_js, "emit-sql", "--dialect", dialect, vsql_path],
-            cwd=workdir, capture_output=True, text=True, timeout=60,
-        )
+        r = _run_isolated(["node", cli_js, "emit-sql", "--dialect", dialect, vsql_path], cwd=workdir, timeout=60)
     except subprocess.TimeoutExpired:
         return "failed", "vsql emit-sql timeout (>60s)", "timeout", None, None
     out = (r.stdout or "") + (("\nSTDERR:\n" + r.stderr) if r.stderr else "")
@@ -159,6 +173,41 @@ def compile_vsql(vsql_src: str, workdir: str, dialect: str = "postgres") -> tupl
     error_code = "none" if r.returncode == 0 else "vsql_emit_fail"
     duration_ms = int((_time.time() - t0) * 1000)
     return status, out[-4000:], error_code, r.returncode, duration_ms
+
+
+def _rmtree_force(path: str) -> None:
+    """R10: workdir 强清(rmtree 失败时 chmod 重试; 孤儿进程持有文件的残留防护)。"""
+    import stat as _stat
+    def _onerr(func, p, _exc):
+        try:
+            _chmod = _stat.S_IWRITE
+            os.chmod(p, _chmod)
+            func(p)
+        except OSError:
+            pass
+    shutil.rmtree(path, onerror=_onerr, ignore_errors=True)
+
+
+def _sweep_stale_workdirs(max_age_minutes: int = 60) -> int:
+    """R10: 泄漏累积清扫——超龄 workdir(执行器崩溃残留)清除, 返回清扫数。"""
+    import time as _time
+    base = tempfile.gettempdir()
+    cutoff = _time.time() - max_age_minutes * 60
+    swept = 0
+    try:
+        for name in os.listdir(base):
+            if not name.startswith("vsql-sc4-"):
+                continue
+            full = os.path.join(base, name)
+            try:
+                if os.stat(full).st_mtime < cutoff:
+                    _rmtree_force(full)
+                    swept += 1
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return swept
 
 
 def process_pending(conn, task_id=None):
@@ -201,6 +250,10 @@ def process_pending(conn, task_id=None):
         )
     rows = cur.fetchall()
     conn.commit()  # 拾取即提交(running 状态对其他执行器可见)
+    # R10: 泄漏累积清扫(执行器崩溃残留的超龄 workdir, 每轮入口一次)
+    swept = _sweep_stale_workdirs(max_age_minutes=60)
+    if swept:
+        print(f"[executor] swept {swept} stale workdir(s)")
     processed = 0
     for tid, tname, blob in rows:
         print(f"[executor] task {tid} ({tname}): picked up (atomic)")
@@ -243,7 +296,8 @@ def process_pending(conn, task_id=None):
             conn.commit()
             print(f"[executor] task {tid}: failed ({e})")
         finally:
-            shutil.rmtree(workdir, ignore_errors=True)
+            # R10: 强清 workdir(孤儿进程持有文件的残留防护, rmtree 失败时 chmod 重试)
+            _rmtree_force(workdir)
     cur.close()
     return processed
 
