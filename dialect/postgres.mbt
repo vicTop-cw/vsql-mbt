@@ -70,21 +70,6 @@ pub impl Dialect for PostgresDialect with fn transform_statement(
 }
 
 ///|
-/// Case-insensitive ASCII lowercase (statement-keyword scanning only).
-fn ascii_lower_pg(s : String) -> String {
-  let sb = StringBuilder()
-  for i in 0..<s.length() {
-    let code = s[i].to_int()
-    if code >= 65 && code <= 90 {
-      sb.write_char((code + 32).to_char().unwrap())
-    } else {
-      sb.write_char(code.to_char().unwrap())
-    }
-  }
-  sb.to_string()
-}
-
-///|
 /// Rewrites Spark `INSERT OVERWRITE TABLE <table> [PARTITION (col = val)]`
 /// into the PostgreSQL equivalent: `DELETE FROM <table> [WHERE col = val]`
 /// followed by `INSERT INTO <table> ...` (the remainder, verbatim).
@@ -95,7 +80,7 @@ fn ascii_lower_pg(s : String) -> String {
 ///   statement pass through unchanged (identity) — PostgreSQL has no
 ///   equivalent for a filesystem write.
 pub fn rewrite_insert_overwrite(stmt : String) -> String {
-  let low = ascii_lower_pg(stmt)
+  let low = stmt.to_lower()
   let prefix = "insert overwrite table "
   if !low.has_prefix(prefix) {
     return stmt
