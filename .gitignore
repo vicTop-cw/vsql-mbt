@@ -15,3 +15,11 @@ out/
 server.log
 runtime/jvm/acceptance/lib/
 runtime/jvm/acceptance/build/
+
+# Spark 测试残留(打包污染防护)
+metastore_db/
+spark-warehouse/
+derby.log
+runtime/jvm/metastore_db/
+runtime/jvm/spark-warehouse/
+runtime/jvm/derby.log
