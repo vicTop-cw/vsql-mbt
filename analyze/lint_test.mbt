@@ -275,3 +275,55 @@ test "lint: loop 变量不触发 W_DATE_WITHOUT_BIND (bugfind 第三批)" {
     }
   }
 }
+
+///|
+test "lint reports unbound bare $X and {X} forms (三形态对拍)" {
+  // $X 裸标识符形态
+  match @core.scan("--@var a 1\nSELECT $nope;\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "SELECT $nope;\n")
+      assert_eq(r.errors, 0)
+      let mut found = false
+      for f in r.findings {
+        if f.code == "W_VAR_UNBOUND" && f.message.contains("nope") {
+          found = true
+        }
+      }
+      assert_true(found)
+    }
+  }
+  // {X} 裸花括号形态
+  match @core.scan("--@var a 1\nSELECT {nope};\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "SELECT {nope};\n")
+      assert_eq(r.errors, 0)
+      let mut found = false
+      for f in r.findings {
+        if f.code == "W_VAR_UNBOUND" && f.message.contains("nope") {
+          found = true
+        }
+      }
+      assert_true(found)
+    }
+  }
+}
+
+///|
+test "lint no duplicate extraction for ${X} form" {
+  // ${nope} 只提取一次(单遍扫描无重复)
+  match @core.scan("--@var a 1\nSELECT '${nope}';\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "SELECT '${nope}';\n")
+      let mut count = 0
+      for f in r.findings {
+        if f.code == "W_VAR_UNBOUND" && f.message.contains("nope") {
+          count = count + 1
+        }
+      }
+      assert_eq(count, 1)
+    }
+  }
+}

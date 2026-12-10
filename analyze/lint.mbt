@@ -380,26 +380,102 @@ pub fn render_lint_text(r : LintReport) -> String {
 /// All `${name}` identifiers referenced in `text` (undefined or defined).
 fn each_subst_ref(text : String) -> Array[String] {
   let out : Array[String] = []
-  let mut rest : StringView = text
-  while true {
-    match rest.find("${") {
-      None => break
-      Some(p) => {
-        let after = rest[p + 2:]
-        match after.find("}") {
-          None => break
-          Some(j) => {
-            let name = after[0:j].to_owned()
-            // 日期表达式(run_date-1 等)不是标识符,也必须提上来,
-            // 否则 W_DATE_WITHOUT_BIND 永远不会触发。
-            out.push(name)
-            rest = after[j + 1:]
-          }
-        }
+  let n = text.length()
+  let mut i = 0
+  while i < n {
+    let c = text[i].to_int()
+    if c == 0x24 {
+      // $ 形态
+      if i + 1 >= n {
+        i = i + 1
+        continue
       }
+      let c1 = text[i + 1].to_int()
+      if c1 == 0x24 {
+        // $$ 转义: 吞 2 字符
+        i = i + 2
+        continue
+      }
+      if c1 == 0x7B {
+        // ${...} 形态: 提取 name, 吞整段
+        let mut j = i + 2
+        while j < n && text[j].to_int() != 0x7D {
+          j = j + 1
+        }
+        if j >= n {
+          // 未闭合: 吞剩余
+          i = n
+          continue
+        }
+        let name = slice_str(text, i + 2, j)
+        // 日期表达式(run_date-1 等)不是标识符,也必须提上来,
+        // 否则 W_DATE_WITHOUT_BIND 永远不会触发。
+        out.push(name)
+        i = j + 1
+        continue
+      }
+      // $X 裸标识符形态
+      let mut j = i + 1
+      while j < n && is_ident_code(text[j].to_int()) {
+        j = j + 1
+      }
+      if j > i + 1 {
+        out.push(slice_str(text, i + 1, j))
+        i = j
+        continue
+      }
+      // $ 后非标识符(如 $, 或标点): 吞 1 字符
+      i = i + 1
+      continue
     }
+    if c == 0x7B {
+      // { 形态
+      if i + 1 >= n {
+        i = i + 1
+        continue
+      }
+      let c1 = text[i + 1].to_int()
+      if c1 == 0x7B {
+        // {{ 转义: 吞 2 字符
+        i = i + 2
+        continue
+      }
+      // {X} 形态: 找 }
+      let mut j = i + 1
+      while j < n && text[j].to_int() != 0x7D {
+        j = j + 1
+      }
+      if j >= n {
+        // 未闭合: 吞剩余
+        i = n
+        continue
+      }
+      let name = slice_str(text, i + 1, j).trim().to_owned()
+      // 只提取标识符形态的 {X}(数字/引号字面量不算)
+      if @core.is_ident(name) {
+        out.push(name)
+      }
+      i = j + 1
+      continue
+    }
+    i = i + 1
   }
   out
+}
+
+///|
+/// ASCII identifier char code check (single-pass scan helper).
+fn is_ident_code(code : Int32) -> Bool {
+  (code >= 0x41 && code <= 0x5A) ||
+  (code >= 0x61 && code <= 0x7A) ||
+  (code >= 0x30 && code <= 0x39) ||
+  code == 0x5F
+}
+
+///|
+/// Slice a StringView range to owned String (index-based).
+fn slice_str(sv : String, start : Int32, end : Int32) -> String {
+  sv[start:end].to_owned()
 }
 
 ///|
