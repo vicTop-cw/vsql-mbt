@@ -1,6 +1,12 @@
 -- 场景2 WSL Spark 跑批脚本(验证"启动即可运行")
 -- 输入: scenario2 渲染后 SQL(--date 20261210 渲染, run_date 引用绑定输出基准日)
--- 流程: 建源表/目标表 → 插源数据 → 跑渲染 SQL → 验证产出
+-- 流程: 建库 → 建源表/目标表 → 插源数据 → 跑渲染 SQL → 验证产出
+
+-- 建库(ods/dwd/dws/dwh 数仓分层, 实战暴露: 库未建致 TABLE_OR_VIEW_NOT_FOUND)
+CREATE DATABASE IF NOT EXISTS ods;
+CREATE DATABASE IF NOT EXISTS dwd;
+CREATE DATABASE IF NOT EXISTS dws;
+CREATE DATABASE IF NOT EXISTS dwh;
 
 -- 源表(ods.orders_stg, 模拟上游落地)
 CREATE TABLE IF NOT EXISTS ods.orders_stg (order_id INT, customer_id INT, total_amount DECIMAL(18,4), dt STRING);
