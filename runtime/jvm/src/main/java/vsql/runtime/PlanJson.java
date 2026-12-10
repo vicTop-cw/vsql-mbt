@@ -49,6 +49,13 @@ public final class PlanJson {
         public List<Map<String, String>> vars = new ArrayList<>();
         public List<Stmt> statements = new ArrayList<>();
         public List<Seg> segments = new ArrayList<>();
+        public List<Save> saves = new ArrayList<>();
+    }
+
+    /** One {@code --@save <path>} target ({@code saves[]} entry). */
+    public static class Save {
+        public String path;
+        public int line;
     }
 
     /** Parses raw plan.json text into the typed document. */
@@ -106,6 +113,16 @@ public final class PlanJson {
                 strList(m.get("transforms"), seg.transforms);
                 strList(m.get("sinks"), seg.sinks);
                 d.segments.add(seg);
+            }
+        }
+        Object saves = root.get("saves");
+        if (saves instanceof List) {
+            for (Object sv : (List<Object>) saves) {
+                Map<String, Object> m = (Map<String, Object>) sv;
+                Save save = new Save();
+                save.path = str(m.get("path"));
+                save.line = intOf(m.get("line"));
+                d.saves.add(save);
             }
         }
         return d;

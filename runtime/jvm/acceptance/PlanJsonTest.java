@@ -62,6 +62,16 @@ public class PlanJsonTest {
     check(d4.vars.isEmpty() && d4.statements.isEmpty() && d4.segments.isEmpty(),
         "empty arrays");
 
+    // 5. saves 解析
+    String withSave = "{\"version\":1,\"saves\":[{\"path\":\"out.sql\",\"line\":5}]}";
+    PlanJson.PlanDocument d5 = PlanJson.parse(withSave);
+    check(d5.saves.size() == 1, "saves count");
+    check("out.sql".equals(d5.saves.get(0).path), "save path");
+    check(d5.saves.get(0).line == 5, "save line");
+    // 6. saves 缺失 -> 空
+    PlanJson.PlanDocument d6 = PlanJson.parse("{\"version\":1}");
+    check(d6.saves.isEmpty(), "missing saves -> []");
+
     System.out.println("PlanJsonTest: pass=" + pass + " fail=" + fail);
     System.exit(fail == 0 ? 0 : 1);
   }
