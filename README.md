@@ -5,7 +5,7 @@
 - **不做执行器、不连数据库服务**：零连接、零私有数据进仓；执行与编排交给下游 runtime 矩阵（jvm-runtime / pg-runtime / oracle-runtime / mysql-runtime）。**唯一内置执行例外：sqlite**（嵌入式库，native FFI / js sql.js，编译+执行一体）。
 - **core 零第三方依赖**：`js` 与 `native` 双后端可编（另兼容 wasm / wasm-gc）；对外交付 JS CLI、浏览器 playground 与 MCP server，对内作为 fist-mbt 的包级依赖。
 - **透传原则**：未识别语句原样输出并打 `pass_through` 标记——宁可少解析，不可阻断真实工作流。
-- **示例全部脱敏**；许可证 Apache-2.0；`v0.1.0` 已发布 [mooncakes](https://mooncakes.io/packages/vicTop-cw/vsql-mbt)。
+- **示例全部脱敏**；许可证 Apache-2.0；仓库 GitHub：`vicTop-cw/vsql-mbt`（mooncakes 发布见 releases）。
 
 ## 命名：vsql 的 v = virtual（虚拟）
 
@@ -119,9 +119,10 @@ graph TD
 - [x] W1：注解扫描器 + Spark emit-sql + CLI
 - [x] W2：plan IR + 依赖反演 + lint v0 + mermaid
 - [x] W3：PostgresDialect + 方言差异 + MCP server + fist-mbt preflight spike
-- [x] W4：README / USAGE / 架构说明 / 演示脚本 + 浏览器 playground（W4 发布项 v0.1.0 已提前完成）
-- [x] W7–W8：`run` 子命令内嵌 sqlite 真执行（FFI + vendored amalgamation 3.45.1）、jvm-runtime 消费方（`runtime/jvm/`）、musl 静态构建 CI（`.github/workflows/musl-static.yml`）、JDBC 四方言真跑验收（pg/mysql/oracle/sqlserver 各 3 用例，验收程序见 `runtime/jvm/acceptance/`）
-- [ ] 后续：dot 输出、语句级方言改写（INSERT OVERWRITE → PG 等价式）、MCP HTTP/SSE 传输层、musl CLI jar 内嵌打包、SparkExec 真实执行（骨架已落）
+- [x] W4：README / USAGE / 架构说明 / 演示脚本 + 浏览器 playground
+- [x] W7–W8：`run` 子命令内嵌 sqlite 真执行（FFI + vendored amalgamation 3.45.1）、jvm-runtime 消费方（`runtime/jvm/`）、musl 静态构建 CI（`.github/workflows/musl-static.yml`）、JDBC 五方言真跑验收（pg/mysql/oracle/sqlserver/spark 各 3 用例，验收程序见 `runtime/jvm/acceptance/`）
+- [x] dot 输出（依赖图第二格式，`emit/dot.mbt`）、语句级方言改写（INSERT OVERWRITE → PG 等价式，`dialect/postgres.mbt`）、SparkExec 真实执行（spark-sql CLI 子进程，WSL Spark 3.5.1 真跑 3 用例通过）
+- [ ] 后续：MCP HTTP/SSE 传输层、musl CLI jar 内嵌打包
 
 ## 许可
 

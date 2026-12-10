@@ -1,10 +1,10 @@
 name = "vicTop-cw/vsql-mbt"
 
-version = "0.1.1"
+version = "0.1.0"
 
 readme = "README.md"
 
-repository = ""
+repository = "https://github.com/vicTop-cw/vsql-mbt"
 
 license = "Apache-2.0"
 
