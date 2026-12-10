@@ -127,6 +127,40 @@ def compile_and_run(proj: str, target: str = "js") -> tuple:
     return status, out[-4000:], error_code, r.returncode, duration_ms
 
 
+def compile_vsql(vsql_src: str, workdir: str, dialect: str = "postgres") -> tuple:
+    """R9: vsql 任务走主项目编译链(写临时 .vsql → CLI emit-sql → 回写 SQL).
+
+    - 写临时 .vsql 文件(源码即注解 SQL 文本)
+    - 调 vsql CLI emit-sql(主项目编译产物, node 运行)
+    - 返回 (status, output, error_code, exit_code, duration_ms) 五元组(R7 契约)
+    """
+    import time as _time
+    t0 = _time.time()
+    vsql_path = os.path.join(workdir, "task.vsql")
+    with io.open(vsql_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(vsql_src)
+    # CLI 产物路径(vsql-mbt 主项目 js 构建产物; 环境变量可覆盖)
+    cli_js = os.environ.get("VSQL_CLI_JS", "")
+    if not cli_js:
+        # 默认: 仓库根 _build/js/debug/build/adapters/cli/cli.js
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+        cli_js = os.path.join(repo_root, "_build", "js", "debug", "build", "adapters", "cli", "cli.js")
+    if not os.path.exists(cli_js):
+        return "failed", f"vsql CLI not found: {cli_js} (set VSQL_CLI_JS)", "cli_missing", None, None
+    try:
+        r = subprocess.run(
+            ["node", cli_js, "emit-sql", "--dialect", dialect, vsql_path],
+            cwd=workdir, capture_output=True, text=True, timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        return "failed", "vsql emit-sql timeout (>60s)", "timeout", None, None
+    out = (r.stdout or "") + (("\nSTDERR:\n" + r.stderr) if r.stderr else "")
+    status = "done" if r.returncode == 0 else "failed"
+    error_code = "none" if r.returncode == 0 else "vsql_emit_fail"
+    duration_ms = int((_time.time() - t0) * 1000)
+    return status, out[-4000:], error_code, r.returncode, duration_ms
+
+
 def process_pending(conn, task_id=None):
     """拾取 pending 任务并执行, 回写结果。返回处理数。
 
@@ -183,8 +217,9 @@ def process_pending(conn, task_id=None):
             target = _meta.get("target", "js")
             task_type = _meta.get("task_type", "moonbit")
             if task_type == "vsql":
-                # R6 骨架: vsql 任务走主项目编译链(emit-sql/plan)——待子项目孵化落地
-                status, output = "failed", "vsql task_type not yet implemented (subproject incubation pending)", "not_implemented", None, None
+                # R9: vsql 任务落地——走主项目编译链(CLI emit-sql), 孵化位兑现
+                dialect = _meta.get("dialect", "postgres")
+                status, output, error_code, exit_code, duration_ms = compile_vsql(src, workdir, dialect=dialect)
             else:
                 # R8: dependencies 元数据消费(moon.mod import 块, 空=无依赖)
                 deps = _meta.get("dependencies", "")

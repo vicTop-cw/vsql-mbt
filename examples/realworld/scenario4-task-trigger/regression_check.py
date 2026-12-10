@@ -104,11 +104,11 @@ def bug8_task_type_dispatch():
     check("Bug8a codec task_type metadata (moonbit default + vsql explicit)",
           m_mb.get("task_type") == "moonbit" and m_vsql.get("task_type") == "vsql"
           and m_vsql.get("annotations") == "--@var a 1")
-    # 执行器: task_type 分派骨架存在
+    # 执行器: task_type 分派(R9: vsql 落地走 compile_vsql, 不再骨架)
     esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                     "run_task_executor.py"), encoding="utf-8").read()
-    check("Bug8b executor task_type dispatch skeleton",
-          'task_type == "vsql"' in esrc and "subproject incubation" in esrc)
+    check("Bug8b executor task_type dispatch (R9 vsql landed via compile_vsql)",
+          'task_type == "vsql"' in esrc and "compile_vsql" in esrc)
     os.unlink(src)
 
 
@@ -159,6 +159,30 @@ def bug10_dependencies():
                     "run_task_executor.py"), encoding="utf-8").read()
     check("Bug10c executor consumes dependencies metadata",
           '_meta.get("dependencies"' in esrc and "build_temp_project(src, workdir, dependencies=deps)" in esrc)
+
+
+def bug11_vsql_landed():
+    """R9: vsql 任务落地——compile_vsql 走主项目编译链(CLI emit-sql) + dialect 元数据。"""
+    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "run_task_executor.py"), encoding="utf-8").read()
+    # compile_vsql 存在 + CLI 调用 + 五元组契约
+    check("Bug11a compile_vsql via CLI emit-sql (R9 landed)",
+          "def compile_vsql" in esrc and "emit-sql" in esrc
+          and "error_code, exit_code, duration_ms" in esrc)
+    # 执行器分派: vsql → compile_vsql(不再 not_implemented)
+    check("Bug11b executor dispatch vsql to compile_vsql",
+          'task_type == "vsql"' in esrc and "compile_vsql(src, workdir" in esrc
+          and "not_implemented" not in esrc)
+    # codec: dialect 元数据往返
+    from codec import compress, decompress
+    import tempfile
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".vsql", delete=False, encoding="utf-8") as f:
+        f.write("--@var a 1\nSELECT 1;\n")
+        src = f.name
+    m = decompress(compress(src, task_type="vsql", dialect="postgres"))
+    check("Bug11c codec dialect metadata roundtrip",
+          m.get("task_type") == "vsql" and m.get("dialect") == "postgres")
+    os.unlink(src)
 
 
 def bug2_executable_pkgtype():
@@ -222,6 +246,7 @@ def main():
     bug8_task_type_dispatch()
     bug9_structured_result()
     bug10_dependencies()
+    bug11_vsql_landed()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

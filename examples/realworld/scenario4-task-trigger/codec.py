@@ -36,7 +36,7 @@ V2_PREFIX = "V2:"
 
 def compress(path: str, target: str = "js", lang: str = "moonbit",
              task_type: str = "moonbit", annotations: str = "",
-             dependencies: str = "") -> str:
+             dependencies: str = "", dialect: str = "") -> str:
     """mbt 源码 → V2 blob(版本头+元数据+CRC+SHA256+gzip+base64)。
 
     R6 扩展(子项目孵化): task_type/annotations 元数据——
@@ -44,6 +44,8 @@ def compress(path: str, target: str = "js", lang: str = "moonbit",
     - annotations: vsql 任务的注解文本(--@var 等), moonbit 任务留空
     R8 扩展: dependencies 依赖声明(moon.mod import 块文本, 空=无依赖)——
     任务代码 import 外部库时编译不再失败(Cannot find import)。
+    R9 扩展: dialect 目标方言(vsql 任务用, 默认空=postgres)——
+    执行器 compile_vsql 消费(emit-sql --dialect)。
     """
     with io.open(path, encoding="utf-8") as f:
         src_bytes = f.read().encode("utf-8")
@@ -57,6 +59,7 @@ def compress(path: str, target: str = "js", lang: str = "moonbit",
         "task_type": task_type,   # R6: 任务类型区分
         "annotations": annotations,  # R6: vsql 注解文本
         "dependencies": dependencies,  # R8: 依赖声明(moon.mod import)
+        "dialect": dialect,      # R9: vsql 目标方言
         "src": src_bytes.decode("utf-8"),
     }
     payload = json.dumps(meta, ensure_ascii=False).encode("utf-8")
