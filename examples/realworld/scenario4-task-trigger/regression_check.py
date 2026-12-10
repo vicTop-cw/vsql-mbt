@@ -85,12 +85,24 @@ def bug4_trigger_pending():
         check(f"Bug4 trigger (PG unavailable: {e})", False)
 
 
+def bug5_pg_connect_captured():
+    """PG 连接失败须捕获优雅退出(R1 寻虫修复: main 裸奔 psycopg2.connect)。"""
+    src = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "run_task_executor.py"), encoding="utf-8").read()
+    # 修复特征: connect 包在 try/except 里 + 失败 return 1
+    has_try = "try:\n        conn = psycopg2.connect" in src
+    has_except = "except Exception as e:" in src and "PG connect failed" in src
+    check("Bug5 PG connect failure captured (try/except + graceful exit)",
+          has_try and has_except)
+
+
 def main():
     print("scenario4 regression check:")
     bug1_codec_roundtrip()
     bug2_executable_pkgtype()
     bug3_js_artifact_path()
     bug4_trigger_pending()
+    bug5_pg_connect_captured()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

@@ -142,7 +142,12 @@ def main():
     if psycopg2 is None:
         print("psycopg2 not installed")
         return 1
-    conn = psycopg2.connect(PG_DSN)
+    try:
+        conn = psycopg2.connect(PG_DSN)
+    except Exception as e:
+        print(f"[executor] PG connect failed: {e}")
+        print(f"[executor] check PG_DSN={PG_DSN}")
+        return 1
     try:
         if args.watch:
             print("[executor] watching (5s interval, Ctrl-C to stop)")
