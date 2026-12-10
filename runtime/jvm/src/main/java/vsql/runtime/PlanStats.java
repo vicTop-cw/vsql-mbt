@@ -83,6 +83,16 @@ final class PlanStats {
         return out;
     }
 
+    /** Extracts save targets (path @ line), in plan order. */
+    static List<String> saves(String json) {
+        PlanJson.PlanDocument d = PlanJson.parse(json);
+        List<String> out = new java.util.ArrayList<>();
+        for (PlanJson.Save sv : d.saves) {
+            out.add(sv.path + " @L" + sv.line);
+        }
+        return out;
+    }
+
     /**
      * Builds the dependency tree: one line per statement with its table deps,
      * in plan order (= execution order). This is the ordered view the JDBC

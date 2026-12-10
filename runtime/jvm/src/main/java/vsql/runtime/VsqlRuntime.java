@@ -89,6 +89,11 @@ public final class VsqlRuntime {
         for (String s : segs) {
             System.out.println("  seg> " + s);
         }
+        java.util.List<String> saves = PlanStats.saves(text);
+        System.out.println("saves: " + saves.size());
+        for (String sv : saves) {
+            System.out.println("  save> " + sv);
+        }
         if (execUrl != null && !execUrl.isEmpty()) {
             // execution mode: run each statement through the JDBC core.
             // 方言路由: 取 plan 首个非空 segment dialect(缺省 pg)。
