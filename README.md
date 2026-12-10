@@ -5,7 +5,7 @@
 - **不做执行器、不连数据库服务**：零连接、零私有数据进仓；执行与编排交给下游 runtime 矩阵（jvm-runtime / pg-runtime / oracle-runtime / mysql-runtime）。**唯一内置执行例外：sqlite**（嵌入式库，native FFI / js sql.js，编译+执行一体）。
 - **core 零第三方依赖**：`js` 与 `native` 双后端可编（另兼容 wasm / wasm-gc）；对外交付 JS CLI、浏览器 playground 与 MCP server，对内作为 fist-mbt 的包级依赖。
 - **透传原则**：未识别语句原样输出并打 `pass_through` 标记——宁可少解析，不可阻断真实工作流。
-- **示例全部脱敏**；许可证 Apache-2.0；`v0.1.0` 已发布 [mooncakes](https://mooncakes.io/packages/vicTop-cw/vsql-mbt)；仓库 GitHub：`vicTop-cw/vsql-mbt`。
+- **示例全部脱敏**；许可证 Apache-2.0；`v0.1.1` 已发布 [mooncakes](https://mooncakes.io/packages/vicTop-cw/vsql-mbt)；仓库 GitHub：`vicTop-cw/vsql-mbt`。
 
 ## 命名：vsql 的 v = virtual（虚拟）
 
