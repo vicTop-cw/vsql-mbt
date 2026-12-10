@@ -79,6 +79,18 @@ def bug6_codec_v2_integrity():
     os.unlink(src)
 
 
+def bug7_target_routing():
+    """R4: 执行器消费 codec v2 target 元数据(js/native 路由, 不再硬编码 js)。"""
+    src = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "run_task_executor.py"), encoding="utf-8").read()
+    # 修复特征: compile_and_run 带 target 参数 + native 分派 + 元数据消费
+    has_param = "def compile_and_run(proj: str, target: str" in src
+    has_native = 'target == "native"' in src and "main.exe" in src
+    has_meta = '_meta.get("target"' in src or 'target = _meta' in src
+    check("Bug7 target routing from blob metadata (js/native dispatch)",
+          has_param and has_native and has_meta)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -136,6 +148,7 @@ def main():
     bug4_trigger_pending()
     bug5_pg_connect_captured()
     bug6_codec_v2_integrity()
+    bug7_target_routing()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

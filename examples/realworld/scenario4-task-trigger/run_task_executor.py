@@ -59,33 +59,48 @@ def build_temp_project(mbt_src: str, workdir: str) -> str:
     return proj
 
 
-def compile_and_run(proj: str) -> tuple:
-    """moon build --target js + node 执行, 返回 (status, output)。"""
-    # build
+def compile_and_run(proj: str, target: str = "js") -> tuple:
+    """按 blob 元数据 target 编译执行(R4: 消费 codec v2 target, 不再硬编码 js).
+
+    - js:   moon build --target js → node main.js
+    - native: moon build --target native → 直接执行产出的 exe
+    """
+    # build(R4: target 来自 blob 元数据)
     b = subprocess.run(
-        ["moon", "build", "--target", "js"],
+        ["moon", "build", "--target", target],
         cwd=proj, capture_output=True, text=True, timeout=120,
     )
     if b.returncode != 0:
         return "failed", "build error:\n" + (b.stderr or b.stdout)[-2000:]
-    # 找 js 产出(场景4实战固化路径: _build/js/debug/build/src/main/main.js)
-    js_main = os.path.join(proj, "_build", "js", "debug", "build", "src", "main", "main.js")
-    if not os.path.exists(js_main):
-        # 兜底: 遍历 _build 找 main.js
-        for root, _dirs, files in os.walk(os.path.join(proj, "_build")):
-            for fn in files:
-                if fn == "main.js":
-                    js_main = os.path.join(root, fn)
+    if target == "native":
+        # native 产出: _build/native/debug/build/src/main/main.exe(Windows)
+        exe = os.path.join(proj, "_build", "native", "debug", "build", "src", "main", "main.exe")
+        if not os.path.exists(exe):
+            # 兜底: 遍历 _build/native 找可执行
+            for root, _dirs, files in os.walk(os.path.join(proj, "_build", "native")):
+                for fn in files:
+                    if fn in ("main.exe", "main"):
+                        exe = os.path.join(root, fn)
+                        break
+                if os.path.exists(exe):
                     break
-            if os.path.exists(js_main):
-                break
-    if not os.path.exists(js_main):
-        return "failed", "no js artifact found after build"
-    # run
-    r = subprocess.run(
-        ["node", js_main],
-        cwd=proj, capture_output=True, text=True, timeout=30,
-    )
+        if not os.path.exists(exe):
+            return "failed", "no native artifact found after build"
+        r = subprocess.run([exe], cwd=proj, capture_output=True, text=True, timeout=30)
+    else:
+        # js 产出(场景4实战固化路径: _build/js/debug/build/src/main/main.js)
+        js_main = os.path.join(proj, "_build", "js", "debug", "build", "src", "main", "main.js")
+        if not os.path.exists(js_main):
+            for root, _dirs, files in os.walk(os.path.join(proj, "_build")):
+                for fn in files:
+                    if fn == "main.js":
+                        js_main = os.path.join(root, fn)
+                        break
+                if os.path.exists(js_main):
+                    break
+        if not os.path.exists(js_main):
+            return "failed", "no js artifact found after build"
+        r = subprocess.run(["node", js_main], cwd=proj, capture_output=True, text=True, timeout=30)
     out = (r.stdout or "") + (("\nSTDERR:\n" + r.stderr) if r.stderr else "")
     status = "done" if r.returncode == 0 else "failed"
     return status, out[-4000:]
@@ -135,9 +150,13 @@ def process_pending(conn, task_id=None):
             # R2: blob 大小上限(1MB, 防解压 OOM)
             if len(blob) > 1_000_000:
                 raise ValueError(f"code_blob too large: {len(blob)} chars (limit 1MB)")
-            src = decompress_blob(blob)
+            # R4: 解压取源码 + target 元数据(消费 codec v2, 不再硬编码 js)
+            from codec import decompress as _codec_decompress
+            _meta = _codec_decompress(blob)
+            src = _meta["src"]
+            target = _meta.get("target", "js")
             proj = build_temp_project(src, workdir)
-            status, output = compile_and_run(proj)
+            status, output = compile_and_run(proj, target=target)
             cur.execute(
                 "UPDATE meta.code_tasks SET status = %s, result = %s WHERE task_id = %s",
                 (status, output, tid),
