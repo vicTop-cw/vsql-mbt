@@ -221,9 +221,7 @@ pub fn substitute_vars(
                       )
                     } else {
                       // lenient:原样保留,留给执行层渲染
-                      sb.write_string("${")
-                      sb.write_string(name)
-                      sb.write_string("}")
+                      write_placeholder(sb, name)
                     }
                   Err(InvalidExpr) =>
                     if mode is StrictExecute {
@@ -235,9 +233,7 @@ pub fn substitute_vars(
                         ),
                       )
                     } else {
-                      sb.write_string("${")
-                      sb.write_string(name)
-                      sb.write_string("}")
+                      write_placeholder(sb, name)
                     }
                 }
               } else if !is_ident(name) {
@@ -260,9 +256,7 @@ pub fn substitute_vars(
                     ),
                   )
                 }
-                sb.write_string("${")
-                sb.write_string(name)
-                sb.write_string("}")
+                write_placeholder(sb, name)
               }
               rest = after[j + 1:]
             }
@@ -693,6 +687,24 @@ pub fn render_run(
 /// read-only statement — it starts with `SELECT` or `WITH`
 /// (case-insensitive) and contains no further `;` beyond trailing ones.
 /// Enforced by the executor side of `render_run` before hitting sqlite.
+///|
+/// `$` 字符(Int 36 转 Char, 避开 JS 后端对 "${" 字面量的模板插值误解析)。
+fn dollar_char() -> Char {
+  let c = 36
+  c.to_char().unwrap()
+}
+
+///|
+/// 占位符回写: "${" + name + "}"(lenient 透传/日期表达式 lenient 保留)。
+/// 用 Int→Char 构造 "$", 不写字面量 "${"(JS 后端会误解析为模板插值)。
+fn write_placeholder(sb : StringBuilder, name : String) -> Unit {
+  sb.write_char(dollar_char())
+  sb.write_string("{")
+  sb.write_string(name)
+  sb.write_string("}")
+}
+
+///|
 pub fn run_query_allowed(sql : String) -> Bool {
   let t = sql.trim().to_owned()
   if !starts_with_ci(t, "select") && !starts_with_ci(t, "with") {

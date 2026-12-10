@@ -743,7 +743,13 @@ fn loop_save_findings(
     }
     // E_PARALLEL_VAR:parallel_work_id 引用未定义变量(§2.2)。
     let pw = lp.parallel_work_id
-    if pw.has_prefix("${") && pw.has_suffix("}") {
+    let c_dollar_i = 36
+    let c_lbrace_i = 0x7B
+    let c_rbrace_i = 0x7D
+    let c_dollar = c_dollar_i.to_char().unwrap()
+    let c_lbrace = c_lbrace_i.to_char().unwrap()
+    let c_rbrace = c_rbrace_i.to_char().unwrap()
+    if pw.length() >= 3 && pw[0].to_int() == c_dollar.to_int() && pw[1].to_int() == c_lbrace.to_int() && pw[pw.length() - 1].to_int() == c_rbrace.to_int() {
       let ref_name = pw[2:pw.length() - 1].trim().to_owned()
       let mut defined = false
       for (vn, _v) in doc.vars {
@@ -787,7 +793,9 @@ fn loop_save_findings(
     // E_SAVE_LOOP_FIXED:loop 内 @save 路径不含循环变量(§2.3)——按
     // `${name}` 占位符引用判定,子串包含对单字母变量误放行(如 "fixed")。
     if seg.kind == "loop" && seg.name != "" {
-      let placeholder = "${" + seg.name + "}"
+      let dollar_i = 36
+      let dollar = dollar_i.to_char().unwrap()
+      let placeholder = dollar.to_string() + "{" + seg.name + "}"
       for sv in doc.saves {
         if sv.line >= seg.line &&
           sv.line <= seg.end_line &&

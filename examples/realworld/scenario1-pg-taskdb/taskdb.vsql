@@ -1,0 +1,61 @@
+-- 场景1: PostgreSQL 任务数据库预编排
+-- 方向: SQL 方言确定时, 预先设计数据库架构与多用户表结构,
+--        编译期产出 plan.json, 之后到任意机器部署(以 PostgreSQL 为核心)。
+--
+-- 架构设计(多用户/多表):
+--   meta.users        用户注册表(id/name/email/created_at)
+--   meta.tasks        任务定义表(task_id/user_id/name/cron/sql_text/enabled)
+--   meta.task_runs    任务执行记录(run_id/task_id/started_at/finished_at/status)
+--   dwh.metrics_daily 指标日表(dt/user_id/metric/value)
+--
+-- 本模板编译为 PostgreSQL 方言 DDL + 初始化数据, 部署到任意 PG 实例即得任务数据库。
+
+--@var schema meta
+--@check rows_loaded > 0
+--@save out/scenario1_pg_taskdb.sql
+
+-- 用户注册表
+CREATE TABLE IF NOT EXISTS ${schema}.users (
+  user_id SERIAL PRIMARY KEY,
+  name VARCHAR(64) NOT NULL,
+  email VARCHAR(128) NOT NULL UNIQUE,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 任务定义表
+CREATE TABLE IF NOT EXISTS ${schema}.tasks (
+  task_id SERIAL PRIMARY KEY,
+  user_id INT NOT NULL REFERENCES ${schema}.users(user_id),
+  name VARCHAR(128) NOT NULL,
+  cron VARCHAR(32) NOT NULL,
+  sql_text TEXT NOT NULL,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+-- 任务执行记录表
+CREATE TABLE IF NOT EXISTS ${schema}.task_runs (
+  run_id SERIAL PRIMARY KEY,
+  task_id INT NOT NULL REFERENCES ${schema}.tasks(task_id),
+  started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  finished_at TIMESTAMP,
+  status VARCHAR(16) NOT NULL DEFAULT 'running'
+);
+
+-- 指标日表(分区示例: 按 dt 范围)
+CREATE TABLE IF NOT EXISTS dwh.metrics_daily (
+  dt DATE NOT NULL,
+  user_id INT NOT NULL,
+  metric VARCHAR(64) NOT NULL,
+  value NUMERIC(18,4) NOT NULL
+) PARTITION BY RANGE (dt);
+
+-- 初始化数据(示例用户与任务, 脱敏)
+INSERT INTO ${schema}.users (name, email) VALUES
+  ('alice', 'alice@example.com'),
+  ('bob', 'bob@example.com')
+ON CONFLICT (email) DO NOTHING;
+
+INSERT INTO ${schema}.tasks (user_id, name, cron, sql_text) VALUES
+  (1, 'daily_metrics', '0 2 * * *', 'SELECT 1'),
+  (2, 'weekly_report', '0 3 * * 1', 'SELECT 2')
+ON CONFLICT DO NOTHING;
