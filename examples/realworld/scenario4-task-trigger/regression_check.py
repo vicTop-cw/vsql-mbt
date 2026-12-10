@@ -91,6 +91,27 @@ def bug7_target_routing():
           has_param and has_native and has_meta)
 
 
+def bug8_task_type_dispatch():
+    """R6: codec v2 task_type 元数据 + 执行器分派骨架(vsql 任务留孵化位)。"""
+    from codec import compress, decompress
+    import tempfile
+    # codec: task_type 默认 moonbit + vsql 显式
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".mbt", delete=False, encoding="utf-8") as f:
+        f.write('fn main {\n  println("z")\n}\n')
+        src = f.name
+    m_mb = decompress(compress(src))
+    m_vsql = decompress(compress(src, task_type="vsql", annotations="--@var a 1"))
+    check("Bug8a codec task_type metadata (moonbit default + vsql explicit)",
+          m_mb.get("task_type") == "moonbit" and m_vsql.get("task_type") == "vsql"
+          and m_vsql.get("annotations") == "--@var a 1")
+    # 执行器: task_type 分派骨架存在
+    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "run_task_executor.py"), encoding="utf-8").read()
+    check("Bug8b executor task_type dispatch skeleton",
+          'task_type == "vsql"' in esrc and "subproject incubation" in esrc)
+    os.unlink(src)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -149,6 +170,7 @@ def main():
     bug5_pg_connect_captured()
     bug6_codec_v2_integrity()
     bug7_target_routing()
+    bug8_task_type_dispatch()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

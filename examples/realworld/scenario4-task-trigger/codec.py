@@ -34,8 +34,14 @@ FORMAT_VERSION = 2
 V2_PREFIX = "V2:"
 
 
-def compress(path: str, target: str = "js", lang: str = "moonbit") -> str:
-    """mbt 源码 → V2 blob(版本头+元数据+CRC+SHA256+gzip+base64)。"""
+def compress(path: str, target: str = "js", lang: str = "moonbit",
+             task_type: str = "moonbit", annotations: str = "") -> str:
+    """mbt 源码 → V2 blob(版本头+元数据+CRC+SHA256+gzip+base64)。
+
+    R6 扩展(子项目孵化): task_type/annotations 元数据——
+    - task_type: moonbit(代码任务, 默认) | vsql(注解 SQL 任务, 走主项目编译链)
+    - annotations: vsql 任务的注解文本(--@var 等), moonbit 任务留空
+    """
     with io.open(path, encoding="utf-8") as f:
         src_bytes = f.read().encode("utf-8")
     meta = {
@@ -45,6 +51,8 @@ def compress(path: str, target: str = "js", lang: str = "moonbit") -> str:
         "sha256": hashlib.sha256(src_bytes).hexdigest(),
         "target": target,
         "lang": lang,
+        "task_type": task_type,   # R6: 任务类型区分
+        "annotations": annotations,  # R6: vsql 注解文本
         "src": src_bytes.decode("utf-8"),
     }
     payload = json.dumps(meta, ensure_ascii=False).encode("utf-8")

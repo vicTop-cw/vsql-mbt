@@ -155,12 +155,18 @@ def process_pending(conn, task_id=None):
             if len(blob) > 1_000_000:
                 raise ValueError(f"code_blob too large: {len(blob)} chars (limit 1MB)")
             # R4: 解压取源码 + target 元数据(消费 codec v2, 不再硬编码 js)
+            # R6: task_type 分派(moonbit 代码任务 | vsql 注解 SQL 任务骨架)
             from codec import decompress as _codec_decompress
             _meta = _codec_decompress(blob)
             src = _meta["src"]
             target = _meta.get("target", "js")
-            proj = build_temp_project(src, workdir)
-            status, output = compile_and_run(proj, target=target)
+            task_type = _meta.get("task_type", "moonbit")
+            if task_type == "vsql":
+                # R6 骨架: vsql 任务走主项目编译链(emit-sql/plan)——待子项目孵化落地
+                status, output = "failed", "vsql task_type not yet implemented (subproject incubation pending)"
+            else:
+                proj = build_temp_project(src, workdir)
+                status, output = compile_and_run(proj, target=target)
             cur.execute(
                 "UPDATE meta.code_tasks SET status = %s, result = %s WHERE task_id = %s",
                 (status, output, tid),
