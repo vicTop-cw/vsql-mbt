@@ -419,6 +419,20 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
       } else {
         // Deprecated line form (v0/v1): kept for compatibility so existing
         // templates keep working; a lint warning points at the block form.
+        // 引用绑定/文件绑定(`<-`/`<~`)仅块式 `--@var { ... --}` 支持
+        // (parse_var_entry); 行式静默误解析为字面量值, 此处显式报错引导。
+        // 注意: 行式 `NAME <- expr` 的 `<-` 在 name 之后(非前缀), 须用包含判定;
+        // 字面量值(如 `a 'x y'`)不含 `<-`/`<~`, 不受影响。
+        let rest_t = rest.trim().to_owned()
+        if rest_t.contains("<-") || rest_t.contains("<~") {
+          return Err(
+            VsqlError(
+              "E_VAR_ENTRY", line_no,
+              "line-form `--@var` does not support `<-`/`<~` binding; use block form `--@var { NAME <- expr --}`: " +
+              rest,
+            ),
+          )
+        }
         let (name, value) = split_once_space(rest)
         if name.is_empty() || value.is_empty() {
           return Err(
@@ -706,6 +720,16 @@ fn has_non_var_segment(segs : Array[Segment]) -> Bool {
   for s in segs {
     match s {
       Var(_, _, _, _) => ()
+      // 注释/空行(Raw 且 trim 后为空或 -- 开头)不计入位置约束——
+      // var 块前允许文件头注释(场景2 实战暴露: 模板头注释误触发 E_VAR_POS)。
+      Raw(text, _) => {
+        let t = text.trim().to_owned()
+        if t.is_empty() || t.has_prefix("--") {
+          ()
+        } else {
+          return true
+        }
+      }
       _ => return true
     }
   }

@@ -1,0 +1,31 @@
+-- 场景2: Spark SQL 跑批工作流
+-- 方向: 对已知数据库(如 Spark SQL)配好工作流模板,
+--        只设计 run_date 跑批时间, 启动即可运行。
+--
+-- 跑批约定:
+--   run_date 由调度器注入(执行层 strict 模式要求显式绑定 run_date <- run_date)。
+--   模板只写相对日期表达式(run_date-1 等), 启动时按基准日渲染。
+--   本模板为 Spark 方言(默认), 编译期产出 plan.json 与目标 SQL。
+
+--@var { run_date <- run_date --}
+--@check rows_loaded > 0
+--@save out/scenario2_spark_batch.sql
+
+-- 日增量: 昨日订单明细入仓(分区覆盖)
+INSERT OVERWRITE TABLE dwd.orders_daily PARTITION (dt='${run_date}')
+SELECT order_id, customer_id, total_amount
+FROM ods.orders_stg
+WHERE dt = '${run_date}'
+
+-- 日汇总: 按客户聚合(依赖上一步产出)
+INSERT OVERWRITE TABLE dws.customer_daily PARTITION (dt='${run_date}')
+SELECT customer_id, SUM(total_amount) AS day_amount, COUNT(*) AS order_count
+FROM dwd.orders_daily
+WHERE dt = '${run_date}'
+GROUP BY customer_id
+
+-- 到达检查后的质量表写入(行数 > 0 才放行, 由 @check 闸门保证)
+INSERT OVERWRITE TABLE dwh.quality_daily PARTITION (dt='${run_date}')
+SELECT '${run_date}' AS check_date, COUNT(*) AS checked_rows
+FROM dws.customer_daily
+WHERE dt = '${run_date}'
