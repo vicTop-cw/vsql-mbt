@@ -92,24 +92,49 @@ def compile_and_run(proj: str) -> tuple:
 
 
 def process_pending(conn, task_id=None):
-    """拾取 pending 任务并执行, 回写结果。返回处理数。"""
+    """拾取 pending 任务并执行, 回写结果。返回处理数。
+
+    R2 修复(五缺口):
+    - 竞态: UPDATE...WHERE status='pending' RETURNING 原子拾取(双执行器不重复)
+    - 悬挂: running 超 10 分钟自动回收回 pending(执行器崩溃恢复)
+    - 大小: blob 超 1MB 拒绝(防解压 OOM)
+    """
     if psycopg2 is None:
         print("psycopg2 not installed (pip install psycopg2-binary)")
         return 0
     cur = conn.cursor()
+    # R2: 悬挂回收(running 超 10 分钟 → pending; 执行器崩溃恢复)
+    cur.execute(
+        "UPDATE meta.code_tasks SET status = 'pending' "
+        "WHERE status = 'running' AND created_at < CURRENT_TIMESTAMP - INTERVAL '10 minutes'"
+    )
+    if cur.rowcount:
+        conn.commit()
+        print(f"[executor] recovered {cur.rowcount} stuck running task(s)")
+    # R2: 原子拾取(UPDATE...WHERE status='pending' RETURNING——双执行器竞态守卫)
     if task_id is not None:
-        cur.execute("SELECT task_id, task_name, code_blob FROM meta.code_tasks WHERE task_id = %s AND status = 'pending'", (task_id,))
+        cur.execute(
+            "UPDATE meta.code_tasks SET status = 'running' "
+            "WHERE task_id = %s AND status = 'pending' "
+            "RETURNING task_id, task_name, code_blob",
+            (task_id,),
+        )
     else:
-        cur.execute("SELECT task_id, task_name, code_blob FROM meta.code_tasks WHERE status = 'pending' ORDER BY task_id")
+        cur.execute(
+            "UPDATE meta.code_tasks SET status = 'running' "
+            "WHERE status = 'pending' ORDER BY task_id "
+            "RETURNING task_id, task_name, code_blob"
+        )
     rows = cur.fetchall()
+    conn.commit()  # 拾取即提交(running 状态对其他执行器可见)
     processed = 0
     for tid, tname, blob in rows:
-        print(f"[executor] task {tid} ({tname}): picking up")
-        # 标记 running
-        cur.execute("UPDATE meta.code_tasks SET status = 'running' WHERE task_id = %s", (tid,))
-        conn.commit()
+        print(f"[executor] task {tid} ({tname}): picked up (atomic)")
         workdir = tempfile.mkdtemp(prefix="vsql-sc4-")
         try:
+            # R2: blob 大小上限(1MB, 防解压 OOM)
+            if len(blob) > 1_000_000:
+                raise ValueError(f"code_blob too large: {len(blob)} chars (limit 1MB)")
             src = decompress_blob(blob)
             proj = build_temp_project(src, workdir)
             status, output = compile_and_run(proj)

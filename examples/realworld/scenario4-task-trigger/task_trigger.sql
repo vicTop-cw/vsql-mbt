@@ -13,8 +13,8 @@ CREATE SCHEMA IF NOT EXISTS meta;
 
 CREATE TABLE IF NOT EXISTS meta.code_tasks (
   task_id SERIAL PRIMARY KEY,
-  task_name VARCHAR(128) NOT NULL,
-  code_blob TEXT NOT NULL,              -- base64(gzip(mbt 源码))
+  task_name VARCHAR(128) NOT NULL UNIQUE,   -- R2: 重名任务唯一约束(缺口5)
+  code_blob TEXT NOT NULL,               -- base64(gzip(mbt 源码))
   status VARCHAR(16) NOT NULL DEFAULT 'pending',  -- pending/running/done/failed
   result TEXT,                          -- 执行结果(stdout 或错误)
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
