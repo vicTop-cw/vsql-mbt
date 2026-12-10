@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""场景4 执行器: 轮询 PG meta.code_tasks pending 行 → 解压 code_blob →
+建临时 MoonBit 项目 → moon build → 执行 → 回写 result/status.
+
+用法:
+  python run_task_executor.py --once          # 轮询一次(拾取所有 pending)
+  python run_task_executor.py --watch         # 持续轮询(5s 间隔)
+  python run_task_executor.py --task-id N     # 只处理指定任务
+
+契约:
+  - code_blob = base64(gzip(mbt 源码))(codec.py 同契约)
+  - 临时项目: <tempdir>/moon.mod + src/main/main.mbt(moon 标准布局)
+  - 执行: moon build --target js && node 产出(或 native)
+  - 回写: status=done/failed + result=stdout/stderr
+"""
+import sys
+import os
+import io
+import time
+import base64
+import gzip
+import shutil
+import subprocess
+import tempfile
+import argparse
+
+try:
+    import psycopg2
+except ImportError:
+    psycopg2 = None
+
+PG_DSN = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+
+
+def decompress_blob(b64: str) -> str:
+    """base64(gzip(源码)) → mbt 源码(与 codec.py 同契约)。"""
+    gz = base64.b64decode(b64.encode("ascii"))
+    return gzip.decompress(gz).decode("utf-8")
+
+
+def build_temp_project(mbt_src: str, workdir: str) -> str:
+    """建临时 MoonBit 项目(moon.mod + src/main/{moon.pkg,main.mbt}), 返回项目根.
+
+    场景4 实战固化的三语法约束:
+    - moon.pkg 须 `pkgtype(kind: "executable")`(main 函数仅允许在 executable 包)
+    - 源码 by 任务方提供(须 `fn main {` 无参语法 + `..<` 排除 range)
+    """
+    proj = os.path.join(workdir, "proj")
+    os.makedirs(os.path.join(proj, "src", "main"), exist_ok=True)
+    # moon.mod(最小可用)
+    with io.open(os.path.join(proj, "moon.mod"), "w", encoding="utf-8", newline="\n") as f:
+        f.write('name = "user/task"\nversion = "0.1.0"\n')
+    # moon.pkg(executable 包声明——main 函数必需)
+    with io.open(os.path.join(proj, "src", "main", "moon.pkg"), "w", encoding="utf-8", newline="\n") as f:
+        f.write('pkgtype(kind: "executable")\n')
+    # 源码
+    with io.open(os.path.join(proj, "src", "main", "main.mbt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(mbt_src)
+    return proj
+
+
+def compile_and_run(proj: str) -> tuple:
+    """moon build --target js + node 执行, 返回 (status, output)。"""
+    # build
+    b = subprocess.run(
+        ["moon", "build", "--target", "js"],
+        cwd=proj, capture_output=True, text=True, timeout=120,
+    )
+    if b.returncode != 0:
+        return "failed", "build error:\n" + (b.stderr or b.stdout)[-2000:]
+    # 找 js 产出(场景4实战固化路径: _build/js/debug/build/src/main/main.js)
+    js_main = os.path.join(proj, "_build", "js", "debug", "build", "src", "main", "main.js")
+    if not os.path.exists(js_main):
+        # 兜底: 遍历 _build 找 main.js
+        for root, _dirs, files in os.walk(os.path.join(proj, "_build")):
+            for fn in files:
+                if fn == "main.js":
+                    js_main = os.path.join(root, fn)
+                    break
+            if os.path.exists(js_main):
+                break
+    if not os.path.exists(js_main):
+        return "failed", "no js artifact found after build"
+    # run
+    r = subprocess.run(
+        ["node", js_main],
+        cwd=proj, capture_output=True, text=True, timeout=30,
+    )
+    out = (r.stdout or "") + (("\nSTDERR:\n" + r.stderr) if r.stderr else "")
+    status = "done" if r.returncode == 0 else "failed"
+    return status, out[-4000:]
+
+
+def process_pending(conn, task_id=None):
+    """拾取 pending 任务并执行, 回写结果。返回处理数。"""
+    if psycopg2 is None:
+        print("psycopg2 not installed (pip install psycopg2-binary)")
+        return 0
+    cur = conn.cursor()
+    if task_id is not None:
+        cur.execute("SELECT task_id, task_name, code_blob FROM meta.code_tasks WHERE task_id = %s AND status = 'pending'", (task_id,))
+    else:
+        cur.execute("SELECT task_id, task_name, code_blob FROM meta.code_tasks WHERE status = 'pending' ORDER BY task_id")
+    rows = cur.fetchall()
+    processed = 0
+    for tid, tname, blob in rows:
+        print(f"[executor] task {tid} ({tname}): picking up")
+        # 标记 running
+        cur.execute("UPDATE meta.code_tasks SET status = 'running' WHERE task_id = %s", (tid,))
+        conn.commit()
+        workdir = tempfile.mkdtemp(prefix="vsql-sc4-")
+        try:
+            src = decompress_blob(blob)
+            proj = build_temp_project(src, workdir)
+            status, output = compile_and_run(proj)
+            cur.execute(
+                "UPDATE meta.code_tasks SET status = %s, result = %s WHERE task_id = %s",
+                (status, output, tid),
+            )
+            conn.commit()
+            print(f"[executor] task {tid}: {status}")
+            processed += 1
+        except Exception as e:
+            cur.execute(
+                "UPDATE meta.code_tasks SET status = 'failed', result = %s WHERE task_id = %s",
+                (f"executor error: {e}"[-2000:], tid),
+            )
+            conn.commit()
+            print(f"[executor] task {tid}: failed ({e})")
+        finally:
+            shutil.rmtree(workdir, ignore_errors=True)
+    cur.close()
+    return processed
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--once", action="store_true", help="poll once")
+    ap.add_argument("--watch", action="store_true", help="poll every 5s")
+    ap.add_argument("--task-id", type=int, default=None)
+    args = ap.parse_args()
+    if psycopg2 is None:
+        print("psycopg2 not installed")
+        return 1
+    conn = psycopg2.connect(PG_DSN)
+    try:
+        if args.watch:
+            print("[executor] watching (5s interval, Ctrl-C to stop)")
+            try:
+                while True:
+                    n = process_pending(conn, args.task_id)
+                    if n == 0:
+                        time.sleep(5)
+            except KeyboardInterrupt:
+                print("\n[executor] stopped")
+        else:
+            n = process_pending(conn, args.task_id)
+            print(f"[executor] processed {n} task(s)")
+    finally:
+        conn.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
