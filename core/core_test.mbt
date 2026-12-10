@@ -1305,3 +1305,78 @@ test "render guard: check_render_declaration 边界语料(vars 白名单)" {
     Ok(_) => abort("foo: expected Err")
   }
 }
+
+///|
+test "scan: 行式 --@var 含 <- 报错引导块式(场景2实战 bug 回归)" {
+  // 行式 `--@var run_date <- run_date` 曾被静默误解析为字面量值 '<- run_date';
+  // 修复后显式报 E_VAR_ENTRY 引导块式 `--@var { NAME <- expr --}`。
+  match @core.scan("--@var run_date <- run_date\nSELECT 1;\n") {
+    Err(e) => {
+      assert_eq(e.code, "E_VAR_ENTRY")
+      assert_true(e.message.contains("block form"))
+    }
+    Ok(_) => abort("expected E_VAR_ENTRY for line-form <- binding")
+  }
+  // 行式字面量值(不含 <-)仍正常解析
+  match @core.scan("--@var a 'x'\nSELECT 1;\n") {
+    Err(e) => abort("literal line-form should parse: \{e.code}")
+    Ok(d) => assert_eq(d.vars.length(), 1)
+  }
+}
+
+///|
+test "scan: var 块前允许文件头注释(场景2实战 bug 回归)" {
+  // has_non_var_segment 曾对注释行返回 true, 误触发 E_VAR_POS;
+  // 修复后注释/空行不计入位置约束。
+  match @core.scan("-- 文件头注释\n-- 第二行注释\n\n--@var { a <- '1' --}\nSELECT ${a};\n") {
+    Err(e) => abort("header comments before var block: \{e.code}")
+    Ok(d) => assert_eq(d.vars.length(), 1)
+  }
+  // SQL 语句在 var 块前仍报 E_VAR_POS(位置约束不被注释豁免破坏)
+  match @core.scan("SELECT 1;\n--@var { a <- '1' --}\n") {
+    Err(e) => assert_eq(e.code, "E_VAR_POS")
+    Ok(_) => abort("expected E_VAR_POS for SQL before var block")
+  }
+}
+
+///|
+test "scan: 块式 --@var { NAME <- expr --} 引用绑定正常(场景2正向)" {
+  match @core.scan("--@var { run_date <- run_date --}\nSELECT 1;\n") {
+    Err(e) => abort("block-form <- should parse: \{e.code}")
+    Ok(d) => {
+      assert_eq(d.vars.length(), 1)
+      assert_eq(d.vars[0].0, "run_date")
+      assert_eq(d.vars[0].1.value, "run_date")
+    }
+  }
+}
+
+///|
+test "render: 引用绑定 run_date <- run_date 输出基准日(--date 传参)" {
+  // 场景2 正向: 块式 var 绑定 + --date 基准日 → ${run_date} 输出基准日(非字面量)。
+  let doc = match @core.scan("--@var { run_date <- run_date --}\nSELECT '${run_date}';\n") {
+    Ok(d) => d
+    Err(e) => abort("scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match @core.render(doc, resolve, base=Some("20261210")) {
+    Ok(r) => r
+    Err(e) => abort("render: \{e.code}")
+  }
+  assert_eq(rendered, "SELECT '20261210';\n")
+}
+
+///|
+test "render: lenient 未绑定占位符透传(场景3 抽象层正向)" {
+  // 场景3 正向: schema 绑定替换, env/batch_id 未绑定原样透传(lenient)。
+  let doc = match @core.scan("--@var schema dwd\nSELECT ${schema}.${env} FROM t WHERE b='${batch_id}';\n") {
+    Ok(d) => d
+    Err(e) => abort("scan: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  let rendered = match @core.render(doc, resolve) {
+    Ok(r) => r
+    Err(e) => abort("render: \{e.code}")
+  }
+  assert_eq(rendered, "SELECT dwd.${env} FROM t WHERE b='${batch_id}';\n")
+}
