@@ -127,6 +127,8 @@ def process_pending(conn, task_id=None):
         conn.commit()
         print(f"[executor] recovered {cur.rowcount} stuck running task(s)")
     # R2: 原子拾取(UPDATE...WHERE status='pending' RETURNING——双执行器竞态守卫)
+    # R5: 批量上限(单轮最多拾取 BATCH_LIMIT 个, 防资源耗尽; 优先级列留后续演化)
+    BATCH_LIMIT = 50
     if task_id is not None:
         cur.execute(
             "UPDATE meta.code_tasks SET status = 'running' "
@@ -138,7 +140,9 @@ def process_pending(conn, task_id=None):
         cur.execute(
             "UPDATE meta.code_tasks SET status = 'running' "
             "WHERE status = 'pending' ORDER BY task_id "
-            "RETURNING task_id, task_name, code_blob"
+            "LIMIT %s "
+            "RETURNING task_id, task_name, code_blob",
+            (BATCH_LIMIT,),
         )
     rows = cur.fetchall()
     conn.commit()  # 拾取即提交(running 状态对其他执行器可见)
