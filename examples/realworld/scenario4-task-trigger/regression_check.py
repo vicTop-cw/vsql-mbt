@@ -16,7 +16,7 @@ import shutil
 import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from codec import compress, decompress
+from codec import compress, decompress, decompress_to_file
 from run_task_executor import build_temp_project
 
 PASS = 0
@@ -34,17 +34,49 @@ def check(name, cond):
 
 
 def bug1_codec_roundtrip():
-    """codec 往返字节级一致。"""
+    """codec 往返字节级一致(R3: v2 接口, decompress_to_file)。"""
     with tempfile.NamedTemporaryFile(mode="w", suffix=".mbt", delete=False, encoding="utf-8") as f:
         f.write('fn main {\n  println("x")\n}\n')
         src = f.name
-    b64 = compress(src)
+    blob = compress(src)
     out = src + ".out"
-    decompress(b64, out)
+    decompress_to_file(blob, out)
     with io.open(src, encoding="utf-8") as f1, io.open(out, encoding="utf-8") as f2:
-        check("Bug1 codec roundtrip byte-exact", f1.read() == f2.read())
+        check("Bug1 codec roundtrip byte-exact (v2)", f1.read() == f2.read())
     os.unlink(src)
     os.unlink(out)
+
+
+def bug6_codec_v2_integrity():
+    """R3: codec v2 完整性校验(CRC+SHA256) + v1 向后兼容 + 篡改可判别。"""
+    from codec import compress, decompress, V2_PREFIX
+    import gzip as _gz
+    import json as _json
+    # v2 往返 + 校验和存在
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".mbt", delete=False, encoding="utf-8") as f:
+        f.write('fn main {\n  println("y")\n}\n')
+        src = f.name
+    blob = compress(src)
+    meta = decompress(blob)
+    check("Bug6a v2 roundtrip + checksums", meta["ver"] == 2 and bool(meta["crc32"]) and bool(meta["sha256"]))
+    # v1 兼容(纯 base64(gzip), 无版本头)
+    import base64
+    with io.open(src, encoding="utf-8") as f:
+        src_bytes = f.read().encode("utf-8")
+    v1_blob = base64.b64encode(_gz.compress(src_bytes, compresslevel=6)).decode("ascii")
+    meta_v1 = decompress(v1_blob)
+    check("Bug6b v1 backward compat", meta_v1["ver"] == 1 and meta_v1["src"].encode("utf-8") == src_bytes)
+    # 篡改检测(CRC 不符)
+    raw = base64.b64decode(blob[len(V2_PREFIX):].encode("ascii"))
+    m2 = _json.loads(_gz.decompress(raw).decode("utf-8"))
+    m2["src"] = m2["src"] + "x"  # 篡改源码
+    tampered = V2_PREFIX + base64.b64encode(_gz.compress(_json.dumps(m2, ensure_ascii=False).encode("utf-8"), compresslevel=6)).decode("ascii")
+    try:
+        decompress(tampered)
+        check("Bug6c tamper detect (CRC mismatch)", False)
+    except ValueError:
+        check("Bug6c tamper detect (CRC mismatch)", True)
+    os.unlink(src)
 
 
 def bug2_executable_pkgtype():
@@ -103,6 +135,7 @@ def main():
     bug3_js_artifact_path()
     bug4_trigger_pending()
     bug5_pg_connect_captured()
+    bug6_codec_v2_integrity()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

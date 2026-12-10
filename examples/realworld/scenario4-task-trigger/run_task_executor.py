@@ -33,9 +33,9 @@ PG_DSN = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user
 
 
 def decompress_blob(b64: str) -> str:
-    """base64(gzip(源码)) → mbt 源码(与 codec.py 同契约)。"""
-    gz = base64.b64decode(b64.encode("ascii"))
-    return gzip.decompress(gz).decode("utf-8")
+    """blob → mbt 源码(R3: 委托 codec.decompress, 自动判别 v2/v1 + CRC/SHA256 校验)。"""
+    from codec import decompress
+    return decompress(b64)["src"]
 
 
 def build_temp_project(mbt_src: str, workdir: str) -> str:
