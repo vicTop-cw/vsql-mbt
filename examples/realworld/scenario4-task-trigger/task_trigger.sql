@@ -17,6 +17,11 @@ CREATE TABLE IF NOT EXISTS meta.code_tasks (
   code_blob TEXT NOT NULL,               -- base64(gzip(mbt 源码))
   status VARCHAR(16) NOT NULL DEFAULT 'pending',  -- pending/running/done/failed
   result TEXT,                          -- 执行结果(stdout 或错误)
+  -- R7: 结果结构化(错误码分类/退出码/耗时/重试计数)
+  error_code VARCHAR(32),                -- build_fail/run_fail/decompress_fail/timeout/size_limit/none
+  exit_code INT,                        -- 子进程 returncode(null=未执行到)
+  duration_ms INT,                     -- 执行耗时毫秒(性能演化基线)
+  retry_count INT NOT NULL DEFAULT 0,   -- 重试计数(瞬时失败自动重试依据)
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   finished_at TIMESTAMP
 );

@@ -112,6 +112,26 @@ def bug8_task_type_dispatch():
     os.unlink(src)
 
 
+def bug9_structured_result():
+    """R7: 结果结构化回写(error_code/exit_code/duration_ms 五元组 + DB 列)。"""
+    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "run_task_executor.py"), encoding="utf-8").read()
+    # compile_and_run 返回五元组
+    has_5tuple = "error_code, exit_code, duration_ms" in esrc
+    # 结构化回写 SQL
+    has_writeback = "error_code = %s, exit_code = %s, duration_ms = %s" in esrc
+    # 超时分类
+    has_timeout = '"timeout"' in esrc
+    check("Bug9 structured result writeback (5-tuple + error_code/exit_code/duration_ms)",
+          has_5tuple and has_writeback and has_timeout)
+    # SQL schema 含结构化列
+    sqlsrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "task_trigger.sql"), encoding="utf-8").read()
+    check("Bug9b SQL schema structured columns",
+          "error_code VARCHAR" in sqlsrc and "exit_code INT" in sqlsrc
+          and "duration_ms INT" in sqlsrc and "retry_count INT" in sqlsrc)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -171,6 +191,7 @@ def main():
     bug6_codec_v2_integrity()
     bug7_target_routing()
     bug8_task_type_dispatch()
+    bug9_structured_result()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

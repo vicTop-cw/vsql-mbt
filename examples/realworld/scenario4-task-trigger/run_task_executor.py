@@ -62,16 +62,24 @@ def build_temp_project(mbt_src: str, workdir: str) -> str:
 def compile_and_run(proj: str, target: str = "js") -> tuple:
     """按 blob 元数据 target 编译执行(R4: 消费 codec v2 target, 不再硬编码 js).
 
+    R7: 返回 (status, output, error_code, exit_code, duration_ms) 五元组——
+    结果结构化(错误码分类/退出码/耗时, 性能演化基线)。
+
     - js:   moon build --target js → node main.js
     - native: moon build --target native → 直接执行产出的 exe
     """
+    import time as _time
+    t0 = _time.time()
     # build(R4: target 来自 blob 元数据)
-    b = subprocess.run(
-        ["moon", "build", "--target", target],
-        cwd=proj, capture_output=True, text=True, timeout=120,
-    )
+    try:
+        b = subprocess.run(
+            ["moon", "build", "--target", target],
+            cwd=proj, capture_output=True, text=True, timeout=120,
+        )
+    except subprocess.TimeoutExpired:
+        return "failed", "build timeout (>120s)", "timeout", None, None
     if b.returncode != 0:
-        return "failed", "build error:\n" + (b.stderr or b.stdout)[-2000:]
+        return "failed", "build error:\n" + (b.stderr or b.stdout)[-2000:], "build_fail", b.returncode, None
     if target == "native":
         # native 产出: _build/native/debug/build/src/main/main.exe(Windows)
         exe = os.path.join(proj, "_build", "native", "debug", "build", "src", "main", "main.exe")
@@ -85,8 +93,11 @@ def compile_and_run(proj: str, target: str = "js") -> tuple:
                 if os.path.exists(exe):
                     break
         if not os.path.exists(exe):
-            return "failed", "no native artifact found after build"
-        r = subprocess.run([exe], cwd=proj, capture_output=True, text=True, timeout=30)
+            return "failed", "no native artifact found after build", "artifact_missing", None, None
+        try:
+            r = subprocess.run([exe], cwd=proj, capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            return "failed", "run timeout (>30s)", "timeout", None, None
     else:
         # js 产出(场景4实战固化路径: _build/js/debug/build/src/main/main.js)
         js_main = os.path.join(proj, "_build", "js", "debug", "build", "src", "main", "main.js")
@@ -99,11 +110,16 @@ def compile_and_run(proj: str, target: str = "js") -> tuple:
                 if os.path.exists(js_main):
                     break
         if not os.path.exists(js_main):
-            return "failed", "no js artifact found after build"
-        r = subprocess.run(["node", js_main], cwd=proj, capture_output=True, text=True, timeout=30)
+            return "failed", "no js artifact found after build", "artifact_missing", None, None
+        try:
+            r = subprocess.run(["node", js_main], cwd=proj, capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            return "failed", "run timeout (>30s)", "timeout", None, None
     out = (r.stdout or "") + (("\nSTDERR:\n" + r.stderr) if r.stderr else "")
     status = "done" if r.returncode == 0 else "failed"
-    return status, out[-4000:]
+    error_code = "none" if r.returncode == 0 else "run_fail"
+    duration_ms = int((_time.time() - t0) * 1000)
+    return status, out[-4000:], error_code, r.returncode, duration_ms
 
 
 def process_pending(conn, task_id=None):
@@ -163,20 +179,23 @@ def process_pending(conn, task_id=None):
             task_type = _meta.get("task_type", "moonbit")
             if task_type == "vsql":
                 # R6 骨架: vsql 任务走主项目编译链(emit-sql/plan)——待子项目孵化落地
-                status, output = "failed", "vsql task_type not yet implemented (subproject incubation pending)"
+                status, output = "failed", "vsql task_type not yet implemented (subproject incubation pending)", "not_implemented", None, None
             else:
                 proj = build_temp_project(src, workdir)
-                status, output = compile_and_run(proj, target=target)
+                status, output, error_code, exit_code, duration_ms = compile_and_run(proj, target=target)
+            # R7: 结构化回写(status/result/error_code/exit_code/duration_ms)
             cur.execute(
-                "UPDATE meta.code_tasks SET status = %s, result = %s WHERE task_id = %s",
-                (status, output, tid),
+                "UPDATE meta.code_tasks SET status = %s, result = %s, "
+                "error_code = %s, exit_code = %s, duration_ms = %s WHERE task_id = %s",
+                (status, output, error_code, exit_code, duration_ms, tid),
             )
             conn.commit()
-            print(f"[executor] task {tid}: {status}")
+            print(f"[executor] task {tid}: {status} (error_code={error_code} exit={exit_code} dur={duration_ms}ms)")
             processed += 1
         except Exception as e:
+            # R7: 异常也结构化回写(error_code=executor_error)
             cur.execute(
-                "UPDATE meta.code_tasks SET status = 'failed', result = %s WHERE task_id = %s",
+                "UPDATE meta.code_tasks SET status = 'failed', result = %s, error_code = 'executor_error' WHERE task_id = %s",
                 (f"executor error: {e}"[-2000:], tid),
             )
             conn.commit()
