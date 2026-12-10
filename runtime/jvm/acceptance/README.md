@@ -3,6 +3,9 @@
 四个方言的 JDBC 3 用例验收(DDL / DML / 查询取值),全部真跑:
 连接真实数据库引擎 → 执行 CREATE / INSERT → `JdbcExec.eval` 取值比对。
 
+> **本地测试环境说明**:验收程序中的 `localhost` 连接与测试账号(postgres/root/sa)
+> 均为本地一次性测试环境约定,不含任何生产凭据;密码一律参数化传入(`-OraclePassword`/`-SqlServerPassword`),无默认值。
+
 ## 快速开始
 
 ```powershell
