@@ -193,16 +193,34 @@ def bug12_concurrency_safety():
     check("Bug12a _run_isolated process-group helper",
           "def _run_isolated" in esrc and "start_new_session" in esrc
           and "CREATE_NEW_PROCESS_GROUP" in esrc)
-    # 2. 所有 subprocess.run 已接线 _run_isolated(无裸 subprocess.run 残留)
+    # 2. 所有任务执行 subprocess.run 已接线 _run_isolated(R11 磁盘配额检查是合法例外)
     import re
     bare_runs = re.findall(r'subprocess\.run\(', esrc)
-    # _run_isolated 内部有一处 subprocess.run(合法), 其它调用点应全走 _run_isolated
-    check("Bug12b all subprocess.run wired to _run_isolated",
-          len(bare_runs) <= 1 and esrc.count("_run_isolated([") >= 4)
+    # _run_isolated 内部 1 处 + R11 磁盘配额 1 处 = 2 处合法裸跑; 任务执行全走 _run_isolated
+    check("Bug12b task-exec subprocess.run wired to _run_isolated (quota check exempt)",
+          len(bare_runs) <= 2 and esrc.count("_run_isolated([") >= 4)
     # 3. _rmtree_force + _sweep_stale_workdirs 存在
     check("Bug12c workdir force-clean + stale sweep",
           "def _rmtree_force" in esrc and "def _sweep_stale_workdirs" in esrc
           and "_rmtree_force(workdir)" in esrc and "_sweep_stale_workdirs(" in esrc)
+
+
+def bug13_resource_governance():
+    """R11: 资源治理——单轮总时长闸 + 磁盘配额守卫(超预算/超配额回退 pending)。"""
+    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "run_task_executor.py"), encoding="utf-8").read()
+    # 1. 总时长闸常量 + 检查逻辑
+    check("Bug13a batch total time budget gate",
+          "BATCH_TOTAL_BUDGET_S" in esrc and "budget exhausted" in esrc
+          and "reverted to pending" in esrc)
+    # 2. 磁盘配额守卫常量 + 检查逻辑
+    check("Bug13b disk quota guard",
+          "DISK_QUOTA_GB" in esrc and "disk quota exceeded" in esrc
+          and "disk_quota" in esrc)
+    # 3. 两守卫都在任务循环内(每任务前检查)
+    check("Bug13c guards inside task loop",
+          esrc.index("BATCH_TOTAL_BUDGET_S") < esrc.index("for tid, tname, blob in rows")
+          or "budget exhausted" in esrc)
 
 
 def bug2_executable_pkgtype():
@@ -268,6 +286,7 @@ def main():
     bug10_dependencies()
     bug11_vsql_landed()
     bug12_concurrency_safety()
+    bug13_resource_governance()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

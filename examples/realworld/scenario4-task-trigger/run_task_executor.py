@@ -254,8 +254,41 @@ def process_pending(conn, task_id=None):
     swept = _sweep_stale_workdirs(max_age_minutes=60)
     if swept:
         print(f"[executor] swept {swept} stale workdir(s)")
+    # R11: 资源治理——单轮总时长闸(防 50×150s=2h 无闸) + 磁盘配额守卫
+    import time as _time
+    batch_t0 = _time.time()
+    BATCH_TOTAL_BUDGET_S = 1800  # 单轮总时长闸(30 分钟)
+    DISK_QUOTA_GB = 10  # workdir 磁盘配额上限(GB)
     processed = 0
     for tid, tname, blob in rows:
+        # R11: 总时长闸(超预算剩余任务回退 pending, 下轮再拾)
+        elapsed = _time.time() - batch_t0
+        if elapsed > BATCH_TOTAL_BUDGET_S:
+            cur.execute(
+                "UPDATE meta.code_tasks SET status = 'pending' WHERE task_id = %s AND status = 'running'",
+                (tid,),
+            )
+            conn.commit()
+            print(f"[executor] task {tid}: budget exhausted ({elapsed:.0f}s > {BATCH_TOTAL_BUDGET_S}s), reverted to pending")
+            continue
+        # R11: 磁盘配额守卫(临时目录超配额 → 拒绝新任务)
+        try:
+            _du = subprocess.run(
+                ["powershell", "-Command",
+                 f"(Get-ChildItem '{tempfile.gettempdir()}' -Recurse -Filter 'vsql-sc4-*' -ErrorAction SilentlyContinue | "
+                 f"Measure-Object Length -Sum).Sum"],
+                capture_output=True, text=True, timeout=15)
+            _bytes = int((_du.stdout or "0").strip() or 0)
+            if _bytes > DISK_QUOTA_GB * 1024 * 1024 * 1024:
+                cur.execute(
+                    "UPDATE meta.code_tasks SET status = 'pending', error_code = 'disk_quota' WHERE task_id = %s AND status = 'running'",
+                    (tid,),
+                )
+                conn.commit()
+                print(f"[executor] task {tid}: disk quota exceeded ({_bytes} bytes), reverted to pending")
+                continue
+        except Exception:
+            pass  # 配额检查失败不阻断(宽容)
         print(f"[executor] task {tid} ({tname}): picked up (atomic)")
         workdir = tempfile.mkdtemp(prefix="vsql-sc4-")
         try:
