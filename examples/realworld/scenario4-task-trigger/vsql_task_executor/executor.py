@@ -22,6 +22,7 @@ from .codec import compress, decompress, V2_PREFIX
 from .metrics import make_collector
 from .sandbox import check_source, SandboxViolation
 from .audit import make_audit_logger
+from .notifier import make_notifier
 
 # 默认 PG DSN(环境变量可覆盖; 阶段二由 StoreBackend 注入)
 PG_DSN = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
@@ -284,6 +285,8 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
     _mc = make_collector()
     # R28: 审计日志收集器(任务生命周期全记录, 路径可经 VSQL_AUDIT_FILE 覆盖)
     _al = make_audit_logger()
+    # R31: 事件通知器(webhook+callback, webhook 经 VSQL_WEBHOOK_URL 配置; 无配置时仅 callback 通道)
+    _nt = make_notifier()
     cur = conn.cursor()
     # R2: 悬挂回收(running 超阈值 → pending)
     # R14: 不用 % 拼接(psycopg2 把 % 当参数占位符), 改 f-string 安全插值(常量为 int 无注入面)
@@ -329,6 +332,11 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
                 _al.log(tid, namespace, "picked", "pending", "running", reason="executor pickup")
             except OSError:
                 pass
+            # R31: 通知发布——拾取(pending → running)
+            try:
+                _nt.notify("picked", tid, namespace, "pending", "running", reason="executor pickup")
+            except Exception:
+                pass  # 通知失败不阻断主链
     else:
         cur.execute(
             "SELECT task_id, task_name, code_blob FROM meta.code_tasks "
@@ -367,6 +375,12 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
                         reason="canceled between pickup and execute")
             except OSError:
                 pass
+            # R31: 通知发布——取消跳过(running → canceled)
+            try:
+                _nt.notify("canceled", tid, namespace, "running", "canceled",
+                           reason="canceled between pickup and execute")
+            except Exception:
+                pass  # 通知失败不阻断主链
             continue
         elapsed = time.time() - batch_t0
         if elapsed > BATCH_TOTAL_BUDGET_S:
@@ -449,6 +463,14 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
                         extra={"exit_code": exit_code, "duration_ms": duration_ms})
             except OSError:
                 pass
+            # R31: 通知发布——done/failed(running → 终态)
+            try:
+                _nt.notify("done" if status == "done" else "failed", tid, namespace,
+                           "running", status,
+                           reason=f"error_code={error_code}",
+                           extra={"exit_code": exit_code, "duration_ms": duration_ms})
+            except Exception:
+                pass  # 通知失败不阻断主链
             # R17: 重试判定——瞬时错误(timeout/executor_error)且 retry_count < MAX 时回退 pending 自动重试
             if status == "failed" and error_code in RETRYABLE_ERRORS:
                 cur.execute("SELECT retry_count FROM meta.code_tasks WHERE task_id = %s", (tid,))
@@ -467,6 +489,13 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
                                 extra={"retry_count": _rc + 1})
                     except OSError:
                         pass
+                    # R31: 通知发布——重试回退(failed → pending)
+                    try:
+                        _nt.notify("retried", tid, namespace, "failed", "pending",
+                                 reason=f"retryable {error_code}, retry {_rc + 1}/{MAX_RETRY}",
+                                 extra={"retry_count": _rc + 1})
+                    except Exception:
+                        pass  # 通知失败不阻断主链
                     if not quiet:
                         print(f"[executor] task {tid}: retryable ({error_code}), retry {_rc + 1}/{MAX_RETRY}, reverted to pending")
                     results.append(TaskResult(tid, "pending", f"retry {_rc + 1}/{MAX_RETRY} ({error_code})", error_code, exit_code, duration_ms))

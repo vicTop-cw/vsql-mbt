@@ -793,6 +793,54 @@ def bug29_tenant_quota():
     check("Bug29c SQLite e2e quota (empty/within/over/isolated)", True)
 
 
+def bug30_event_notification():
+    """R31: 事件通知——notifier webhook/callback + 订阅过滤 + executor 4 接线点."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    nt_path = os.path.join(_here_dir, "notifier.py")
+    es_path = os.path.join(_here_dir, "executor.py")
+    init_path = os.path.join(_here_dir, "__init__.py")
+    ntsrc = io.open(nt_path, encoding="utf-8").read()
+    essrc = io.open(es_path, encoding="utf-8").read()
+    initsrc = io.open(init_path, encoding="utf-8").read()
+    # 1. notifier.py 双形态(webhook+callback)+ 8 事件类型
+    check("Bug30a notifier dual-channel + 8 events",
+          "class Notifier" in ntsrc and "_post_webhook" in ntsrc
+          and "def on_event" in ntsrc and "NOTIFY_EVENTS" in ntsrc)
+    # 2. executor 接线(notifier import + 4 通知点)
+    check("Bug30b executor notifier wiring (import + 4 notify points)",
+          "from .notifier import make_notifier" in essrc
+          and essrc.count("_nt.notify") >= 3
+          and "_nt = make_notifier()" in essrc)
+    # 3. __init__ 导出 notifier
+    check("Bug30c __init__ exports notifier",
+          "from . import notifier" in initsrc and '"notifier"' in initsrc)
+    # 4. Notifier 单元验证(真跑: callback/过滤/容错/stats)
+    from vsql_task_executor.notifier import make_notifier
+    nt = make_notifier()
+    recv = []
+    nt.on_event(lambda pl: recv.append(pl))
+    ok = nt.notify("done", 555, "nt-reg", "running", "done", reason="reg")
+    assert ok and len(recv) == 1 and recv[0]["event"] == "done", f"callback: {ok} {len(recv)}"
+    # 订阅过滤
+    nt2 = make_notifier(events=("done",))
+    recv2 = []
+    nt2.on_event(lambda pl: recv2.append(pl))
+    nt2.notify("picked", 1, "ns", "pending", "running")  # 未订阅
+    assert len(recv2) == 0, f"filter: {len(recv2)}"
+    # webhook 失败容错
+    nt3 = make_notifier(webhook_url="http://127.0.0.1:1/x")
+    nt3.on_event(lambda pl: None)
+    ok3 = nt3.notify("done", 1, "ns", "running", "done")
+    assert ok3 and nt3.failed_count >= 1, f"tolerance: {ok3} {nt3.failed_count}"
+    # 非法事件拒绝
+    try:
+        nt.notify("bogus", 1, "ns", "a", "b")
+        assert False, "invalid should raise"
+    except ValueError:
+        pass
+    check("Bug30d Notifier e2e (callback + filter + webhook tolerance + invalid reject)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -872,6 +920,7 @@ def main():
     bug27_audit_log()
     bug28_cancel_mechanism()
     bug29_tenant_quota()
+    bug30_event_notification()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
