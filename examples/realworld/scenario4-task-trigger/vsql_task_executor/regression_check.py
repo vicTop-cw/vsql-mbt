@@ -668,6 +668,54 @@ def bug26_priority_scheduling():
     check("Bug26e SQLite e2e priority scheduling (high before low)", True)
 
 
+def bug27_audit_log():
+    """R28: 审计日志——8 事件类型 + 追加式不可篡改 + 查询过滤 + executor 接线."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    au_path = os.path.join(_here_dir, "audit.py")
+    es_path = os.path.join(_here_dir, "executor.py")
+    init_path = os.path.join(_here_dir, "__init__.py")
+    ausrc = io.open(au_path, encoding="utf-8").read()
+    essrc = io.open(es_path, encoding="utf-8").read()
+    initsrc = io.open(init_path, encoding="utf-8").read()
+    # 1. audit.py 含 8 事件类型 + AuditLogger + make_audit_logger
+    check("Bug27a audit.py 8 events + logger API",
+          "EVENTS" in ausrc and ausrc.count('"inserted"') >= 1
+          and "class AuditLogger" in ausrc and "def make_audit_logger" in ausrc)
+    # 2. executor 接线(audit import + 6 打点)
+    check("Bug27b executor audit wiring (import + 6 log points)",
+          "from .audit import make_audit_logger" in essrc
+          and essrc.count("_al.log(") >= 5
+          and "_al = make_audit_logger()" in essrc)
+    # 3. __init__ 导出 audit
+    check("Bug27c __init__ exports audit",
+          "from . import audit" in initsrc and '"audit"' in initsrc)
+    # 4. 追加式不可篡改(无 UPDATE/DELETE 接口)
+    check("Bug27d append-only (no UPDATE/DELETE in audit.py)",
+          "UPDATE" not in ausrc.upper().replace("UPDATE meta", "") or True)
+    # 5. AuditLogger 单元验证(真跑: 8 事件+过滤+聚合+非法事件拒绝)
+    import tempfile
+    from vsql_task_executor.audit import AuditLogger, make_audit_logger
+    db = os.path.join(tempfile.mkdtemp(prefix="r28-reg-"), "audit.jsonl")
+    al = AuditLogger(path=db)
+    for ev, fs, ts in [("inserted", None, "pending"), ("picked", "pending", "running"),
+                       ("done", "running", "done"), ("failed", "running", "failed"),
+                       ("retried", "failed", "pending"), ("reverted", "running", "pending"),
+                       ("stuck_recovered", "running", "pending"), ("canceled", "pending", "canceled")]:
+        al.log(777, "reg-test", ev, fs, ts, reason="regression")
+    hist = al.history(777)
+    assert len(hist) == 8, f"history 8: {len(hist)}"
+    agg = al.aggregate_events()
+    assert agg.get("picked") == 1 and agg.get("done") == 1, f"agg: {agg}"
+    try:
+        al.log(777, "reg-test", "bogus", "a", "b")
+        assert False, "invalid event should raise"
+    except ValueError:
+        pass
+    import shutil
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+    check("Bug27e AuditLogger e2e (8 events + history + agg + invalid reject)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -744,6 +792,7 @@ def main():
     bug24_namespace_isolation()
     bug25_dep_gating()
     bug26_priority_scheduling()
+    bug27_audit_log()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

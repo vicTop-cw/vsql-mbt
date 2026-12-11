@@ -21,6 +21,7 @@ import argparse
 from .codec import compress, decompress, V2_PREFIX
 from .metrics import make_collector
 from .sandbox import check_source, SandboxViolation
+from .audit import make_audit_logger
 
 # 默认 PG DSN(环境变量可覆盖; 阶段二由 StoreBackend 注入)
 PG_DSN = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
@@ -272,12 +273,17 @@ def compile_vsql(vsql_src, workdir, dialect="postgres"):
     return (status, _paginate_result(out)[0], error_code, _norm_exit_code(r.returncode), duration_ms)
 
 
-def process_pending(conn, task_id=None, quiet=False):
-    """拾取 pending 任务并执行, 回写结果。返回 TaskResult 列表。"""
+def process_pending(conn, task_id=None, quiet=False, namespace="default"):
+    """拾取 pending 任务并执行, 回写结果。返回 TaskResult 列表。
+
+    R28: namespace 参数透传(多租户拾取); 审计日志打点(状态全变迁 JSONL)。
+    """
     if psycopg2 is None:
         raise RuntimeError("psycopg2 not installed (pip install psycopg2-binary)")
     # R16: 监控指标收集器(JSONL 追加, 路径可经 VSQL_METRICS_FILE 覆盖)
     _mc = make_collector()
+    # R28: 审计日志收集器(任务生命周期全记录, 路径可经 VSQL_AUDIT_FILE 覆盖)
+    _al = make_audit_logger()
     cur = conn.cursor()
     # R2: 悬挂回收(running 超阈值 → pending)
     # R14: 不用 % 拼接(psycopg2 把 % 当参数占位符), 改 f-string 安全插值(常量为 int 无注入面)
@@ -285,6 +291,13 @@ def process_pending(conn, task_id=None, quiet=False):
         "UPDATE meta.code_tasks SET status = 'pending' "
         f"WHERE status = 'running' AND created_at < CURRENT_TIMESTAMP - INTERVAL '{STUCK_RECOVERY_MINUTES} minutes'"
     )
+    # R28: 审计打点——悬挂回收(running → pending; 聚合一条, 不逐任务)
+    if cur.rowcount:
+        try:
+            _al.log(None, namespace, "stuck_recovered", "running", "pending",
+                    reason=f"stuck > {STUCK_RECOVERY_MINUTES}min, count={cur.rowcount} (executor crash recovery)")
+        except OSError:
+            pass  # 审计写入失败不阻断主链
     if cur.rowcount and not quiet:
         print(f"[executor] recovered {cur.rowcount} stuck running task(s)")
     # R2: 原子拾取 + R5: 批量上限
@@ -299,6 +312,11 @@ def process_pending(conn, task_id=None, quiet=False):
         rows = cur.fetchall()
         for tid, _tname, _blob in rows:
             cur.execute("UPDATE meta.code_tasks SET status = 'running' WHERE task_id = %s", (tid,))
+            # R28: 审计打点——拾取(pending → running)
+            try:
+                _al.log(tid, namespace, "picked", "pending", "running", reason="executor pickup")
+            except OSError:
+                pass
     else:
         cur.execute(
             "SELECT task_id, task_name, code_blob FROM meta.code_tasks "
@@ -308,6 +326,11 @@ def process_pending(conn, task_id=None, quiet=False):
         rows = cur.fetchall()
         for tid, _tname, _blob in rows:
             cur.execute("UPDATE meta.code_tasks SET status = 'running' WHERE task_id = %s", (tid,))
+            # R28: 审计打点——拾取(pending → running)
+            try:
+                _al.log(tid, namespace, "picked", "pending", "running", reason="executor pickup")
+            except OSError:
+                pass
     conn.commit()
     # R10: 泄漏清扫
     swept = _sweep_stale_workdirs(max_age_minutes=WORKDIR_MAX_AGE_MINUTES)
@@ -390,6 +413,14 @@ def process_pending(conn, task_id=None, quiet=False):
                          duration_ms, target=target, task_type=task_type)
             except OSError:
                 pass  # 指标写入失败不阻断任务主链
+            # R28: 审计打点——done/failed(running → 终态)
+            try:
+                _al.log(tid, namespace, "done" if status == "done" else "failed",
+                        "running", status,
+                        reason=f"error_code={error_code}",
+                        extra={"exit_code": exit_code, "duration_ms": duration_ms})
+            except OSError:
+                pass
             # R17: 重试判定——瞬时错误(timeout/executor_error)且 retry_count < MAX 时回退 pending 自动重试
             if status == "failed" and error_code in RETRYABLE_ERRORS:
                 cur.execute("SELECT retry_count FROM meta.code_tasks WHERE task_id = %s", (tid,))
@@ -401,6 +432,13 @@ def process_pending(conn, task_id=None, quiet=False):
                         (_rc + 1, tid),
                     )
                     conn.commit()
+                    # R28: 审计打点——重试回退(failed → pending)
+                    try:
+                        _al.log(tid, namespace, "retried", "failed", "pending",
+                                reason=f"retryable {error_code}, retry {_rc + 1}/{MAX_RETRY}",
+                                extra={"retry_count": _rc + 1})
+                    except OSError:
+                        pass
                     if not quiet:
                         print(f"[executor] task {tid}: retryable ({error_code}), retry {_rc + 1}/{MAX_RETRY}, reverted to pending")
                     results.append(TaskResult(tid, "pending", f"retry {_rc + 1}/{MAX_RETRY} ({error_code})", error_code, exit_code, duration_ms))
@@ -420,6 +458,12 @@ def process_pending(conn, task_id=None, quiet=False):
                 (f"executor error: {e}"[-2000:], tid),
             )
             conn.commit()
+            # R28: 审计打点——异常失败(running → failed)
+            try:
+                _al.log(tid, namespace, "failed", "running", "failed",
+                        reason=f"executor_error: {str(e)[:100]}")
+            except OSError:
+                pass
             cur.execute("SELECT retry_count FROM meta.code_tasks WHERE task_id = %s", (tid,))
             _rc_row = cur.fetchone()
             _rc = _rc_row[0] if _rc_row else 0
