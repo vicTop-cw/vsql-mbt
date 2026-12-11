@@ -288,13 +288,17 @@ def process_pending(conn, task_id=None, quiet=False):
     if cur.rowcount and not quiet:
         print(f"[executor] recovered {cur.rowcount} stuck running task(s)")
     # R2: 原子拾取 + R5: 批量上限
+    # R22: 两路径统一——if 路径也先 fetch 再逐行 UPDATE(消除重复 fetchall)
     if task_id is not None:
         cur.execute(
-            "UPDATE meta.code_tasks SET status = 'running' "
+            "SELECT task_id, task_name, code_blob FROM meta.code_tasks "
             "WHERE task_id = %s AND status = 'pending' "
-            "RETURNING task_id, task_name, code_blob",
+            "FOR UPDATE SKIP LOCKED",
             (task_id,),
         )
+        rows = cur.fetchall()
+        for tid, _tname, _blob in rows:
+            cur.execute("UPDATE meta.code_tasks SET status = 'running' WHERE task_id = %s", (tid,))
     else:
         cur.execute(
             "SELECT task_id, task_name, code_blob FROM meta.code_tasks "
@@ -304,7 +308,6 @@ def process_pending(conn, task_id=None, quiet=False):
         rows = cur.fetchall()
         for tid, _tname, _blob in rows:
             cur.execute("UPDATE meta.code_tasks SET status = 'running' WHERE task_id = %s", (tid,))
-    rows = cur.fetchall()
     conn.commit()
     # R10: 泄漏清扫
     swept = _sweep_stale_workdirs(max_age_minutes=WORKDIR_MAX_AGE_MINUTES)
