@@ -955,6 +955,65 @@ def bug32_config_system():
     check("Bug32c Config e2e (defaults + toml + env priority + corrupt + desensitize)", True)
 
 
+def bug33_perf_baseline():
+    """R34: 性能基线——真实负载聚合 + 合成微基准 + 报告格式化 + 容错."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bp_path = os.path.join(_here_dir, "bench.py")
+    init_path = os.path.join(_here_dir, "__init__.py")
+    bps = io.open(bp_path, encoding="utf-8").read()
+    inits = io.open(init_path, encoding="utf-8").read()
+    # 1. bench.py 双基准(real+synth)+ BenchReport + 工厂
+    check("Bug33a bench.py dual benchmark + report + factory",
+          "def run_real_bench" in bps and "def run_synth_bench" in bps
+          and "class BenchReport" in bps and "def make_bench_runner" in bps
+          and "def format" in bps and "def to_jsonl" in bps)
+    # 2. __init__ 导出 bench
+    check("Bug33b __init__ exports bench",
+          "from . import bench" in inits and '"bench"' in inits)
+    # 3. 真实负载基准单元验证(合成 metrics → 吞吐/延迟/错误率)
+    import tempfile, json, time as _t
+    from vsql_task_executor.bench import run_real_bench, run_synth_bench, make_bench_runner
+    tmpdir = tempfile.mkdtemp(prefix="r34-reg-")
+    metrics_path = os.path.join(tmpdir, "metrics.jsonl")
+    with io.open(metrics_path, "w", encoding="utf-8") as f:
+        now = _t.time()
+        for i in range(10):
+            ts = _t.strftime("%Y-%m-%dT%H:%M:%S", _t.localtime(now - (10 - i) * 60))
+            status = "done" if i < 8 else "failed"
+            ec = "none" if status == "done" else "build_fail"
+            f.write(json.dumps({"ts": ts, "task_id": i, "task_name": "t" + str(i),
+                "status": status, "error_code": ec, "exit_code": 0 if status == "done" else 1,
+                "duration_ms": 100 + i * 50, "target": "js", "task_type": "moonbit"}) + chr(10))
+    rep = run_real_bench(metrics_path=metrics_path)
+    assert rep.results["tasks_total"]["value"] == 10
+    assert rep.results["tasks_done"]["value"] == 8
+    assert rep.results["error_rate"]["value"] == 20.0
+    assert rep.results["latency_p50"]["value"] is not None
+    # 损坏行容错
+    with io.open(metrics_path, "a", encoding="utf-8") as f:
+        f.write("{corrupt" + chr(10))
+    rep2 = run_real_bench(metrics_path=metrics_path)
+    assert rep2.results["tasks_total"]["value"] == 10  # 坏行跳过
+    # 4. 合成负载基准单元验证(四路径吞吐>0)
+    rep_s = run_synth_bench(iterations=30, payload_size=256)
+    for m in ("codec_compress", "codec_decompress", "audit_append_iops",
+             "metrics_append_iops", "notifier_callback_eps"):
+        assert m in rep_s.results and rep_s.results[m]["value"] > 0, m
+    # 5. 报告格式化 + JSONL 落盘
+    text = rep.format()
+    assert "BenchReport (real)" in text and "tasks_total" in text
+    jsonl_path = os.path.join(tmpdir, "bench.jsonl")
+    n = rep.to_jsonl(path=jsonl_path)
+    assert n == len(rep.results) and os.path.exists(jsonl_path)
+    # 6. 工厂验证
+    runner = make_bench_runner(real_path=metrics_path, synth_iterations=10)
+    r1, s1 = runner()
+    assert r1.kind == "real" and s1.kind == "synth"
+    import shutil
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug33c bench e2e (real aggregate + synth 4-path + report + factory + corrupt)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1037,6 +1096,7 @@ def main():
     bug30_event_notification()
     bug31_health_check()
     bug32_config_system()
+    bug33_perf_baseline()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
