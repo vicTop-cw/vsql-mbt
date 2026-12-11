@@ -631,6 +631,43 @@ def bug25_dep_gating():
     check("Bug25e SQLite e2e dep gating (A gated, B unlock after A done)", True)
 
 
+def bug26_priority_scheduling():
+    """R27: 优先级调度——priority 列 + DESC 排序 + tiebreak FIFO + 迁移幂等."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backends.py")
+    bsrc = io.open(bk_path, encoding="utf-8").read()
+    # 1. schema 含 priority 列(双后端) + prio 索引
+    check("Bug26a schema has priority column + index",
+          "priority INT NOT NULL DEFAULT 0" in bsrc
+          and "idx_code_tasks_ns_prio" in bsrc)
+    # 2. pickup 排序 priority DESC(双后端)
+    check("Bug26b pickup sorts by priority DESC",
+          bsrc.count("ORDER BY priority DESC, task_id") >= 2)
+    # 3. insert_task 含 priority 参数(三处: 抽象+双后端)
+    check("Bug26c insert_task has priority param",
+          bsrc.count("def insert_task(self, task_name, code_blob, namespace=") >= 2
+          and "priority=0" in bsrc)
+    # 4. 双后端迁移清单含 priority
+    check("Bug26d both backends migrate priority",
+          "ALTER TABLE code_tasks ADD COLUMN priority" in bsrc
+          and "ALTER TABLE meta.code_tasks ADD COLUMN priority" in bsrc)
+    # 5. SQLite 端到端优先级调度(真跑)
+    import tempfile
+    from vsql_task_executor.backends import make_backend
+    db = os.path.join(tempfile.mkdtemp(prefix="r27-reg-"), "tasks.db")
+    b = make_backend("sqlite", db_path=db)
+    b.init_schema()
+    b.insert_task("r27_sq_low", "blobL", namespace="prio-sq", priority=1)
+    b.insert_task("r27_sq_high", "blobH", namespace="prio-sq", priority=10)
+    rows = b.pickup(limit=10, namespace="prio-sq")
+    names = [r[1] for r in rows]
+    assert names == ["r27_sq_high", "r27_sq_low"], "prio order: %s" % names
+    b.close()
+    import shutil
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+    check("Bug26e SQLite e2e priority scheduling (high before low)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -706,6 +743,7 @@ def main():
     bug23_release_readiness()
     bug24_namespace_isolation()
     bug25_dep_gating()
+    bug26_priority_scheduling()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

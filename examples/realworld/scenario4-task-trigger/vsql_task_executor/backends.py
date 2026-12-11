@@ -30,11 +30,13 @@ CREATE TABLE IF NOT EXISTS code_tasks (
   duration_ms INTEGER,
   retry_count INTEGER NOT NULL DEFAULT 0,
   depends_on TEXT NOT NULL DEFAULT '',
+  priority INT NOT NULL DEFAULT 0,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   finished_at TIMESTAMP,
   UNIQUE(namespace, task_name)
 );
 CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_status ON code_tasks(namespace, status);
+CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_prio ON code_tasks(namespace, priority, task_id);
 CREATE TRIGGER IF NOT EXISTS trg_code_tasks_pending
   BEFORE INSERT ON code_tasks
 BEGIN
@@ -56,11 +58,13 @@ CREATE TABLE IF NOT EXISTS meta.code_tasks (
   duration_ms INT,
   retry_count INT NOT NULL DEFAULT 0,
   depends_on TEXT NOT NULL DEFAULT '',
+  priority INT NOT NULL DEFAULT 0,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   finished_at TIMESTAMP,
   UNIQUE(namespace, task_name)
 );
 CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_status ON meta.code_tasks(namespace, status);
+CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_prio ON meta.code_tasks(namespace, priority, task_id);
 CREATE OR REPLACE FUNCTION meta.mark_task_pending() RETURNS TRIGGER AS $$
 BEGIN
   NEW.status := 'pending';
@@ -97,7 +101,7 @@ class StoreBackend:
     def write_back(self, tid, status, result, error_code, exit_code, duration_ms):
         raise NotImplementedError
 
-    def insert_task(self, task_name, code_blob, namespace="default", depends_on=""):
+    def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0):
         raise NotImplementedError
 
     def schema_sql(self):
@@ -121,12 +125,25 @@ class SqliteBackend(StoreBackend):
             self.conn.execute("ALTER TABLE code_tasks ADD COLUMN namespace VARCHAR(64) NOT NULL DEFAULT 'default'")
         except sqlite3.OperationalError:
             pass  # 列已存在
+        # R26/R27: depends_on + priority 列迁移(旧表幂等加列)
+        try:
+            self.conn.execute("ALTER TABLE code_tasks ADD COLUMN depends_on TEXT NOT NULL DEFAULT ''")
+        except sqlite3.OperationalError:
+            pass
+        try:
+            self.conn.execute("ALTER TABLE code_tasks ADD COLUMN priority INT NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
         try:
             self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_code_tasks_ns_name ON code_tasks(namespace, task_name)")
         except sqlite3.OperationalError:
             pass
         try:
             self.conn.execute("CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_status ON code_tasks(namespace, status)")
+        except sqlite3.OperationalError:
+            pass
+        try:
+            self.conn.execute("CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_prio ON code_tasks(namespace, priority, task_id)")
         except sqlite3.OperationalError:
             pass
         self.conn.commit()
@@ -155,9 +172,10 @@ class SqliteBackend(StoreBackend):
             # R26: 单任务拾取也做依赖检查
             rows = [r for r in rows if self._deps_satisfied(r[0], namespace)]
         else:
+            # R27: 优先级调度——priority 降序(高优先级先拾), task_id 升序 tiebreak(同优先级 FIFO)
             cur = self.conn.execute(
                 "SELECT task_id, task_name, code_blob FROM code_tasks "
-                "WHERE namespace = ? AND status = 'pending' ORDER BY task_id",
+                "WHERE namespace = ? AND status = 'pending' ORDER BY priority DESC, task_id",
                 (namespace,),
             )
             # R26: 应用层依赖过滤(全量取回后筛, limit 在筛后生效)
@@ -195,12 +213,13 @@ class SqliteBackend(StoreBackend):
         )
         return cur2.fetchone()[0] == 0
 
-    def insert_task(self, task_name, code_blob, namespace="default", depends_on=""):
+    def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0):
         """R25: 插入任务行(namespace 隔离); 触发器标记 pending。
-        R26: depends_on 依赖声明(逗号分隔 task_id 串, 空=无依赖)。"""
+        R26: depends_on 依赖声明(逗号分隔 task_id 串, 空=无依赖)。
+        R27: priority 优先级(整数, 越大越先拾; 缺省 0=FIFO)。"""
         cur = self.conn.execute(
-            "INSERT INTO code_tasks (task_name, namespace, code_blob, depends_on) VALUES (?, ?, ?, ?)",
-            (task_name, namespace, code_blob, depends_on),
+            "INSERT INTO code_tasks (task_name, namespace, code_blob, depends_on, priority) VALUES (?, ?, ?, ?, ?)",
+            (task_name, namespace, code_blob, depends_on, priority),
         )
         self.conn.commit()
         return cur.lastrowid
@@ -247,13 +266,16 @@ class PgBackend(StoreBackend):
         # R25: 幂等列迁移前置(autocommit 独立执行; SCHEMA_PG 的触发器函数引用 NEW.namespace,
         # 旧表无此列时 CREATE TRIGGER/FUNCTION 会失败——必须先加列再跑 schema)
         # R26: depends_on 列也需迁移(旧表无此列致 INSERT 报 UndefinedColumn)
+        # R27: priority 列也需迁移(旧表无此列致 ORDER BY priority 报错)
         self.conn.autocommit = True
         cur = self.conn.cursor()
         for stmt in (
             "ALTER TABLE meta.code_tasks ADD COLUMN namespace VARCHAR(64) NOT NULL DEFAULT 'default'",
             "ALTER TABLE meta.code_tasks ADD COLUMN depends_on TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE meta.code_tasks ADD COLUMN priority INT NOT NULL DEFAULT 0",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_code_tasks_ns_name ON meta.code_tasks(namespace, task_name)",
             "CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_status ON meta.code_tasks(namespace, status)",
+            "CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_prio ON meta.code_tasks(namespace, priority, task_id)",
         ):
             try:
                 cur.execute(stmt)
@@ -290,9 +312,10 @@ class PgBackend(StoreBackend):
             # R26: 单任务拾取也做依赖检查
             rows = [r for r in rows if self._deps_satisfied(r[0], namespace)]
         else:
+            # R27: 优先级调度——priority 降序(高优先级先拾), task_id 升序 tiebreak(同优先级 FIFO)
             cur.execute(
                 "SELECT task_id, task_name, code_blob FROM meta.code_tasks "
-                "WHERE namespace = %s AND status = 'pending' ORDER BY task_id "
+                "WHERE namespace = %s AND status = 'pending' ORDER BY priority DESC, task_id "
                 "FOR UPDATE SKIP LOCKED",
                 (namespace,),
             )
@@ -331,14 +354,15 @@ class PgBackend(StoreBackend):
         )
         return cur.fetchone()[0] == 0
 
-    def insert_task(self, task_name, code_blob, namespace="default", depends_on=""):
+    def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0):
         """R25: 插入任务行(namespace 隔离); 触发器标记 pending。
-        R26: depends_on 依赖声明(逗号分隔 task_id 串, 空=无依赖)。"""
+        R26: depends_on 依赖声明(逗号分隔 task_id 串, 空=无依赖)。
+        R27: priority 优先级(整数, 越大越先拾; 缺省 0=FIFO)。"""
         cur = self.conn.cursor()
         cur.execute(
-            "INSERT INTO meta.code_tasks (task_name, namespace, code_blob, depends_on) "
-            "VALUES (%s, %s, %s, %s) RETURNING task_id",
-            (task_name, namespace, code_blob, depends_on),
+            "INSERT INTO meta.code_tasks (task_name, namespace, code_blob, depends_on, priority) "
+            "VALUES (%s, %s, %s, %s, %s) RETURNING task_id",
+            (task_name, namespace, code_blob, depends_on, priority),
         )
         tid = cur.fetchone()[0]
         self.conn.commit()
