@@ -23,6 +23,7 @@ from .metrics import make_collector
 from .sandbox import check_source, SandboxViolation
 from .audit import make_audit_logger
 from .notifier import make_notifier
+from .health import make_health_checker
 
 # 默认 PG DSN(环境变量可覆盖; 阶段二由 StoreBackend 注入)
 PG_DSN = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
@@ -287,6 +288,8 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
     _al = make_audit_logger()
     # R31: 事件通知器(webhook+callback, webhook 经 VSQL_WEBHOOK_URL 配置; 无配置时仅 callback 通道)
     _nt = make_notifier()
+    # R32: 健康检查器(心跳打点, 路径经 VSQL_HEARTBEAT_FILE 配置; watch 循环每轮 beat)
+    _hc = make_health_checker()
     cur = conn.cursor()
     # R2: 悬挂回收(running 超阈值 → pending)
     # R14: 不用 % 拼接(psycopg2 把 % 当参数占位符), 改 f-string 安全插值(常量为 int 无注入面)
@@ -555,15 +558,25 @@ def run_once(task_id=None, dsn=None, quiet=False):
 
 
 def watch(interval=5, dsn=None, quiet=False):
-    """持续轮询(公共 API)。阻塞直到 KeyboardInterrupt。"""
+    """持续轮询(公共 API)。阻塞直到 KeyboardInterrupt。
+
+    R32: 每轮心跳打点(watch 循环健康探测的基础)。
+    """
     if psycopg2 is None:
         raise RuntimeError("psycopg2 not installed")
     conn = psycopg2.connect(dsn or PG_DSN)
+    # R32: 健康检查器(watch 循环每轮 beat, 监控方读最新心跳判活)
+    _hc_watch = make_health_checker()
     if not quiet:
         print(f"[executor] watching ({interval}s interval, Ctrl-C to stop)")
     try:
         while True:
             n = len(process_pending(conn, quiet=quiet))
+            # R32: 心跳打点(每轮, 无论有无任务)
+            try:
+                _hc_watch.beat()
+            except OSError:
+                pass  # 心跳写入失败不阻断轮询
             if n == 0:
                 time.sleep(interval)
     except KeyboardInterrupt:

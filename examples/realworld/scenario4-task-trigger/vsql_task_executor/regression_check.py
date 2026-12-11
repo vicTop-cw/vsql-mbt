@@ -841,6 +841,67 @@ def bug30_event_notification():
     check("Bug30d Notifier e2e (callback + filter + webhook tolerance + invalid reject)", True)
 
 
+def bug31_health_check():
+    """R32: 健康检查——心跳打点 + liveness/readiness 探测 + executor watch 接线."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    hp_path = os.path.join(_here_dir, "health.py")
+    es_path = os.path.join(_here_dir, "executor.py")
+    init_path = os.path.join(_here_dir, "__init__.py")
+    hpsrc = io.open(hp_path, encoding="utf-8").read()
+    essrc = io.open(es_path, encoding="utf-8").read()
+    initsrc = io.open(init_path, encoding="utf-8").read()
+    # 1. health.py 三层探测(beat/liveness/readiness)+ 状态常量
+    check("Bug31a health.py beat/liveness/readiness + status constants",
+          "class HealthChecker" in hpsrc and "def beat" in hpsrc
+          and "def liveness" in hpsrc and "def readiness" in hpsrc
+          and "STATUS_ALIVE" in hpsrc and "STATUS_STALE" in hpsrc and "STATUS_DEAD" in hpsrc)
+    # 2. executor 接线(health import + watch beat)
+    check("Bug31b executor health wiring (import + watch beat)",
+          "from .health import make_health_checker" in essrc
+          and "_hc_watch.beat()" in essrc
+          and "_hc = make_health_checker()" in essrc)
+    # 3. __init__ 导出 health
+    check("Bug31c __init__ exports health",
+          "from . import health" in initsrc and '"health"' in initsrc)
+    # 4. HealthChecker 单元验证(真跑: beat/liveness 三态/readiness 两态/容错)
+    import tempfile, json, time as _t
+    from vsql_task_executor.health import make_health_checker, STATUS_ALIVE, STATUS_STALE, STATUS_DEAD
+    hf = os.path.join(tempfile.mkdtemp(prefix="r32-reg-"), "hb.jsonl")
+    hc = make_health_checker(heartbeat_path=hf, executor_id="reg-exec")
+    hc.beat(); hc.beat()
+    assert hc.stats()["beat_count"] == 2
+    st, dt = hc.liveness()
+    assert st == STATUS_ALIVE and dt["age_s"] < 5, f"alive: {st} {dt}"
+    # stale: 篡改 ts 为 2 分钟前
+    lines = io.open(hf, encoding="utf-8").read().strip().split(chr(10))
+    rec = json.loads(lines[-1])
+    rec["ts"] = _t.strftime("%Y-%m-%dT%H:%M:%S", _t.localtime(_t.time() - 120))
+    lines[-1] = json.dumps(rec)
+    io.open(hf, "w", encoding="utf-8", newline=chr(10)).write(chr(10).join(lines) + chr(10))
+    st2, dt2 = hc.liveness(stale_s=60)
+    assert st2 == STATUS_STALE, f"stale: {st2}"
+    # dead: 无心跳文件
+    hc3 = make_health_checker(heartbeat_path=os.path.join(tempfile.gettempdir(), "r32reg-none.jsonl"))
+    st3, _ = hc3.liveness()
+    assert st3 == STATUS_DEAD, f"dead: {st3}"
+    # readiness degraded(坏后端)
+    hc.beat()  # 恢复新鲜
+    class FakeBroken:
+        class conn:
+            @staticmethod
+            def cursor():
+                raise RuntimeError("refused")
+    st4, dt4 = hc.readiness(backend=FakeBroken())
+    assert st4 == "degraded", f"degraded: {st4}"
+    # 损坏行容错
+    with io.open(hf, "a", encoding="utf-8") as f:
+        f.write("{corrupt" + chr(10))
+    assert hc.last_beat() is not None
+    import shutil
+    shutil.rmtree(os.path.dirname(hf), ignore_errors=True)
+    check("Bug31d HealthChecker e2e (beat + liveness 3-state + readiness degraded + corrupt)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -921,6 +982,7 @@ def main():
     bug28_cancel_mechanism()
     bug29_tenant_quota()
     bug30_event_notification()
+    bug31_health_check()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
