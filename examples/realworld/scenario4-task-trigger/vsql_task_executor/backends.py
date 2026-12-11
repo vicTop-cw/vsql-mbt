@@ -20,7 +20,8 @@ import sqlite3
 SCHEMA_SQLITE = """
 CREATE TABLE IF NOT EXISTS code_tasks (
   task_id INTEGER PRIMARY KEY AUTOINCREMENT,
-  task_name VARCHAR(128) NOT NULL UNIQUE,
+  task_name VARCHAR(128) NOT NULL,
+  namespace VARCHAR(64) NOT NULL DEFAULT 'default',
   code_blob TEXT NOT NULL,
   status VARCHAR(16) NOT NULL DEFAULT 'pending',
   result TEXT,
@@ -29,8 +30,10 @@ CREATE TABLE IF NOT EXISTS code_tasks (
   duration_ms INTEGER,
   retry_count INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  finished_at TIMESTAMP
+  finished_at TIMESTAMP,
+  UNIQUE(namespace, task_name)
 );
+CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_status ON code_tasks(namespace, status);
 CREATE TRIGGER IF NOT EXISTS trg_code_tasks_pending
   BEFORE INSERT ON code_tasks
 BEGIN
@@ -42,7 +45,8 @@ SCHEMA_PG = """
 CREATE SCHEMA IF NOT EXISTS meta;
 CREATE TABLE IF NOT EXISTS meta.code_tasks (
   task_id SERIAL PRIMARY KEY,
-  task_name VARCHAR(128) NOT NULL UNIQUE,
+  task_name VARCHAR(128) NOT NULL,
+  namespace VARCHAR(64) NOT NULL DEFAULT 'default',
   code_blob TEXT NOT NULL,
   status VARCHAR(16) NOT NULL DEFAULT 'pending',
   result TEXT,
@@ -51,8 +55,10 @@ CREATE TABLE IF NOT EXISTS meta.code_tasks (
   duration_ms INT,
   retry_count INT NOT NULL DEFAULT 0,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  finished_at TIMESTAMP
+  finished_at TIMESTAMP,
+  UNIQUE(namespace, task_name)
 );
+CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_status ON meta.code_tasks(namespace, status);
 CREATE OR REPLACE FUNCTION meta.mark_task_pending() RETURNS TRIGGER AS $$
 BEGIN
   NEW.status := 'pending';
@@ -68,12 +74,16 @@ CREATE TRIGGER trg_code_tasks_pending
 
 
 class StoreBackend:
-    """StoreBackend 抽象基类(PG/SQLite 双后端, 与 fist-mbt store.mbt 同构)。"""
+    """StoreBackend 抽象基类(PG/SQLite 双后端, 与 fist-mbt store.mbt 同构)。
 
-    def recover_stuck(self, minutes):
+    R25: namespace 多租户支持——所有接口加 namespace 参数(缺省 'default'),
+    与 fist-mbt 的 multi-tenant namespaces 对齐(隔离自动化运行, 不碰 default)。
+    """
+
+    def recover_stuck(self, minutes, namespace="default"):
         raise NotImplementedError
 
-    def pickup(self, task_id=None, limit=50):
+    def pickup(self, task_id=None, limit=50, namespace="default"):
         raise NotImplementedError
 
     def mark_running(self, tid):
@@ -83,6 +93,9 @@ class StoreBackend:
         raise NotImplementedError
 
     def write_back(self, tid, status, result, error_code, exit_code, duration_ms):
+        raise NotImplementedError
+
+    def insert_task(self, task_name, code_blob, namespace="default"):
         raise NotImplementedError
 
     def schema_sql(self):
@@ -101,36 +114,60 @@ class SqliteBackend(StoreBackend):
 
     def init_schema(self):
         self.conn.executescript(SCHEMA_SQLITE)
+        # R25: 幂等列迁移(namespace 列对已存在表生效; CREATE TABLE IF NOT EXISTS 是 no-op)
+        try:
+            self.conn.execute("ALTER TABLE code_tasks ADD COLUMN namespace VARCHAR(64) NOT NULL DEFAULT 'default'")
+        except sqlite3.OperationalError:
+            pass  # 列已存在
+        try:
+            self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_code_tasks_ns_name ON code_tasks(namespace, task_name)")
+        except sqlite3.OperationalError:
+            pass
+        try:
+            self.conn.execute("CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_status ON code_tasks(namespace, status)")
+        except sqlite3.OperationalError:
+            pass
         self.conn.commit()
 
-    def recover_stuck(self, minutes):
+    def recover_stuck(self, minutes, namespace="default"):
         cur = self.conn.execute(
             "UPDATE code_tasks SET status = 'pending' "
-            "WHERE status = 'running' AND created_at < datetime('now', ?)",
-            (f"-{minutes} minutes",),
+            "WHERE status = 'running' AND namespace = ? "
+            "AND created_at < datetime('now', ?)",
+            (namespace, f"-{minutes} minutes"),
         )
         self.conn.commit()
         return cur.rowcount
 
-    def pickup(self, task_id=None, limit=50):
+    def pickup(self, task_id=None, limit=50, namespace="default"):
+        # R25: namespace 过滤(多租户隔离拾取)
         # SQLite 单写者: 无并发拾取竞态, 直接 SELECT + UPDATE(事务内)
         if task_id is not None:
             cur = self.conn.execute(
                 "SELECT task_id, task_name, code_blob FROM code_tasks "
-                "WHERE task_id = ? AND status = 'pending'",
-                (task_id,),
+                "WHERE task_id = ? AND namespace = ? AND status = 'pending'",
+                (task_id, namespace),
             )
         else:
             cur = self.conn.execute(
                 "SELECT task_id, task_name, code_blob FROM code_tasks "
-                "WHERE status = 'pending' ORDER BY task_id LIMIT ?",
-                (limit,),
+                "WHERE namespace = ? AND status = 'pending' ORDER BY task_id LIMIT ?",
+                (namespace, limit),
             )
         rows = cur.fetchall()
         for tid, _name, _blob in rows:
             self.conn.execute("UPDATE code_tasks SET status = 'running' WHERE task_id = ?", (tid,))
         self.conn.commit()
         return rows
+
+    def insert_task(self, task_name, code_blob, namespace="default"):
+        """R25: 插入任务行(namespace 隔离); 触发器标记 pending。"""
+        cur = self.conn.execute(
+            "INSERT INTO code_tasks (task_name, namespace, code_blob) VALUES (?, ?, ?)",
+            (task_name, namespace, code_blob),
+        )
+        self.conn.commit()
+        return cur.lastrowid
 
     def mark_running(self, tid):
         self.conn.execute("UPDATE code_tasks SET status = 'running' WHERE task_id = ?", (tid,))
@@ -171,40 +208,69 @@ class PgBackend(StoreBackend):
         return SCHEMA_PG
 
     def init_schema(self):
+        # R25: 幂等列迁移前置(autocommit 独立执行; SCHEMA_PG 的触发器函数引用 NEW.namespace,
+        # 旧表无此列时 CREATE TRIGGER/FUNCTION 会失败——必须先加列再跑 schema)
+        self.conn.autocommit = True
         cur = self.conn.cursor()
+        for stmt in (
+            "ALTER TABLE meta.code_tasks ADD COLUMN namespace VARCHAR(64) NOT NULL DEFAULT 'default'",
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_code_tasks_ns_name ON meta.code_tasks(namespace, task_name)",
+            "CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_status ON meta.code_tasks(namespace, status)",
+        ):
+            try:
+                cur.execute(stmt)
+            except Exception:
+                pass  # 列/索引已存在(幂等)
+        self.conn.autocommit = False
         cur.execute(SCHEMA_PG)
         self.conn.commit()
 
-    def recover_stuck(self, minutes):
+    def recover_stuck(self, minutes, namespace="default"):
         cur = self.conn.cursor()
         cur.execute(
             "UPDATE meta.code_tasks SET status = 'pending' "
-            f"WHERE status = 'running' AND created_at < CURRENT_TIMESTAMP - INTERVAL '{int(minutes)} minutes'"
+            "WHERE status = 'running' AND namespace = %s "
+            f"AND created_at < CURRENT_TIMESTAMP - INTERVAL '{int(minutes)} minutes'",
+            (namespace,),
         )
         n = cur.rowcount
         self.conn.commit()
         return n
 
-    def pickup(self, task_id=None, limit=50):
+    def pickup(self, task_id=None, limit=50, namespace="default"):
+        # R25: namespace 过滤(多租户隔离拾取, 与 fist-mbt 对齐)
         cur = self.conn.cursor()
         if task_id is not None:
             cur.execute(
                 "SELECT task_id, task_name, code_blob FROM meta.code_tasks "
-                "WHERE task_id = %s AND status = 'pending' "
+                "WHERE task_id = %s AND namespace = %s AND status = 'pending' "
                 "FOR UPDATE SKIP LOCKED",
-                (task_id,),
+                (task_id, namespace),
             )
         else:
             cur.execute(
                 "SELECT task_id, task_name, code_blob FROM meta.code_tasks "
-                f"WHERE status = 'pending' ORDER BY task_id LIMIT {int(limit)} "
-                "FOR UPDATE SKIP LOCKED"
+                "WHERE namespace = %s AND status = 'pending' ORDER BY task_id "
+                f"LIMIT {int(limit)} "
+                "FOR UPDATE SKIP LOCKED",
+                (namespace,),
             )
         rows = cur.fetchall()
         for tid, _name, _blob in rows:
             cur.execute("UPDATE meta.code_tasks SET status = 'running' WHERE task_id = %s", (tid,))
         self.conn.commit()
         return rows
+
+    def insert_task(self, task_name, code_blob, namespace="default"):
+        """R25: 插入任务行(namespace 隔离); 触发器标记 pending。"""
+        cur = self.conn.cursor()
+        cur.execute(
+            "INSERT INTO meta.code_tasks (task_name, namespace, code_blob) VALUES (%s, %s, %s) RETURNING task_id",
+            (task_name, namespace, code_blob),
+        )
+        tid = cur.fetchone()[0]
+        self.conn.commit()
+        return tid
 
     def mark_running(self, tid):
         cur = self.conn.cursor()

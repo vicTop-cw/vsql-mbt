@@ -552,6 +552,44 @@ def bug23_release_readiness():
           )
 
 
+def bug24_namespace_isolation():
+    """R25: 多租户 namespace 隔离——schema 列 + 接口参数 + SQLite 端到端隔离."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backends.py")
+    bsrc = io.open(bk_path, encoding="utf-8").read()
+    # 1. schema 含 namespace 列 + UNIQUE(namespace, task_name)
+    check("Bug24a schema has namespace column + unique index",
+          "namespace VARCHAR(64)" in bsrc and "UNIQUE(namespace, task_name)" in bsrc
+          and "idx_code_tasks_ns_status" in bsrc)
+    # 2. 接口含 namespace 参数(pickup/recover_stuck/insert_task)
+    check("Bug24b interface has namespace params",
+          "def pickup(self, task_id=None, limit=50, namespace=" in bsrc
+          and "def recover_stuck(self, minutes, namespace=" in bsrc
+          and "def insert_task(self, task_name, code_blob, namespace=" in bsrc)
+    # 3. 幂等迁移前置(PgBackend init_schema 先 ALTER 再 SCHEMA_PG)
+    check("Bug24c PgBackend idempotent migration first",
+          "ALTER TABLE meta.code_tasks ADD COLUMN namespace" in bsrc
+          and bsrc.index("ALTER TABLE meta.code_tasks ADD COLUMN namespace") < bsrc.index("cur.execute(SCHEMA_PG)"))
+    # 4. SQLite 端到端 namespace 隔离(真跑)
+    import tempfile
+    from vsql_task_executor.backends import make_backend
+    db = os.path.join(tempfile.mkdtemp(prefix="r25-reg-"), "tasks.db")
+    b = make_backend("sqlite", db_path=db)
+    b.init_schema()
+    t1 = b.insert_task("r25_sqlite_a", "blobA", namespace="tenant-x")
+    t2 = b.insert_task("r25_sqlite_b", "blobB", namespace="tenant-y")
+    rows_x = b.pickup(limit=10, namespace="tenant-x")
+    names_x = [r[1] for r in rows_x]
+    assert "r25_sqlite_a" in names_x and "r25_sqlite_b" not in names_x, "sqlite isolation: %s" % names_x
+    rows_y = b.pickup(limit=10, namespace="tenant-y")
+    names_y = [r[1] for r in rows_y]
+    assert "r25_sqlite_b" in names_y, "sqlite tenant-y: %s" % names_y
+    b.close()
+    import shutil
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+    check("Bug24d SQLite e2e namespace isolation (tenant-x/y)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -625,6 +663,7 @@ def main():
     bug21_result_pagination()
     bug22_api_doc()
     bug23_release_readiness()
+    bug24_namespace_isolation()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
