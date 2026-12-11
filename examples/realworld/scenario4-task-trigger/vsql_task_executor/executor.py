@@ -20,6 +20,7 @@ import argparse
 
 from .codec import compress, decompress, V2_PREFIX
 from .metrics import make_collector
+from .sandbox import check_source, SandboxViolation
 
 # 默认 PG DSN(环境变量可覆盖; 阶段二由 StoreBackend 注入)
 PG_DSN = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
@@ -292,6 +293,20 @@ def process_pending(conn, task_id=None, quiet=False):
                 dialect = _meta.get("dialect", "postgres")
                 status, output, error_code, exit_code, duration_ms = compile_vsql(src, workdir, dialect=dialect)
             else:
+                # R18: 沙箱静态检查(编译前, 危险模式拒绝 error_code='sandbox_deny')
+                try:
+                    _warns = check_source(src)
+                except SandboxViolation as _sv:
+                    cur.execute(
+                        "UPDATE meta.code_tasks SET status = 'failed', result = %s, "
+                        "error_code = 'sandbox_deny' WHERE task_id = %s",
+                        (f"sandbox deny: {_sv.reason}", tid),
+                    )
+                    conn.commit()
+                    if not quiet:
+                        print(f"[executor] task {tid}: sandbox deny ({_sv.reason})")
+                    results.append(TaskResult(tid, "failed", f"sandbox deny: {_sv.reason}", "sandbox_deny", None, None))
+                    continue
                 deps = _meta.get("dependencies", "")
                 proj = build_temp_project(src, workdir, dependencies=deps)
                 status, output, error_code, exit_code, duration_ms = compile_and_run(proj, target=target)

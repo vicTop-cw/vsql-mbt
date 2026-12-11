@@ -1,1 +1,2 @@
 {"ts": "2026-12-11T17:57:55", "task_id": 19, "task_name": "r17_bad", "status": "failed", "error_code": "build_fail", "exit_code": 2147483647, "duration_ms": null, "target": "js", "task_type": "moonbit"}
+{"ts": "2026-12-11T18:02:37", "task_id": 22, "task_name": "r18_safe_pass", "status": "done", "error_code": "none", "exit_code": 0, "duration_ms": 17384, "target": "js", "task_type": "moonbit"}

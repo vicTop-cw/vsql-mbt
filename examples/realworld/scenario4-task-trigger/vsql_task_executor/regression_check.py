@@ -358,6 +358,42 @@ def bug17_retry_and_exit_code():
           "conn.rollback()" in esrc and "InFailedSqlTransaction" in esrc)
 
 
+def bug18_sandbox():
+    """R18: 安全沙箱——静态检查(危险模式拒绝)+executor 接线+三层防护。"""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    sbox_path = os.path.join(_here_dir, "sandbox.py")
+    esrc_path = os.path.join(_here_dir, "executor.py")
+    sbox = io.open(sbox_path, encoding="utf-8").read()
+    esrc = io.open(esrc_path, encoding="utf-8").read()
+    # 1. DENY/WARN 模式集存在
+    check("Bug18a DENY/WARN pattern sets",
+          "DENY_PATTERNS" in sbox and "WARN_PATTERNS" in sbox
+          and "network import" in sbox and "dynamic code execution" in sbox)
+    # 2. scan_source + check_source + SandboxViolation
+    check("Bug18b scan/check/SandboxViolation API",
+          "def scan_source" in sbox and "def check_source" in sbox
+          and "class SandboxViolation" in sbox)
+    # 3. executor 接线(编译前静态检查)
+    check("Bug18c executor wired to sandbox (pre-compile check)",
+          "from .sandbox import check_source" in esrc
+          and "check_source(src)" in esrc
+          and "sandbox_deny" in esrc)
+    # 4. 单元验证: 安全源码无 violation, 危险源码 violation
+    from vsql_task_executor.sandbox import scan_source, check_source, SandboxViolation
+    safe = 'fn main {\n  println("ok")\n}\n'
+    v_safe, _ = scan_source(safe)
+    assert len(v_safe) == 0, "safe source should have no violations"
+    net = 'import {\n  "moonbitlang/core/net" @net,\n}\nfn main {\n  net.connect("x")\n}\n'
+    v_net, _ = scan_source(net)
+    assert len(v_net) >= 1, "net source should violate"
+    try:
+        check_source(net)
+        assert False, "check_source should raise"
+    except SandboxViolation:
+        pass
+    check("Bug18d sandbox scan units (safe pass + net deny)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -425,6 +461,7 @@ def main():
     bug15_store_backend()
     bug16_metrics_jsonl()
     bug17_retry_and_exit_code()
+    bug18_sandbox()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
