@@ -15,7 +15,7 @@
 
 ### 工程与文档收口
 
-- **CI**：补 `adapters/cli/sqlite_ffi.wasm-gc.mbt`——此前 wasm-gc 缺 sqlite FFI 桩，`moon test --target all` 直接编译失败（`run_eval` 未绑定）；格式门禁从 CI 移到提交钩子 `.githooks/pre-commit`（CI 侧工具链只能走 latest/nightly 通道，精确版本归档不可得，格式化器版本会漂移）；CI 增加显式 `moon build` 步骤；musl 静态链接 job 暂改为非阻断（glibc 专有符号别名已补，未在真实 musl 环境验证）
+- **CI**：补 `adapters/cli/sqlite_ffi.wasm-gc.mbt`——此前 wasm-gc 缺 sqlite FFI 桩，`moon test --target all` 直接编译失败（`run_eval` 未绑定）；格式门禁从 CI 移到提交钩子 `.githooks/pre-commit`（CI 侧工具链只能走 latest/nightly 通道，精确版本归档不可得，格式化器版本会漂移）；CI 增加显式 `moon build` 步骤；musl 静态链接 job 暂改为非阻断（glibc 专有符号别名已补，未在真实 musl 环境验证）；Windows runner 的 `core.autocrlf=true` 把 LF 金样检出成 CRLF、致 68 条金样逐字节比对全红——加 `.gitattributes` 锁定 LF 行尾，并把金样读取侧统一 LF 归一（不依赖检出行为，评审/用户本地 git 配置不可控）
 - **验收脚本** `runtime/jvm/acceptance/run_all.ps1`：补 `-SqlServerPassword`（此前 sqlserver 分支读取未声明变量，永远跑不起来）与 `-SparkCli`；补 spark 分支（此前落入 unknown dialect）；Oracle 驱动改从 Maven Central 获取（此前硬编码本机 `E:\Oracle\sqlcl\lib\ojdbc11.jar`）；仅在真的要跑 oracle 时才要求 Oracle 密码
 - **文档**：README / 验收指南 / AGENTS 的方言口径统一为"编译器方言 2 个 + 执行目标 4 类 JDBC + Spark CLI"；写死的金样数字（112）改为实测可复算口径（134 个 `.vsql` 输入、124 条 golden 用例）；README 状态段更新到 2026-12-11
 - **申报材料入库** `docs/competition/`：项目申报书（对外提交件）、项目立项卡、初审缺口诊断报告
