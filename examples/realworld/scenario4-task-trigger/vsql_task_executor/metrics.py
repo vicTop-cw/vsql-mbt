@@ -1,0 +1,109 @@
+"""vsql_task_executor.metrics: 监控指标(JSONL 导出 + 聚合统计, R16).
+
+为 fist-mbt 依赖做准备: fist-mbt 的 board/health 看板需消费任务执行指标——
+本模块每任务执行后追加一行 JSONL(时间戳/任务/状态/错误码/耗时), 并提供聚合查询。
+
+JSONL 行格式(每行一个 JSON 对象, 追加式写入, 看板 tail -f 即实时):
+  {"ts": "2026-12-11T10:30:00", "task_id": 5, "task_name": "...",
+   "status": "done", "error_code": "none", "exit_code": 0,
+   "duration_ms": 3711, "target": "js", "task_type": "moonbit"}
+
+聚合统计(看板消费):
+  - total/done/failed/pending 计数
+  - error_code 分布(build_fail/run_fail/timeout/...)
+  - duration 分位数(p50/p95/max, 性能基线)
+  - 按 task_type/target 分组计数
+"""
+import os
+import io
+import json
+import time
+from collections import Counter
+
+METRICS_FILE_ENV = "VSQL_METRICS_FILE"
+DEFAULT_METRICS_FILE = "vsql_tasks_metrics.jsonl"
+
+
+class MetricsCollector:
+    """JSONL 指标收集器(追加式写入, 线程安全由单执行器模型保证)。"""
+
+    def __init__(self, path=None):
+        self.path = path or os.environ.get(METRICS_FILE_ENV, DEFAULT_METRICS_FILE)
+
+    def emit(self, task_id, task_name, status, error_code, exit_code,
+             duration_ms, target="js", task_type="moonbit"):
+        """每任务执行后追加一行 JSONL(看板 tail -f 即实时)。"""
+        record = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "task_id": task_id,
+            "task_name": task_name,
+            "status": status,
+            "error_code": error_code,
+            "exit_code": exit_code,
+            "duration_ms": duration_ms,
+            "target": target,
+            "task_type": task_type,
+        }
+        with io.open(self.path, "a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        return record
+
+    def aggregate(self):
+        """聚合统计(看板消费): 计数/错误码分布/耗时分位数/分组。"""
+        if not os.path.exists(self.path):
+            return {"total": 0, "done": 0, "failed": 0, "error_codes": {},
+                    "duration_p50": None, "duration_p95": None, "duration_max": None,
+                    "by_task_type": {}, "by_target": {}}
+        records = []
+        with io.open(self.path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    try:
+                        records.append(json.loads(line))
+                    except json.JSONDecodeError:
+                        pass  # 容错: 跳过损坏行
+        total = len(records)
+        done = sum(1 for r in records if r.get("status") == "done")
+        failed = sum(1 for r in records if r.get("status") == "failed")
+        ec_counts = Counter(r.get("error_code", "?") for r in records)
+        durations = sorted(r.get("duration_ms") or 0 for r in records)
+        by_type = Counter(r.get("task_type", "?") for r in records)
+        by_target = Counter(r.get("target", "?") for r in records)
+
+        def _pct(p):
+            if not durations:
+                return None
+            idx = min(int(len(durations) * p), len(durations) - 1)
+            return durations[idx]
+
+        return {
+            "total": total,
+            "done": done,
+            "failed": failed,
+            "error_codes": dict(ec_counts),
+            "duration_p50": _pct(0.5),
+            "duration_p95": _pct(0.95),
+            "duration_max": durations[-1] if durations else None,
+            "by_task_type": dict(by_type),
+            "by_target": dict(by_target),
+        }
+
+    def tail(self, n=10):
+        """末尾 n 条记录(看板实时刷新消费)。"""
+        if not os.path.exists(self.path):
+            return []
+        with io.open(self.path, encoding="utf-8") as f:
+            lines = [l.strip() for l in f if l.strip()]
+        out = []
+        for line in lines[-n:]:
+            try:
+                out.append(json.loads(line))
+            except json.JSONDecodeError:
+                pass
+        return out
+
+
+def make_collector(path=None):
+    """工厂: make_collector() 或 make_collector(path="...")。"""
+    return MetricsCollector(path)

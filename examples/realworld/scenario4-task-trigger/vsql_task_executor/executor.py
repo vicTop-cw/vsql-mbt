@@ -19,6 +19,7 @@ import tempfile
 import argparse
 
 from .codec import compress, decompress, V2_PREFIX
+from .metrics import make_collector
 
 # 默认 PG DSN(环境变量可覆盖; 阶段二由 StoreBackend 注入)
 PG_DSN = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
@@ -192,6 +193,8 @@ def process_pending(conn, task_id=None, quiet=False):
     """拾取 pending 任务并执行, 回写结果。返回 TaskResult 列表。"""
     if psycopg2 is None:
         raise RuntimeError("psycopg2 not installed (pip install psycopg2-binary)")
+    # R16: 监控指标收集器(JSONL 追加, 路径可经 VSQL_METRICS_FILE 覆盖)
+    _mc = make_collector()
     cur = conn.cursor()
     # R2: 悬挂回收(running 超阈值 → pending)
     # R14: 不用 % 拼接(psycopg2 把 % 当参数占位符), 改 f-string 安全插值(常量为 int 无注入面)
@@ -281,6 +284,12 @@ def process_pending(conn, task_id=None, quiet=False):
                 (status, output, error_code, exit_code, duration_ms, tid),
             )
             conn.commit()
+            # R16: 监控指标 emit(JSONL 追加, fist-mbt 看板消费)
+            try:
+                _mc.emit(tid, tname, status, error_code, exit_code,
+                         duration_ms, target=target, task_type=task_type)
+            except OSError:
+                pass  # 指标写入失败不阻断任务主链
             if not quiet:
                 print(f"[executor] task {tid}: {status} (error_code={error_code} exit={exit_code} dur={duration_ms}ms)")
             results.append(TaskResult(tid, status, output, error_code, exit_code, duration_ms))

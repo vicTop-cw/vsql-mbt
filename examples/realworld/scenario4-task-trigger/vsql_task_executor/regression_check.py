@@ -295,6 +295,40 @@ def bug15_store_backend():
     shutil.rmtree(os.path.dirname(db), ignore_errors=True)
 
 
+def bug16_metrics_jsonl():
+    """R16: 监控指标——JSONL 导出 + 聚合统计 + tail + 损坏行容错 + executor 接线。"""
+    import tempfile
+    from vsql_task_executor.metrics import MetricsCollector, make_collector
+    # 1. JSONL emit + aggregate(计数/错误码/分位数/分组)
+    mf = os.path.join(tempfile.mkdtemp(prefix="r16-reg-"), "metrics.jsonl")
+    c = make_collector(path=mf)
+    c.emit(1, "t_a", "done", "none", 0, 100, target="js", task_type="moonbit")
+    c.emit(2, "t_b", "failed", "build_fail", 1, 50, target="native", task_type="vsql")
+    agg = c.aggregate()
+    check("Bug16a JSONL emit + aggregate (counts/ec/p50)",
+          agg["total"] == 2 and agg["done"] == 1 and agg["failed"] == 1
+          and agg["error_codes"].get("build_fail") == 1
+          and agg["duration_p50"] == 100 and agg["duration_max"] == 100)
+    # 2. tail 末尾 n 条
+    t = c.tail(n=1)
+    check("Bug16b tail last record", len(t) == 1 and t[-1]["task_id"] == 2)
+    # 3. 损坏行容错(跳过不崩)
+    with io.open(mf, "a", encoding="utf-8") as f:
+        f.write("{broken" + chr(10))
+    agg2 = c.aggregate()
+    check("Bug16c corrupt line tolerance", agg2["total"] == 2)
+    # 4. executor 接线(metrics import + _mc 实例化 + emit 调用)
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    esrc_path = os.path.join(_here_dir, "executor.py")
+    esrc = io.open(esrc_path, encoding="utf-8").read()
+    check("Bug16d executor wired to metrics (import + _mc + emit)",
+          "from .metrics import make_collector" in esrc
+          and "_mc = make_collector()" in esrc
+          and "_mc.emit(" in esrc)
+    import shutil
+    shutil.rmtree(os.path.dirname(mf), ignore_errors=True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -360,6 +394,7 @@ def main():
     bug13_resource_governance()
     bug14_pg16_sql_dialect()
     bug15_store_backend()
+    bug16_metrics_jsonl()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
