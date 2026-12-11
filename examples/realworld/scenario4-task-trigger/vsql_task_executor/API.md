@@ -1,0 +1,216 @@
+# vsql-task-executor API 参考
+
+> Python 包 API 文档(R23)。为 fist-mbt 依赖做准备——本包是任务表触发器动态编译执行执行器,
+> 提供"任务行写 blob → 拾取 → 编译执行 → 结果回写"完整闭环。
+
+## 安装
+
+```sh
+pip install -e .          # 开发模式(仓库内)
+pip install vsql-task-executor  # 发布后(待 mooncakes/PyPI)
+```
+
+依赖: `psycopg2-binary >= 2.9`(PG 后端必需); SQLite 后端用 Python 内置 `sqlite3`(零依赖)。
+
+## 模块总览
+
+| 模块 | 职责 | 公共 API |
+|---|---|---|
+| `codec` | blob 编解码(v2 版本化格式) | `compress` / `decompress` / `decompress_to_file` / `fingerprint` / `roundtrip` |
+| `executor` | 任务拾取与执行 | `process_pending` / `run_once` / `watch` / `TaskResult` / `result_page` |
+| `backends` | StoreBackend 抽象(PG/SQLite) | `make_backend` / `SqliteBackend` / `PgBackend` / `StoreBackend` |
+| `metrics` | 监控指标(JSONL) | `make_collector` / `MetricsCollector` |
+| `sandbox` | 安全沙箱(静态检查) | `check_source` / `scan_source` / `SandboxViolation` |
+| `templates` | 任务模板库(6 预置) | `get_template` / `list_templates` / `templates_by_type` / `validate_all` |
+| `cli` | 命令行入口 | `main`(经 `vsql-executor` 命令) |
+
+顶层导出(`vsql_task_executor.__all__`): `codec` / `executor` / `templates` / `__version__`。
+
+## codec: blob 编解码
+
+v2 版本化格式: `blob = "V2:" + base64(gzip(json({ver, algo, crc32, sha256, target, lang, task_type, annotations, dependencies, dialect, src})))`
+
+```python
+from vsql_task_executor import codec
+
+# 压缩(源码文件 → blob)
+blob = codec.compress("task.mbt", target="js", task_type="moonbit")
+
+# 解压(blob → 元数据 dict, v2 带 CRC+SHA256 校验; v1 纯 base64(gzip) 向后兼容)
+meta = codec.decompress(blob)
+meta["src"]       # 源码本体
+meta["target"]    # 编译目标(js|native)
+meta["task_type"] # 任务类型(moonbit|vsql)
+meta["dialect"]   # vsql 方言(postgres|spark|...)
+meta["dependencies"]  # 依赖声明(moon.mod import 块)
+
+# 解压到文件 + 返回元数据
+meta = codec.decompress_to_file(blob, "out.mbt")
+
+# 指纹(SHA256, 去重键)
+sha = codec.fingerprint("task.mbt")
+
+# 往返自检(压缩+解压+字节级比对)
+ok = codec.roundtrip("task.mbt")
+```
+
+**完整性保证**: v2 blob 解压时 CRC32 + SHA256 双校验, 传输损坏抛 `ValueError`(可判别错误); v1 blob(无版本头)降级路径无校验。
+
+## executor: 任务拾取与执行
+
+```python
+from vsql_task_executor import executor
+
+# 单次拾取执行(连接复用)
+results = executor.process_pending(conn, task_id=None, quiet=False)
+# 返回 TaskResult 列表; task_id=None 时批量拾取(上限 BATCH_LIMIT=50)
+
+# 便捷入口(自管连接)
+results = executor.run_once(task_id=5, dsn="host=... port=5433 ...")
+
+# 持续轮询(阻塞, Ctrl-C 停)
+executor.watch(interval=5, dsn="...")
+
+# 结果分页(大结果集消费, R21)
+page_text = executor.result_page(result_text, page=0, page_size=None)
+# 越界页抛 ValueError; page_size 缺省 RESULT_PAGE_SIZE=4000
+```
+
+### TaskResult(结构化结果, R7 五元组)
+
+```python
+r = results[0]
+r.task_id      # 任务 ID
+r.status        # pending|running|done|failed
+r.output        # stdout/stderr 或错误文本(超 4000 字符截断带分页标记)
+r.error_code    # none|build_fail|run_fail|timeout|sandbox_deny|executor_error|...
+r.exit_code     # 子进程 returncode(int4 归一化, R17); None=未执行到
+r.duration_ms   # 执行耗时毫秒
+```
+
+### 重试机制(R17)
+
+- 可重试错误: `timeout` / `executor_error`(瞬时); 持久错误(`build_fail`/`run_fail`/`sandbox_deny`)不重试
+- `MAX_RETRY=3`: 瞬时错误且 `retry_count < 3` 时回退 `pending` 自动重试(`retry_count` 递增)
+- 悬挂回收: `running` 超 `STUCK_RECOVERY_MINUTES=10` 分钟自动回退 `pending`(执行器崩溃恢复)
+
+### 资源治理(R5/R11)
+
+- `BATCH_LIMIT=50`: 单轮拾取上限(防资源耗尽)
+- `BATCH_TOTAL_BUDGET_S=1800`: 单轮总时长闸(30 分钟, 超预算回退 pending)
+- `DISK_QUOTA_GB=10`: workdir 磁盘配额(超配额回退 pending)
+- `BLOB_LIMIT=1_000_000`: blob 大小上限(1MB, 防解压 OOM)
+
+## backends: StoreBackend 抽象(R15)
+
+```python
+from vsql_task_executor.backends import make_backend
+
+# SQLite 后端(零依赖, 单写者模型)
+b = make_backend("sqlite", db_path="tasks.db")
+b.init_schema()
+
+# PG 后端(生产路径, SKIP LOCKED 并发拾取)
+b = make_backend("pg", dsn="host=... port=5433 ...")
+b.init_schema()
+
+# 统一接口(与 fist-mbt store.mbt 的 StoreBackend 同构)
+b.recover_stuck(minutes=10)   # 悬挂回收
+rows = b.pickup(limit=50)     # 原子拾取(PG: FOR UPDATE SKIP LOCKED)
+b.mark_running(tid)
+b.revert_pending(tid, error_code=None)
+b.write_back(tid, status, result, error_code, exit_code, duration_ms)
+b.schema_sql()                 # 建表 SQL(PG meta.code_tasks / SQLite code_tasks)
+```
+
+**双后端差异**: PG 用 `FOR UPDATE SKIP LOCKED`(并发执行器互不抢); SQLite 单写者无竞态(直接 SELECT+UPDATE)。
+
+## metrics: 监控指标(R16)
+
+```python
+from vsql_task_executor.metrics import make_collector
+
+mc = make_collector()  # 路径缺省 vsql_tasks_metrics.jsonl(环境变量 VSQL_METRICS_FILE 可覆盖)
+mc.emit(task_id, task_name, status, error_code, exit_code, duration_ms, target="js", task_type="moonbit")
+# 每任务执行后追加一行 JSONL(fist-mbt 看板 tail -f 即实时)
+
+agg = mc.aggregate()
+# {"total": N, "done": N, "failed": N, "error_codes": {...},
+#  "duration_p50": N, "duration_p95": N, "duration_max": N,
+#  "by_task_type": {...}, "by_target": {...}}
+
+tail = mc.tail(n=10)  # 末尾 n 条记录(看板实时刷新)
+```
+
+**容错**: 损坏行(非法 JSON)跳过不崩; `emit` 的 `OSError` 不阻断任务主链。
+
+## sandbox: 安全沙箱(R18)
+
+```python
+from vsql_task_executor.sandbox import check_source, scan_source, SandboxViolation
+
+# 编译前静态检查(危险模式拒绝)
+try:
+    warnings = check_source(src)  # violation 抛 SandboxViolation; 否则返回 warnings
+except SandboxViolation as e:
+    print(e.reason)  # "network import" / "absolute path write" / "dynamic code execution" / ...
+
+# 扫描(不抛异常, 返回 violations+warnings)
+violations, warnings = scan_source(src)
+
+# 危险模式(DENY, 命中即拒绝): 网络外联/文件系统越权/进程派生/动态代码/FFI unsafe
+# 警告模式(WARN, 不阻断): process 引用/environment 访问/凭证字面量
+```
+
+**三层防护**: ① 源码静态检查(本模块) ② 临时目录隔离(每任务独立 mkdtemp) ③ 进程组隔离(`_run_isolated`, 超时 kill 整组)。容器/gVisor 级隔离是阶段三方向。
+
+## templates: 任务模板库(R20)
+
+```python
+from vsql_task_executor.templates import get_template, list_templates, templates_by_type, validate_all
+
+# 六预置模板
+list_templates()
+# ['mixed-vsql-call', 'moonbit-hello', 'moonbit-native', 'moonbit-sum', 'vsql-emit', 'vsql-spark']
+
+tpl = get_template("moonbit-hello")
+tpl.task_type   # moonbit|vsql
+tpl.target      # js|native
+tpl.lang         # moonbit|vsql
+tpl.src         # 源码骨架(可直接编译执行)
+tpl.desc         # 描述
+
+# 按类型过滤
+templates_by_type("moonbit")  # 4 个
+templates_by_type("vsql")     # 2 个
+
+# 全模板沙箱验证(质量门禁)
+ok, violations = validate_all()  # (6, []) 全过
+```
+
+**沙箱门禁**: `get_template` 对 moonbit 模板自动过 `check_source`(模板自身须安全, violation 抛 `SandboxViolation`)。
+
+## cli: 命令行入口
+
+```sh
+vsql-executor --once [--task-id N]     # 单次拾取执行
+vsql-executor --watch [--interval 5]   # 持续轮询
+vsql-executor --dsn <DSN>               # 自定义 PG DSN(缺省环境变量 PG_DSN)
+vsql-executor --quiet                   # 抑制进度输出
+```
+
+## 版本与冻结面
+
+- 当前版本: `0.1.0`(`vsql_task_executor.__version__`)
+- 冻结面(R24 候选): `codec.compress/decompress` 签名 + `TaskResult` 五元组 + `StoreBackend` 接口 + `metrics.emit` 行格式——fist-mbt 依赖这四个面, 变更需走 deprecation
+- 非冻结(内部实现): `_run_isolated`/`_rmtree_force`/`compile_and_run` 等下划线前缀函数
+
+## 测试
+
+```sh
+# 单元回归(25+ 断言, Bug1-Bug21 全固化)
+python vsql_task_executor/regression_check.py
+
+# 端到端集成(4 场景, fist-mbt 模拟任务流, R22)
+python e2e_integration.py   # 需 PG 5433 在跑
+```

@@ -495,6 +495,30 @@ def bug21_result_pagination():
     check("Bug21d result_page units (page fetch + ValueError guards)", True)
 
 
+def bug22_api_doc():
+    """R23: API 文档——七模块全覆盖 + 冻结面声明 + 测试指引."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    api_path = os.path.join(_here_dir, "API.md")
+    if not os.path.exists(api_path):
+        check("Bug22a API.md not found", False)
+        return
+    doc = io.open(api_path, encoding="utf-8").read()
+    # 1. 七模块全覆盖
+    mods = ["codec", "executor", "backends", "metrics", "sandbox", "templates", "cli"]
+    missing = [m for m in mods if m not in doc]
+    check("Bug22a API.md covers 7 modules", len(missing) == 0)
+    # 2. 冻结面声明(R24 候选: codec 签名/TaskResult/StoreBackend/metrics.emit)
+    freeze = ["compress", "decompress", "TaskResult", "StoreBackend", "metrics.emit"]
+    missing_f = [f for f in freeze if f not in doc]
+    check("Bug22b API.md declares freeze surface", len(missing_f) == 0)
+    # 3. 测试指引(regression_check + e2e_integration)
+    check("Bug22c API.md test guidance",
+          "regression_check.py" in doc and "e2e_integration.py" in doc)
+    # 4. 版本与安装指引
+    check("Bug22d API.md version + install",
+          "0.1.0" in doc and "pip install" in doc)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -566,6 +590,7 @@ def main():
     bug19_dep_version_lock()
     bug20_templates()
     bug21_result_pagination()
+    bug22_api_doc()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
