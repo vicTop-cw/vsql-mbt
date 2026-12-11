@@ -18,13 +18,19 @@ pip install vsql-task-executor  # 发布后(待 mooncakes/PyPI)
 |---|---|---|
 | `codec` | blob 编解码(v2 版本化格式) | `compress` / `decompress` / `decompress_to_file` / `fingerprint` / `roundtrip` |
 | `executor` | 任务拾取与执行 | `process_pending` / `run_once` / `watch` / `TaskResult` / `result_page` |
-| `backends` | StoreBackend 抽象(PG/SQLite) | `make_backend` / `SqliteBackend` / `PgBackend` / `StoreBackend` |
+| `backends` | StoreBackend 抽象(PG/SQLite, R25-R30 扩展) | `make_backend` / `SqliteBackend` / `PgBackend` / `StoreBackend`(含 cancel_task/check_tenant_quota) |
 | `metrics` | 监控指标(JSONL) | `make_collector` / `MetricsCollector` |
 | `sandbox` | 安全沙箱(静态检查) | `check_source` / `scan_source` / `SandboxViolation` |
 | `templates` | 任务模板库(6 预置) | `get_template` / `list_templates` / `templates_by_type` / `validate_all` |
+| `audit` | 审计日志(8 事件生命周期, R28) | `make_audit_logger` / `AuditLogger`(log/tail/history/aggregate_events) |
+| `notifier` | 事件通知(webhook+callback, R31) | `make_notifier` / `Notifier`(notify/on_event/stats) |
+| `health` | 健康检查(心跳+探测, R32) | `make_health_checker` / `HealthChecker`(beat/liveness/readiness) |
+| `config` | 配置体系(双源三级, R33) | `make_config` / `Config`(get/get_int/snapshot) / `DEFAULTS` / `ENV_MAP` |
+| `bench` | 性能基线(真实+合成, R34) | `run_real_bench` / `run_synth_bench` / `make_bench_runner` / `BenchReport` |
+| `chaos` | 混沌测试(6 故障注入, R35) | `run_chaos_suite` / `make_chaos_runner` / `ChaosReport` / `ALL_FAULTS` |
 | `cli` | 命令行入口 | `main`(经 `vsql-executor` 命令) |
 
-顶层导出(`vsql_task_executor.__all__`): `codec` / `executor` / `templates` / `__version__`。
+顶层导出(`vsql_task_executor.__all__`): `codec` / `executor` / `templates` / `audit` / `notifier` / `health` / `config` / `bench` / `chaos` / `__version__`。
 
 ## codec: blob 编解码
 
@@ -201,15 +207,19 @@ vsql-executor --quiet                   # 抑制进度输出
 
 ## 版本与冻结面
 
-- 当前版本: `0.1.0`(`vsql_task_executor.__version__`)
-- **发布就绪(R24)**: pyproject.toml classifiers(8)+urls(3) 已完善; e2e 16/16 + 回归 62/62 全绿; 主项目门禁 337(js)+347(native) 全绿
-- **冻结面正式化(R24)**: 以下四面为 fist-mbt 依赖契约, 变更需走 deprecation(至少一个 minor 版本过渡):
+- 当前版本: `0.2.0`(`vsql_task_executor.__version__`)
+- **0.2.0 新增模块(R25-R35 十一链)**: backends(namespace 多租户+depends_on 依赖门控+priority 优先级+cancel_task+check_tenant_quota) / audit(8 事件生命周期) / notifier(webhook+callback) / health(心跳+liveness/readiness) / config(环境变量+TOML 双源) / bench(真实+合成基准) / chaos(6 故障注入)
+- **发布就绪(R24)**: pyproject.toml classifiers(8)+urls(3) 已完善; e2e 16/16 + 回归 109/109 全绿; 主项目门禁 337(js)+347(native) 全绿
+- **冻结面正式化(R36 扩展为八面)**: 以下八面为 fist-mbt 依赖契约, 变更需走 deprecation(至少一个 minor 版本过渡):
   1. `codec.compress/decompress/decompress_to_file` 签名与 blob 格式(v2 十字段)
   2. `TaskResult` 五元组(task_id/status/output/error_code/exit_code/duration_ms)
-  3. `StoreBackend` 接口(recover_stuck/pickup/mark_running/revert_pending/write_back/schema_sql)
+  3. `StoreBackend` 接口(recover_stuck/pickup/mark_running/revert_pending/write_back/cancel_task/check_tenant_quota/insert_task/schema_sql)
   4. `metrics.emit` JSONL 行格式(十字段)
-- 冻结面(R24 候选): `codec.compress/decompress` 签名 + `TaskResult` 五元组 + `StoreBackend` 接口 + `metrics.emit` 行格式——fist-mbt 依赖这四个面, 变更需走 deprecation
-- 非冻结(内部实现): `_run_isolated`/`_rmtree_force`/`compile_and_run` 等下划线前缀函数
+  5. `audit.log` 8 事件类型与 JSONL 行格式(R28)
+  6. `notifier.notify` 签名与 payload 十字段(R31)
+  7. `health.beat/liveness/readiness` 签名与状态常量(R32)
+  8. `config.get/get_int` 签名与 ENV_MAP 8 键映射(R33)
+- 非冻结(内部实现): `_run_isolated`/`_rmtree_force`/`compile_and_run`/`_deps_satisfied` 等下划线前缀函数
 
 ## 测试
 

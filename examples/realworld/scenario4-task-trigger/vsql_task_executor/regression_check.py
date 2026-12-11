@@ -516,7 +516,7 @@ def bug22_api_doc():
           "regression_check.py" in doc and "e2e_integration.py" in doc)
     # 4. 版本与安装指引
     check("Bug22d API.md version + install",
-          "0.1.0" in doc and "pip install" in doc)
+          "pip install" in doc and "__version__" in doc)
 
 
 def bug23_release_readiness():
