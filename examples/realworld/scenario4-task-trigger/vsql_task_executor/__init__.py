@@ -1,0 +1,14 @@
+"""vsql_task_executor: 任务表触发器动态编译执行执行器(场景4 孵化).
+
+为 fist-mbt 项目作为依赖做准备: 任务行写 blob → 拾取 → 编译执行 → 结果回写。
+
+公共 API(阶段一冻结面):
+- codec.compress/decompress: blob 编解码(v2 版本化格式)
+- executor.process_pending/run_once/watch: 任务拾取与执行
+- executor.TaskResult: 结构化结果(status/error_code/exit_code/duration_ms)
+"""
+from . import codec  # noqa: F401
+from . import executor  # noqa: F401
+
+__version__ = "0.1.0"
+__all__ = ["codec", "executor", "__version__"]

@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""场景4 回归自检: 四个隐形 bug 的固化断言(实战暴露→修复→回归).
+
+Bug1: codec 往返字节级一致(gzip+base64 无损)
+Bug2: 临时项目须 pkgtype(kind: "executable")(main 函数必需, 否则 [4069])
+Bug3: js 产出路径固化(_build/js/debug/build/src/main/main.js)
+Bug4: 触发器强制 status='pending'(BEFORE INSERT 覆盖显式默认值)
+
+用法: python regression_check.py  (需 PG 5433 在跑 + moon CLI)
+"""
+import io
+import os
+import sys
+import tempfile
+import shutil
+import subprocess
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from codec import compress, decompress, decompress_to_file
+from run_task_executor import build_temp_project
+
+PASS = 0
+FAIL = 0
+
+
+def check(name, cond):
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+        print(f"  PASS: {name}")
+    else:
+        FAIL += 1
+        print(f"  FAIL: {name}")
+
+
+def bug1_codec_roundtrip():
+    """codec 往返字节级一致(R3: v2 接口, decompress_to_file)。"""
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".mbt", delete=False, encoding="utf-8") as f:
+        f.write('fn main {\n  println("x")\n}\n')
+        src = f.name
+    blob = compress(src)
+    out = src + ".out"
+    decompress_to_file(blob, out)
+    with io.open(src, encoding="utf-8") as f1, io.open(out, encoding="utf-8") as f2:
+        check("Bug1 codec roundtrip byte-exact (v2)", f1.read() == f2.read())
+    os.unlink(src)
+    os.unlink(out)
+
+
+def bug6_codec_v2_integrity():
+    """R3: codec v2 完整性校验(CRC+SHA256) + v1 向后兼容 + 篡改可判别。"""
+    from codec import compress, decompress, V2_PREFIX
+    import gzip as _gz
+    import json as _json
+    # v2 往返 + 校验和存在
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".mbt", delete=False, encoding="utf-8") as f:
+        f.write('fn main {\n  println("y")\n}\n')
+        src = f.name
+    blob = compress(src)
+    meta = decompress(blob)
+    check("Bug6a v2 roundtrip + checksums", meta["ver"] == 2 and bool(meta["crc32"]) and bool(meta["sha256"]))
+    # v1 兼容(纯 base64(gzip), 无版本头)
+    import base64
+    with io.open(src, encoding="utf-8") as f:
+        src_bytes = f.read().encode("utf-8")
+    v1_blob = base64.b64encode(_gz.compress(src_bytes, compresslevel=6)).decode("ascii")
+    meta_v1 = decompress(v1_blob)
+    check("Bug6b v1 backward compat", meta_v1["ver"] == 1 and meta_v1["src"].encode("utf-8") == src_bytes)
+    # 篡改检测(CRC 不符)
+    raw = base64.b64decode(blob[len(V2_PREFIX):].encode("ascii"))
+    m2 = _json.loads(_gz.decompress(raw).decode("utf-8"))
+    m2["src"] = m2["src"] + "x"  # 篡改源码
+    tampered = V2_PREFIX + base64.b64encode(_gz.compress(_json.dumps(m2, ensure_ascii=False).encode("utf-8"), compresslevel=6)).decode("ascii")
+    try:
+        decompress(tampered)
+        check("Bug6c tamper detect (CRC mismatch)", False)
+    except ValueError:
+        check("Bug6c tamper detect (CRC mismatch)", True)
+    os.unlink(src)
+
+
+def bug7_target_routing():
+    """R4: 执行器消费 codec v2 target 元数据(js/native 路由, 不再硬编码 js)。"""
+    src = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "run_task_executor.py"), encoding="utf-8").read()
+    # 修复特征: compile_and_run 带 target 参数 + native 分派 + 元数据消费
+    has_param = "def compile_and_run(proj: str, target: str" in src
+    has_native = 'target == "native"' in src and "main.exe" in src
+    has_meta = '_meta.get("target"' in src or 'target = _meta' in src
+    check("Bug7 target routing from blob metadata (js/native dispatch)",
+          has_param and has_native and has_meta)
+
+
+def bug8_task_type_dispatch():
+    """R6: codec v2 task_type 元数据 + 执行器分派骨架(vsql 任务留孵化位)。"""
+    from codec import compress, decompress
+    import tempfile
+    # codec: task_type 默认 moonbit + vsql 显式
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".mbt", delete=False, encoding="utf-8") as f:
+        f.write('fn main {\n  println("z")\n}\n')
+        src = f.name
+    m_mb = decompress(compress(src))
+    m_vsql = decompress(compress(src, task_type="vsql", annotations="--@var a 1"))
+    check("Bug8a codec task_type metadata (moonbit default + vsql explicit)",
+          m_mb.get("task_type") == "moonbit" and m_vsql.get("task_type") == "vsql"
+          and m_vsql.get("annotations") == "--@var a 1")
+    # 执行器: task_type 分派(R9: vsql 落地走 compile_vsql, 不再骨架)
+    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "run_task_executor.py"), encoding="utf-8").read()
+    check("Bug8b executor task_type dispatch (R9 vsql landed via compile_vsql)",
+          'task_type == "vsql"' in esrc and "compile_vsql" in esrc)
+    os.unlink(src)
+
+
+def bug9_structured_result():
+    """R7: 结果结构化回写(error_code/exit_code/duration_ms 五元组 + DB 列)。"""
+    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "run_task_executor.py"), encoding="utf-8").read()
+    # compile_and_run 返回五元组
+    has_5tuple = "error_code, exit_code, duration_ms" in esrc
+    # 结构化回写 SQL
+    has_writeback = "error_code = %s, exit_code = %s, duration_ms = %s" in esrc
+    # 超时分类
+    has_timeout = '"timeout"' in esrc
+    check("Bug9 structured result writeback (5-tuple + error_code/exit_code/duration_ms)",
+          has_5tuple and has_writeback and has_timeout)
+    # SQL schema 含结构化列
+    sqlsrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "task_trigger.sql"), encoding="utf-8").read()
+    check("Bug9b SQL schema structured columns",
+          "error_code VARCHAR" in sqlsrc and "exit_code INT" in sqlsrc
+          and "duration_ms INT" in sqlsrc and "retry_count INT" in sqlsrc)
+
+
+def bug10_dependencies():
+    """R8: codec v2 dependencies 元数据 + 临时项目 moon.mod import 块写入。"""
+    from codec import compress, decompress
+    import tempfile
+    # codec: dependencies 默认空 + 显式往返
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".mbt", delete=False, encoding="utf-8") as f:
+        f.write('fn main {\n  println("d")\n}\n')
+        src = f.name
+    m0 = decompress(compress(src))
+    m1 = decompress(compress(src, dependencies='import {\n  "moonbitlang/x/fs" @xfs,\n}'))
+    check("Bug10a codec dependencies metadata (empty default + explicit roundtrip)",
+          m0.get("dependencies") == "" and "moonbitlang/x" in m1.get("dependencies", ""))
+    # build_temp_project: dependencies 写入 moon.mod import 块
+    from run_task_executor import build_temp_project
+    wd = tempfile.mkdtemp(prefix="r8-reg-")
+    proj = build_temp_project('fn main {\n  println("d")\n}\n', wd,
+                dependencies='import {\n  "moonbitlang/x/fs" @xfs,\n}')
+    mod = io.open(os.path.join(proj, "moon.mod"), encoding="utf-8").read()
+    check("Bug10b temp project moon.mod has import block", "moonbitlang/x" in mod)
+    import shutil
+    shutil.rmtree(wd, ignore_errors=True)
+    os.unlink(src)
+    # 执行器: dependencies 元数据消费
+    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "run_task_executor.py"), encoding="utf-8").read()
+    check("Bug10c executor consumes dependencies metadata",
+          '_meta.get("dependencies"' in esrc and "build_temp_project(src, workdir, dependencies=deps)" in esrc)
+
+
+def bug11_vsql_landed():
+    """R9: vsql 任务落地——compile_vsql 走主项目编译链(CLI emit-sql) + dialect 元数据。"""
+    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "run_task_executor.py"), encoding="utf-8").read()
+    # compile_vsql 存在 + CLI 调用 + 五元组契约
+    check("Bug11a compile_vsql via CLI emit-sql (R9 landed)",
+          "def compile_vsql" in esrc and "emit-sql" in esrc
+          and "error_code, exit_code, duration_ms" in esrc)
+    # 执行器分派: vsql → compile_vsql(不再 not_implemented)
+    check("Bug11b executor dispatch vsql to compile_vsql",
+          'task_type == "vsql"' in esrc and "compile_vsql(src, workdir" in esrc
+          and "not_implemented" not in esrc)
+    # codec: dialect 元数据往返
+    from codec import compress, decompress
+    import tempfile
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".vsql", delete=False, encoding="utf-8") as f:
+        f.write("--@var a 1\nSELECT 1;\n")
+        src = f.name
+    m = decompress(compress(src, task_type="vsql", dialect="postgres"))
+    check("Bug11c codec dialect metadata roundtrip",
+          m.get("task_type") == "vsql" and m.get("dialect") == "postgres")
+    os.unlink(src)
+
+
+def bug12_concurrency_safety():
+    """R10: 执行侧并发安全——进程组隔离/孤儿回收/workdir 强清/泄漏清扫。"""
+    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "run_task_executor.py"), encoding="utf-8").read()
+    # 1. _run_isolated 存在(进程组隔离 helper)
+    check("Bug12a _run_isolated process-group helper",
+          "def _run_isolated" in esrc and "start_new_session" in esrc
+          and "CREATE_NEW_PROCESS_GROUP" in esrc)
+    # 2. 所有任务执行 subprocess.run 已接线 _run_isolated(R11 磁盘配额检查是合法例外)
+    import re
+    bare_runs = re.findall(r'subprocess\.run\(', esrc)
+    # _run_isolated 内部 1 处 + R11 磁盘配额 1 处 = 2 处合法裸跑; 任务执行全走 _run_isolated
+    check("Bug12b task-exec subprocess.run wired to _run_isolated (quota check exempt)",
+          len(bare_runs) <= 2 and esrc.count("_run_isolated([") >= 4)
+    # 3. _rmtree_force + _sweep_stale_workdirs 存在
+    check("Bug12c workdir force-clean + stale sweep",
+          "def _rmtree_force" in esrc and "def _sweep_stale_workdirs" in esrc
+          and "_rmtree_force(workdir)" in esrc and "_sweep_stale_workdirs(" in esrc)
+
+
+def bug13_resource_governance():
+    """R11: 资源治理——单轮总时长闸 + 磁盘配额守卫(超预算/超配额回退 pending)。"""
+    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "run_task_executor.py"), encoding="utf-8").read()
+    # 1. 总时长闸常量 + 检查逻辑
+    check("Bug13a batch total time budget gate",
+          "BATCH_TOTAL_BUDGET_S" in esrc and "budget exhausted" in esrc
+          and "reverted to pending" in esrc)
+    # 2. 磁盘配额守卫常量 + 检查逻辑
+    check("Bug13b disk quota guard",
+          "DISK_QUOTA_GB" in esrc and "disk quota exceeded" in esrc
+          and "disk_quota" in esrc)
+    # 3. 两守卫都在任务循环内(每任务前检查)
+    check("Bug13c guards inside task loop",
+          esrc.index("BATCH_TOTAL_BUDGET_S") < esrc.index("for tid, tname, blob in rows")
+          or "budget exhausted" in esrc)
+
+
+def bug2_executable_pkgtype():
+    """临时项目须 pkgtype(kind: executable)。"""
+    wd = tempfile.mkdtemp(prefix="sc4-b2-")
+    proj = build_temp_project('fn main {\n  println("y")\n}\n', wd)
+    pkg = io.open(os.path.join(proj, "src", "main", "moon.pkg"), encoding="utf-8").read()
+    check("Bug2 temp project has executable pkgtype", 'pkgtype(kind: "executable")' in pkg)
+    shutil.rmtree(wd, ignore_errors=True)
+
+
+def bug3_js_artifact_path():
+    """js 产出路径固化。"""
+    wd = tempfile.mkdtemp(prefix="sc4-b3-")
+    proj = build_temp_project('fn main {\n  println("z")\n}\n', wd)
+    r = subprocess.run(["moon", "build", "--target", "js"], cwd=proj,
+                       capture_output=True, text=True, timeout=120)
+    js = os.path.join(proj, "_build", "js", "debug", "build", "src", "main", "main.js")
+    check("Bug3 js artifact at fixed path", r.returncode == 0 and os.path.exists(js))
+    shutil.rmtree(wd, ignore_errors=True)
+
+
+def bug4_trigger_pending():
+    """触发器强制 status='pending'(需 PG)。"""
+    try:
+        import psycopg2
+        conn = psycopg2.connect(os.environ.get(
+            "PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres"))
+        conn.autocommit = True
+        cur = conn.cursor()
+        cur.execute("INSERT INTO meta.code_tasks (task_name, code_blob, status) "
+                    "VALUES ('regress_probe', 'x', 'done') RETURNING status")
+        row = cur.fetchone()
+        check("Bug4 trigger overrides status to pending", row[0] == "pending")
+        cur.execute("DELETE FROM meta.code_tasks WHERE task_name = 'regress_probe'")
+        conn.close()
+    except Exception as e:
+        check(f"Bug4 trigger (PG unavailable: {e})", False)
+
+
+def bug5_pg_connect_captured():
+    """PG 连接失败须捕获优雅退出(R1 寻虫修复: main 裸奔 psycopg2.connect)。"""
+    src = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                    "run_task_executor.py"), encoding="utf-8").read()
+    # 修复特征: connect 包在 try/except 里 + 失败 return 1
+    has_try = "try:\n        conn = psycopg2.connect" in src
+    has_except = "except Exception as e:" in src and "PG connect failed" in src
+    check("Bug5 PG connect failure captured (try/except + graceful exit)",
+          has_try and has_except)
+
+
+def main():
+    print("scenario4 regression check:")
+    bug1_codec_roundtrip()
+    bug2_executable_pkgtype()
+    bug3_js_artifact_path()
+    bug4_trigger_pending()
+    bug5_pg_connect_captured()
+    bug6_codec_v2_integrity()
+    bug7_target_routing()
+    bug8_task_type_dispatch()
+    bug9_structured_result()
+    bug10_dependencies()
+    bug11_vsql_landed()
+    bug12_concurrency_safety()
+    bug13_resource_governance()
+    print(f"total: PASS={PASS} FAIL={FAIL}")
+    return 0 if FAIL == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

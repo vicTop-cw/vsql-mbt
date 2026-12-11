@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vsql-task-executor"
+version = "0.1.0"
+description = "vsql task-table trigger dynamic compile executor (scenario4 incubation, fist-mbt dependency prep)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "psycopg2-binary>=2.9",
+]
+
+[project.scripts]
+vsql-executor = "vsql_task_executor.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["vsql_task_executor*"]

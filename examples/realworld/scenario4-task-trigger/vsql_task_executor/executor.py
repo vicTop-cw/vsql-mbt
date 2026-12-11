@@ -1,0 +1,326 @@
+"""vsql_task_executor.executor: 任务拾取与执行(从 run_task_executor.py 重构).
+
+阶段一公共 API: process_pending / run_once / watch / TaskResult / PG_DSN。
+内部实现(_run_isolated/_rmtree_force/_sweep_stale_workdirs/compile_and_run/compile_vsql)
+保持原逻辑, 待阶段二 StoreBackend 抽象时进一步模块化。
+"""
+import os
+import io
+import sys
+import time
+import base64
+import gzip
+import json
+import zlib
+import hashlib
+import shutil
+import subprocess
+import tempfile
+import argparse
+
+from .codec import compress, decompress, V2_PREFIX
+
+# 默认 PG DSN(环境变量可覆盖; 阶段二由 StoreBackend 注入)
+PG_DSN = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+
+try:
+    import psycopg2
+except ImportError:
+    psycopg2 = None
+
+# 资源治理常量(R5/R11 固化)
+BATCH_LIMIT = 50              # R5: 单轮拾取上限
+BATCH_TOTAL_BUDGET_S = 1800   # R11: 单轮总时长闸(30 分钟)
+DISK_QUOTA_GB = 10             # R11: workdir 磁盘配额上限(GB)
+BLOB_LIMIT = 1_000_000        # R2: blob 大小上限(1MB, 防解压 OOM)
+STUCK_RECOVERY_MINUTES = 10   # R2: running 悬挂回收阈值
+WORKDIR_MAX_AGE_MINUTES = 60  # R10: 泄漏清扫阈值
+
+
+class TaskResult:
+    """结构化任务结果(R7 五元组契约)。"""
+
+    __slots__ = ("task_id", "status", "output", "error_code", "exit_code", "duration_ms")
+
+    def __init__(self, task_id, status, output, error_code, exit_code, duration_ms):
+        self.task_id = task_id
+        self.status = status          # pending/running/done/failed
+        self.output = output          # stdout/stderr 或错误文本
+        self.error_code = error_code  # none/build_fail/run_fail/timeout/...
+        self.exit_code = exit_code    # 子进程 returncode(null=未执行到)
+        self.duration_ms = duration_ms  # 执行耗时毫秒
+
+    def __repr__(self):
+        return (f"TaskResult(task_id={self.task_id}, status={self.status}, "
+                f"error_code={self.error_code}, exit_code={self.exit_code}, "
+                f"duration_ms={self.duration_ms})")
+
+
+def _run_isolated(cmd, cwd, timeout):
+    """R10: 进程组隔离执行——start_new_session 隔离进程组, timeout 后 kill 整个组(孤儿回收)."""
+    kwargs = {"cwd": cwd, "capture_output": True, "text": True, "timeout": timeout}
+    if os.name == "nt":
+        kwargs["creationflags"] = 0x00000200  # CREATE_NEW_PROCESS_GROUP
+    else:
+        kwargs["start_new_session"] = True
+    return subprocess.run(cmd, **kwargs)
+
+
+def _rmtree_force(path):
+    """R10: workdir 强清(rmtree 失败时 chmod 重试)."""
+    import stat as _stat
+    def _onerr(func, p, _exc):
+        try:
+            os.chmod(p, _stat.S_IWRITE)
+            func(p)
+        except OSError:
+            pass
+    shutil.rmtree(path, onerror=_onerr, ignore_errors=True)
+
+
+def _sweep_stale_workdirs(max_age_minutes=60):
+    """R10: 泄漏累积清扫——超龄 workdir 清除, 返回清扫数。"""
+    base = tempfile.gettempdir()
+    cutoff = time.time() - max_age_minutes * 60
+    swept = 0
+    try:
+        for name in os.listdir(base):
+            if not name.startswith("vsql-sc4-"):
+                continue
+            full = os.path.join(base, name)
+            try:
+                if os.stat(full).st_mtime < cutoff:
+                    _rmtree_force(full)
+                    swept += 1
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return swept
+
+
+def build_temp_project(mbt_src, workdir, dependencies=""):
+    """建临时 MoonBit 项目(moon.mod + src/main/{moon.pkg,main.mbt}), 返回项目根."""
+    proj = os.path.join(workdir, "proj")
+    os.makedirs(os.path.join(proj, "src", "main"), exist_ok=True)
+    mod_content = 'name = "user/task"\nversion = "0.1.0"\n'
+    if dependencies.strip():
+        mod_content += dependencies.strip() + "\n"
+    with io.open(os.path.join(proj, "moon.mod"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(mod_content)
+    with io.open(os.path.join(proj, "src", "main", "moon.pkg"), "w", encoding="utf-8", newline="\n") as f:
+        f.write('pkgtype(kind: "executable")\n')
+    with io.open(os.path.join(proj, "src", "main", "main.mbt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(mbt_src)
+    return proj
+
+
+def compile_and_run(proj, target="js"):
+    """按 target 编译执行, 返回 TaskResult 五元组(status, output, error_code, exit_code, duration_ms)."""
+    t0 = time.time()
+    try:
+        b = _run_isolated(["moon", "build", "--target", target], cwd=proj, timeout=120)
+    except subprocess.TimeoutExpired:
+        return ("failed", "build timeout (>120s)", "timeout", None, None)
+    if b.returncode != 0:
+        return ("failed", "build error:\n" + (b.stderr or b.stdout)[-2000:], "build_fail", b.returncode, None)
+    if target == "native":
+        exe = os.path.join(proj, "_build", "native", "debug", "build", "src", "main", "main.exe")
+        if not os.path.exists(exe):
+            for root, _dirs, files in os.walk(os.path.join(proj, "_build", "native")):
+                for fn in files:
+                    if fn in ("main.exe", "main"):
+                        exe = os.path.join(root, fn)
+                        break
+                if os.path.exists(exe):
+                    break
+        if not os.path.exists(exe):
+            return ("failed", "no native artifact found after build", "artifact_missing", None, None)
+        try:
+            r = _run_isolated([exe], cwd=proj, timeout=30)
+        except subprocess.TimeoutExpired:
+            return ("failed", "run timeout (>30s)", "timeout", None, None)
+    else:
+        js_main = os.path.join(proj, "_build", "js", "debug", "build", "src", "main", "main.js")
+        if not os.path.exists(js_main):
+            for root, _dirs, files in os.walk(os.path.join(proj, "_build")):
+                for fn in files:
+                    if fn == "main.js":
+                        js_main = os.path.join(root, fn)
+                        break
+                if os.path.exists(js_main):
+                    break
+        if not os.path.exists(js_main):
+            return ("failed", "no js artifact found after build", "artifact_missing", None, None)
+        try:
+            r = _run_isolated(["node", js_main], cwd=proj, timeout=30)
+        except subprocess.TimeoutExpired:
+            return ("failed", "run timeout (>30s)", "timeout", None, None)
+    out = (r.stdout or "") + (("\nSTDERR:\n" + r.stderr) if r.stderr else "")
+    status = "done" if r.returncode == 0 else "failed"
+    error_code = "none" if r.returncode == 0 else "run_fail"
+    duration_ms = int((time.time() - t0) * 1000)
+    return (status, out[-4000:], error_code, r.returncode, duration_ms)
+
+
+def compile_vsql(vsql_src, workdir, dialect="postgres"):
+    """R9: vsql 任务走主项目编译链(CLI emit-sql), 返回五元组."""
+    t0 = time.time()
+    vsql_path = os.path.join(workdir, "task.vsql")
+    with io.open(vsql_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(vsql_src)
+    cli_js = os.environ.get("VSQL_CLI_JS", "")
+    if not cli_js:
+        # 默认: 仓库根 _build/js/debug/build/adapters/cli/cli.js(从包位置向上推断)
+        pkg_dir = os.path.dirname(os.path.abspath(__file__))
+        repo_root = os.path.abspath(os.path.join(pkg_dir, "..", "..", "..", "..", ".."))
+        cli_js = os.path.join(repo_root, "_build", "js", "debug", "build", "adapters", "cli", "cli.js")
+    if not os.path.exists(cli_js):
+        return ("failed", f"vsql CLI not found: {cli_js} (set VSQL_CLI_JS)", "cli_missing", None, None)
+    try:
+        r = _run_isolated(["node", cli_js, "emit-sql", "--dialect", dialect, vsql_path], cwd=workdir, timeout=60)
+    except subprocess.TimeoutExpired:
+        return ("failed", "vsql emit-sql timeout (>60s)", "timeout", None, None)
+    out = (r.stdout or "") + (("\nSTDERR:\n" + r.stderr) if r.stderr else "")
+    status = "done" if r.returncode == 0 else "failed"
+    error_code = "none" if r.returncode == 0 else "vsql_emit_fail"
+    duration_ms = int((time.time() - t0) * 1000)
+    return (status, out[-4000:], error_code, r.returncode, duration_ms)
+
+
+def process_pending(conn, task_id=None, quiet=False):
+    """拾取 pending 任务并执行, 回写结果。返回 TaskResult 列表。"""
+    if psycopg2 is None:
+        raise RuntimeError("psycopg2 not installed (pip install psycopg2-binary)")
+    cur = conn.cursor()
+    # R2: 悬挂回收(running 超阈值 → pending)
+    cur.execute(
+        "UPDATE meta.code_tasks SET status = 'pending' "
+        "WHERE status = 'running' AND created_at < CURRENT_TIMESTAMP - INTERVAL '%s minutes'" % STUCK_RECOVERY_MINUTES
+    )
+    if cur.rowcount and not quiet:
+        print(f"[executor] recovered {cur.rowcount} stuck running task(s)")
+    # R2: 原子拾取 + R5: 批量上限
+    if task_id is not None:
+        cur.execute(
+            "UPDATE meta.code_tasks SET status = 'running' "
+            "WHERE task_id = %s AND status = 'pending' "
+            "RETURNING task_id, task_name, code_blob",
+            (task_id,),
+        )
+    else:
+        cur.execute(
+            "UPDATE meta.code_tasks SET status = 'running' "
+            "WHERE status = 'pending' ORDER BY task_id LIMIT %s "
+            "RETURNING task_id, task_name, code_blob",
+            (BATCH_LIMIT,),
+        )
+    rows = cur.fetchall()
+    conn.commit()
+    # R10: 泄漏清扫
+    swept = _sweep_stale_workdirs(max_age_minutes=WORKDIR_MAX_AGE_MINUTES)
+    if swept and not quiet:
+        print(f"[executor] swept {swept} stale workdir(s)")
+    # R11: 资源治理
+    batch_t0 = time.time()
+    results = []
+    for tid, tname, blob in rows:
+        elapsed = time.time() - batch_t0
+        if elapsed > BATCH_TOTAL_BUDGET_S:
+            cur.execute(
+                "UPDATE meta.code_tasks SET status = 'pending' WHERE task_id = %s AND status = 'running'",
+                (tid,),
+            )
+            conn.commit()
+            if not quiet:
+                print(f"[executor] task {tid}: budget exhausted, reverted to pending")
+            results.append(TaskResult(tid, "pending", "budget exhausted", "budget", None, None))
+            continue
+        try:
+            _du = subprocess.run(
+                ["powershell", "-Command",
+                 f"(Get-ChildItem '{tempfile.gettempdir()}' -Recurse -Filter 'vsql-sc4-*' -ErrorAction SilentlyContinue | "
+                 f"Measure-Object Length -Sum).Sum"],
+                capture_output=True, text=True, timeout=15)
+            _bytes = int((_du.stdout or "0").strip() or 0)
+            if _bytes > DISK_QUOTA_GB * 1024 * 1024 * 1024:
+                cur.execute(
+                    "UPDATE meta.code_tasks SET status = 'pending', error_code = 'disk_quota' WHERE task_id = %s AND status = 'running'",
+                    (tid,),
+                )
+                conn.commit()
+                if not quiet:
+                    print(f"[executor] task {tid}: disk quota exceeded, reverted to pending")
+                results.append(TaskResult(tid, "pending", "disk quota", "disk_quota", None, None))
+                continue
+        except Exception:
+            pass
+        if not quiet:
+            print(f"[executor] task {tid} ({tname}): picked up (atomic)")
+        workdir = tempfile.mkdtemp(prefix="vsql-sc4-")
+        try:
+            if len(blob) > BLOB_LIMIT:
+                raise ValueError(f"code_blob too large: {len(blob)} chars (limit 1MB)")
+            _meta = decompress(blob)
+            src = _meta["src"]
+            target = _meta.get("target", "js")
+            task_type = _meta.get("task_type", "moonbit")
+            if task_type == "vsql":
+                dialect = _meta.get("dialect", "postgres")
+                status, output, error_code, exit_code, duration_ms = compile_vsql(src, workdir, dialect=dialect)
+            else:
+                deps = _meta.get("dependencies", "")
+                proj = build_temp_project(src, workdir, dependencies=deps)
+                status, output, error_code, exit_code, duration_ms = compile_and_run(proj, target=target)
+            cur.execute(
+                "UPDATE meta.code_tasks SET status = %s, result = %s, "
+                "error_code = %s, exit_code = %s, duration_ms = %s WHERE task_id = %s",
+                (status, output, error_code, exit_code, duration_ms, tid),
+            )
+            conn.commit()
+            if not quiet:
+                print(f"[executor] task {tid}: {status} (error_code={error_code} exit={exit_code} dur={duration_ms}ms)")
+            results.append(TaskResult(tid, status, output, error_code, exit_code, duration_ms))
+        except Exception as e:
+            cur.execute(
+                "UPDATE meta.code_tasks SET status = 'failed', result = %s, error_code = 'executor_error' WHERE task_id = %s",
+                (f"executor error: {e}"[-2000:], tid),
+            )
+            conn.commit()
+            if not quiet:
+                print(f"[executor] task {tid}: failed ({e})")
+            results.append(TaskResult(tid, "failed", f"executor error: {e}", "executor_error", None, None))
+        finally:
+            _rmtree_force(workdir)
+    cur.close()
+    return results
+
+
+def run_once(task_id=None, dsn=None, quiet=False):
+    """单次拾取执行(公共 API)。返回 TaskResult 列表。"""
+    if psycopg2 is None:
+        raise RuntimeError("psycopg2 not installed")
+    conn = psycopg2.connect(dsn or PG_DSN)
+    try:
+        return process_pending(conn, task_id=task_id, quiet=quiet)
+    finally:
+        conn.close()
+
+
+def watch(interval=5, dsn=None, quiet=False):
+    """持续轮询(公共 API)。阻塞直到 KeyboardInterrupt。"""
+    if psycopg2 is None:
+        raise RuntimeError("psycopg2 not installed")
+    conn = psycopg2.connect(dsn or PG_DSN)
+    if not quiet:
+        print(f"[executor] watching ({interval}s interval, Ctrl-C to stop)")
+    try:
+        while True:
+            n = len(process_pending(conn, quiet=quiet))
+            if n == 0:
+                time.sleep(interval)
+    except KeyboardInterrupt:
+        if not quiet:
+            print("\n[executor] stopped")
+    finally:
+        conn.close()
