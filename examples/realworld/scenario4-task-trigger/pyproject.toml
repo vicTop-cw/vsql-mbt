@@ -13,6 +13,22 @@ dependencies = [
     "psycopg2-binary>=2.9",
 ]
 
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Database :: SQL",
+  "Topic :: Development :: Libraries",
+  "Topic :: System :: Build",
+]
+
+[project.urls]
+Homepage = "https://github.com/vicTop-cw/vsql-mbt"
+Repository = "https://github.com/vicTop-cw/vsql-mbt"
+Issues = "https://github.com/vicTop-cw/vsql-mbt/issues"
+
 [project.scripts]
 vsql-executor = "vsql_task_executor.cli:main"
 

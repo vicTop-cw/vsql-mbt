@@ -519,6 +519,39 @@ def bug22_api_doc():
           "0.1.0" in doc and "pip install" in doc)
 
 
+def bug23_release_readiness():
+    """R24: 发布就绪——pyproject 元数据(classifiers/urls) + API.md 冻结面正式化."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    _parent_dir = os.path.dirname(_here_dir)
+    # 1. pyproject.toml 发布元数据
+    pp_path = os.path.join(_parent_dir, "pyproject.toml")
+    pp_src = io.open(pp_path, encoding="utf-8").read()
+    check("Bug23a pyproject classifiers + urls",
+          "classifiers" in pp_src and "[project.urls]" in pp_src
+          and "Development Status" in pp_src
+          and "Homepage" in pp_src)
+    # 2. TOML 语法有效
+    import tomllib
+    with io.open(pp_path, "rb") as f:
+        data = tomllib.load(f)
+    check("Bug23b pyproject TOML valid (classifiers+urls parsed)",
+          len(data["project"].get("classifiers", [])) >= 8
+          and len(data["project"].get("urls", {})) >= 3)
+    # 3. API.md 冻结面正式化(R24 声明)
+    api_path = os.path.join(_here_dir, "API.md")
+    api_src = io.open(api_path, encoding="utf-8").read()
+    check("Bug23c API.md freeze surface formalized (R24)",
+          "发布就绪" in api_src and "冻结面正式化" in api_src
+          and "deprecation" in api_src)
+    # 4. 版本号一致性(pyproject version = __init__ __version__)
+    init_src = io.open(os.path.join(_here_dir, "__init__.py"), encoding="utf-8").read()
+    import re
+    m = re.search(r'__version__ = "([^"]+)"', init_src)
+    check("Bug23d version consistency (pyproject == __init__)",
+          m and m.group(1) == data["project"]["version"],
+          )
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -591,6 +624,7 @@ def main():
     bug20_templates()
     bug21_result_pagination()
     bug22_api_doc()
+    bug23_release_readiness()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

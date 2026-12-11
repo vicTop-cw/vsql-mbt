@@ -202,6 +202,12 @@ vsql-executor --quiet                   # 抑制进度输出
 ## 版本与冻结面
 
 - 当前版本: `0.1.0`(`vsql_task_executor.__version__`)
+- **发布就绪(R24)**: pyproject.toml classifiers(8)+urls(3) 已完善; e2e 16/16 + 回归 62/62 全绿; 主项目门禁 337(js)+347(native) 全绿
+- **冻结面正式化(R24)**: 以下四面为 fist-mbt 依赖契约, 变更需走 deprecation(至少一个 minor 版本过渡):
+  1. `codec.compress/decompress/decompress_to_file` 签名与 blob 格式(v2 十字段)
+  2. `TaskResult` 五元组(task_id/status/output/error_code/exit_code/duration_ms)
+  3. `StoreBackend` 接口(recover_stuck/pickup/mark_running/revert_pending/write_back/schema_sql)
+  4. `metrics.emit` JSONL 行格式(十字段)
 - 冻结面(R24 候选): `codec.compress/decompress` 签名 + `TaskResult` 五元组 + `StoreBackend` 接口 + `metrics.emit` 行格式——fist-mbt 依赖这四个面, 变更需走 deprecation
 - 非冻结(内部实现): `_run_isolated`/`_rmtree_force`/`compile_and_run` 等下划线前缀函数
 
