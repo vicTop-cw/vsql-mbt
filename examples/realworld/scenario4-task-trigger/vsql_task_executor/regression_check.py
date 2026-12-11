@@ -1014,6 +1014,41 @@ def bug33_perf_baseline():
     check("Bug33c bench e2e (real aggregate + synth 4-path + report + factory + corrupt)", True)
 
 
+def bug34_chaos_suite():
+    """R35: 混沌测试——6 故障注入+恢复验证 + ChaosReport + CI 门禁."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    cp_path = os.path.join(_here_dir, "chaos.py")
+    init_path = os.path.join(_here_dir, "__init__.py")
+    cps = io.open(cp_path, encoding="utf-8").read()
+    inits = io.open(init_path, encoding="utf-8").read()
+    # 1. chaos.py 6 故障常量 + 注入器 + ChaosReport + 工厂
+    check("Bug34a chaos.py 6 faults + injectors + report + factory",
+          "ALL_FAULTS" in cps and cps.count("_inject_") >= 6
+          and "class ChaosReport" in cps and "def run_chaos_suite" in cps
+          and "def make_chaos_runner" in cps and "def all_passed" in cps)
+    # 2. __init__ 导出 chaos
+    check("Bug34b __init__ exports chaos",
+          "from . import chaos" in inits and '"chaos"' in inits)
+    # 3. 全套混沌测试真跑(6 故障全注入+恢复)
+    from vsql_task_executor.chaos import run_chaos_suite, ALL_FAULTS
+    report = run_chaos_suite()
+    assert len(report.results) == 6, f"fault count: {len(report.results)}"
+    for fault in ALL_FAULTS:
+        r = report.results.get(fault, {})
+        assert r.get("injected") and r.get("recovered"), f"{fault}: {r}"
+    assert report.all_passed(), "all_passed should be True"
+    # 4. 报告格式化 + JSONL 落盘
+    text = report.format()
+    assert "ChaosReport" in text and "all_passed: True" in text
+    import tempfile
+    jsonl_path = os.path.join(tempfile.mkdtemp(prefix="r35-reg-"), "chaos.jsonl")
+    n = report.to_jsonl(path=jsonl_path)
+    assert n == 6 and os.path.exists(jsonl_path)
+    import shutil
+    shutil.rmtree(os.path.dirname(jsonl_path), ignore_errors=True)
+    check("Bug34c chaos suite e2e (6 faults injected+recovered + report + jsonl)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1097,6 +1132,7 @@ def main():
     bug31_health_check()
     bug32_config_system()
     bug33_perf_baseline()
+    bug34_chaos_suite()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
