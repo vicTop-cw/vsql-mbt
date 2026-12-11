@@ -422,6 +422,42 @@ def bug19_dep_version_lock():
     check("Bug19d build_temp_project moon.lock e2e", True)
 
 
+def bug20_templates():
+    """R20: 任务模板库——6 预置模板 + 沙箱门禁 + 类型过滤 + __init__ 接线。"""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    tpl_path = os.path.join(_here_dir, "templates.py")
+    init_path = os.path.join(_here_dir, "__init__.py")
+    tpl_src = io.open(tpl_path, encoding="utf-8").read()
+    init_src = io.open(init_path, encoding="utf-8").read()
+    # 1. 模板定义存在(6 预置)
+    check("Bug20a template definitions (6 presets)",
+          "_TEMPLATES" in tpl_src and tpl_src.count('"task_type"') >= 6
+          and "moonbit-hello" in tpl_src and "vsql-emit" in tpl_src)
+    # 2. get_template + list_templates + templates_by_type API
+    check("Bug20b template API (get/list/by_type)",
+          "def get_template" in tpl_src and "def list_templates" in tpl_src
+          and "def templates_by_type" in tpl_src)
+    # 3. 沙箱门禁(模板自身过静态检查)
+    check("Bug20c sandbox gate on templates",
+          "check_source(tpl.src)" in tpl_src and "def validate_all" in tpl_src)
+    # 4. __init__ 接线(公共 API 导出)
+    check("Bug20d __init__ exports templates",
+          "from . import templates" in init_src and '"templates"' in init_src)
+    # 5. 单元验证: 六模板全取 + 类型过滤 + validate_all
+    from vsql_task_executor.templates import get_template, list_templates, templates_by_type, validate_all
+    names = list_templates()
+    assert len(names) == 6, "should have 6 templates: %s" % names
+    tpl = get_template("moonbit-hello")
+    assert tpl.task_type == "moonbit" and tpl.target == "js"
+    tpl_v = get_template("vsql-emit")
+    assert tpl_v.task_type == "vsql" and tpl_v.dialect == "postgres"
+    assert len(templates_by_type("moonbit")) == 4
+    assert len(templates_by_type("vsql")) == 2
+    ok, viol = validate_all()
+    assert ok == 6 and len(viol) == 0, "ok=%d viol=%s" % (ok, viol)
+    check("Bug20e templates units (6 get + by_type + validate_all)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -491,6 +527,7 @@ def main():
     bug17_retry_and_exit_code()
     bug18_sandbox()
     bug19_dep_version_lock()
+    bug20_templates()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

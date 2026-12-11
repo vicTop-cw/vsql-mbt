@@ -9,6 +9,7 @@
 """
 from . import codec  # noqa: F401
 from . import executor  # noqa: F401
+from . import templates  # noqa: F401
 
 __version__ = "0.1.0"
-__all__ = ["codec", "executor", "__version__"]
+__all__ = ["codec", "executor", "templates", "__version__"]
