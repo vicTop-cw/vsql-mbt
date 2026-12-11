@@ -256,6 +256,45 @@ def bug14_pg16_sql_dialect():
           "INTERVAL '%s minutes'" not in esrc)
 
 
+def bug15_store_backend():
+    """R15: StoreBackend 抽象——PG/SQLite 双后端 + 工厂 + 双 schema。"""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bsrc_path = os.path.join(_here_dir, "backends.py")
+    if not os.path.exists(bsrc_path):
+        check("Bug15 backends.py not found", False)
+        return
+    bsrc = io.open(bsrc_path, encoding="utf-8").read()
+    # 1. 双后端类 + 工厂存在
+    check("Bug15a dual backend classes + factory",
+          "class SqliteBackend" in bsrc and "class PgBackend" in bsrc
+          and "def make_backend" in bsrc)
+    # 2. 双 schema SQL(PG meta.code_tasks + SQLite code_tasks)
+    check("Bug15b dual schema SQL (PG meta + SQLite)",
+          "meta.code_tasks" in bsrc and "SCHEMA_SQLITE" in bsrc
+          and "SCHEMA_PG" in bsrc)
+    # 3. SKIP LOCKED 在 PG 后端(SQLite 单写者无竞态)
+    check("Bug15c PG backend uses FOR UPDATE SKIP LOCKED",
+          "FOR UPDATE SKIP LOCKED" in bsrc)
+    # 4. 端到端: SQLite 后端真跑(建表/插入/拾取/回写/回收)
+    import tempfile
+    from vsql_task_executor.backends import make_backend
+    db = os.path.join(tempfile.mkdtemp(prefix="r15-reg-"), "tasks.db")
+    b = make_backend("sqlite", db_path=db)
+    b.init_schema()
+    b.conn.execute("INSERT INTO code_tasks (task_name, code_blob) VALUES ('bug15_probe', 'x')")
+    b.conn.commit()
+    rows = b.pickup(limit=5)
+    check("Bug15d SQLite e2e (insert/pickup)", len(rows) >= 1)
+    if rows:
+        b.write_back(rows[0][0], "done", "r15 output", "none", 0, 7)
+        cur = b.conn.execute("SELECT status, result FROM code_tasks WHERE task_id=?", (rows[0][0],))
+        r = cur.fetchone()
+        check("Bug15e SQLite write_back roundtrip", r[0] == "done" and r[1] == "r15 output")
+    b.close()
+    import shutil
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -320,6 +359,7 @@ def main():
     bug12_concurrency_safety()
     bug13_resource_governance()
     bug14_pg16_sql_dialect()
+    bug15_store_backend()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
