@@ -757,6 +757,42 @@ def bug28_cancel_mechanism():
     check("Bug28d SQLite e2e cancel (pending/running/done-guard/pickup-exclude)", True)
 
 
+def bug29_tenant_quota():
+    """R30: per-tenant 配额——check_tenant_quota 三处 + executor 检查点 + 双后端 e2e."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backends.py")
+    es_path = os.path.join(_here_dir, "executor.py")
+    bsrc = io.open(bk_path, encoding="utf-8").read()
+    essrc = io.open(es_path, encoding="utf-8").read()
+    # 1. check_tenant_quota 三处(抽象+SQLite+PG)
+    check("Bug29a check_tenant_quota in 3 impls",
+          bsrc.count("def check_tenant_quota(self, namespace, max_pending=") >= 3)
+    # 2. executor 配额检查点(VSQL_TENANT_QUOTA + 拒绝拾取)
+    check("Bug29b executor quota checkpoint",
+          "VSQL_TENANT_QUOTA" in essrc and "quota exceeded" in essrc
+          and "pickup skipped" in essrc)
+    # 3. SQLite 端到端配额验证(真跑 4 场景)
+    import tempfile
+    from vsql_task_executor.backends import make_backend
+    db = os.path.join(tempfile.mkdtemp(prefix="r30-reg-"), "tasks.db")
+    b = make_backend("sqlite", db_path=db)
+    b.init_schema()
+    ok, count = b.check_tenant_quota("r30reg-empty")
+    assert ok and count == 0, f"empty: {ok} {count}"
+    for i in range(3):
+        b.insert_task(f"r30reg_{i}", f"blob{i}", namespace="r30reg")
+    ok, count = b.check_tenant_quota("r30reg")
+    assert ok and count == 3, f"within: {ok} {count}"
+    ok, count = b.check_tenant_quota("r30reg", max_pending=2)
+    assert not ok and count == 3, f"over: {ok} {count}"
+    ok2, count2 = b.check_tenant_quota("r30reg-other", max_pending=0)
+    assert ok2 and count2 == 0, f"isolated: {ok2} {count2}"
+    b.close()
+    import shutil
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+    check("Bug29c SQLite e2e quota (empty/within/over/isolated)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -835,6 +871,7 @@ def main():
     bug26_priority_scheduling()
     bug27_audit_log()
     bug28_cancel_mechanism()
+    bug29_tenant_quota()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

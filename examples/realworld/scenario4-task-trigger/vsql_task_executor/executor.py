@@ -300,6 +300,18 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
             pass  # 审计写入失败不阻断主链
     if cur.rowcount and not quiet:
         print(f"[executor] recovered {cur.rowcount} stuck running task(s)")
+    # R30: per-tenant 配额检查——该 namespace 的 pending+running 超上限则拒绝拾取
+    # (防单租户灌入大量任务饿死其它租户; 环境变量 VSQL_TENANT_QUOTA 可覆盖, 缺省 100)
+    _tenant_quota = int(os.environ.get("VSQL_TENANT_QUOTA", "100"))
+    cur.execute(
+        "SELECT COUNT(*) FROM meta.code_tasks WHERE namespace = %s AND status IN ('pending', 'running')",
+        (namespace,),
+    )
+    _tq_count = cur.fetchone()[0]
+    if _tq_count > _tenant_quota and not quiet:
+        print(f"[executor] namespace '{namespace}' quota exceeded: {_tq_count} > {_tenant_quota}, pickup skipped")
+        cur.close()
+        return []
     # R2: 原子拾取 + R5: 批量上限
     # R22: 两路径统一——if 路径也先 fetch 再逐行 UPDATE(消除重复 fetchall)
     if task_id is not None:

@@ -104,6 +104,9 @@ class StoreBackend:
     def cancel_task(self, tid, namespace="default", reason=""):
         raise NotImplementedError
 
+    def check_tenant_quota(self, namespace, max_pending=100):
+        raise NotImplementedError
+
     def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0):
         raise NotImplementedError
 
@@ -263,6 +266,19 @@ class SqliteBackend(StoreBackend):
         n = cur.rowcount
         self.conn.commit()
         return n
+
+    def check_tenant_quota(self, namespace, max_pending=100):
+        """R30: per-tenant 配额检查——该 namespace 的 pending+running 任务数上限。
+
+        返回 (within_quota, current_count)。超配额时执行器拒绝拾取该租户任务
+        (防单租户灌入大量任务饿死其它租户)。max_pending 缺省 100。
+        """
+        cur = self.conn.execute(
+            "SELECT COUNT(*) FROM code_tasks WHERE namespace = ? AND status IN ('pending', 'running')",
+            (namespace,),
+        )
+        count = cur.fetchone()[0]
+        return count <= max_pending, count
 
     def close(self):
         self.conn.close()
@@ -426,6 +442,20 @@ class PgBackend(StoreBackend):
         n = cur.rowcount
         self.conn.commit()
         return n
+
+    def check_tenant_quota(self, namespace, max_pending=100):
+        """R30: per-tenant 配额检查——该 namespace 的 pending+running 任务数上限。
+
+        返回 (within_quota, current_count)。超配额时执行器拒绝拾取该租户任务
+        (防单租户灌入大量任务饿死其它租户)。max_pending 缺省 100。
+        """
+        cur = self.conn.cursor()
+        cur.execute(
+            "SELECT COUNT(*) FROM meta.code_tasks WHERE namespace = %s AND status IN ('pending', 'running')",
+            (namespace,),
+        )
+        count = cur.fetchone()[0]
+        return count <= max_pending, count
 
     def close(self):
         self.conn.close()
