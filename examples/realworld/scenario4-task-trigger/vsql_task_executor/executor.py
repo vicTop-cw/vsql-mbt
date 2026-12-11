@@ -35,6 +35,7 @@ BATCH_LIMIT = 50              # R5: 单轮拾取上限
 BATCH_TOTAL_BUDGET_S = 1800   # R11: 单轮总时长闸(30 分钟)
 DISK_QUOTA_GB = 10             # R11: workdir 磁盘配额上限(GB)
 BLOB_LIMIT = 1_000_000        # R2: blob 大小上限(1MB, 防解压 OOM)
+RESULT_PAGE_SIZE = 4000       # R21: 结果分页大小(每页字符数, 大结果集分页消费)
 STUCK_RECOVERY_MINUTES = 10   # R2: running 悬挂回收阈值
 WORKDIR_MAX_AGE_MINUTES = 60  # R10: 泄漏清扫阈值
 MAX_RETRY = 3                 # R17: 瞬时错误最大重试次数
@@ -155,6 +156,35 @@ def build_temp_project(mbt_src, workdir, dependencies=""):
     return proj
 
 
+def _paginate_result(out):
+    """R21: 大结果集分页——超过 RESULT_PAGE_SIZE 时截断并附分页标记(总长/页数/取全量指引).
+
+    返回 (page1_text, total_chars, page_count)。page1_text 含截断标记时,
+    消费方可经 result_page API 取后续页(标记内含指引)。
+    """
+    total = len(out)
+    if total <= RESULT_PAGE_SIZE:
+        return out, total, 1
+    pages = (total + RESULT_PAGE_SIZE - 1) // RESULT_PAGE_SIZE
+    mark = "\\n... [truncated: total %d chars, page 1/%d, fetch full via result_page API]\\n" % (total, pages)
+    return out[:RESULT_PAGE_SIZE] + mark, total, pages
+
+
+def result_page(result_text, page, page_size=None):
+    """R21: 结果分页取页 API——按页码取结果片段(0-based page, 大结果集分页消费).
+
+    page_size 缺省 RESULT_PAGE_SIZE; 越界页抛 ValueError。
+    """
+    ps = page_size or RESULT_PAGE_SIZE
+    if page < 0:
+        raise ValueError("page must be >= 0, got %d" % page)
+    total = len(result_text)
+    pages = (total + ps - 1) // ps
+    if page >= pages:
+        raise ValueError("page %d out of range (total %d chars, %d pages)" % (page, total, pages))
+    return result_text[page * ps:(page + 1) * ps]
+
+
 def _norm_exit_code(rc):
     """R17: exit_code 归一化——subprocess 负退出码在 Windows 下呈无符号(4294967295),
     超出 PG INT(int4)范围致 NumericValueOutOfRange。归一化到 int4 范围:
@@ -214,7 +244,7 @@ def compile_and_run(proj, target="js"):
     status = "done" if r.returncode == 0 else "failed"
     error_code = "none" if r.returncode == 0 else "run_fail"
     duration_ms = int((time.time() - t0) * 1000)
-    return (status, out[-4000:], error_code, _norm_exit_code(r.returncode), duration_ms)
+    return (status, _paginate_result(out)[0], error_code, _norm_exit_code(r.returncode), duration_ms)
 
 
 def compile_vsql(vsql_src, workdir, dialect="postgres"):
@@ -239,7 +269,7 @@ def compile_vsql(vsql_src, workdir, dialect="postgres"):
     status = "done" if r.returncode == 0 else "failed"
     error_code = "none" if r.returncode == 0 else "vsql_emit_fail"
     duration_ms = int((time.time() - t0) * 1000)
-    return (status, out[-4000:], error_code, _norm_exit_code(r.returncode), duration_ms)
+    return (status, _paginate_result(out)[0], error_code, _norm_exit_code(r.returncode), duration_ms)
 
 
 def process_pending(conn, task_id=None, quiet=False):

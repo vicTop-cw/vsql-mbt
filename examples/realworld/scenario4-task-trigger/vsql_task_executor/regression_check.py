@@ -458,6 +458,43 @@ def bug20_templates():
     check("Bug20e templates units (6 get + by_type + validate_all)", True)
 
 
+def bug21_result_pagination():
+    """R21: 结果分页——_paginate_result 截断标记 + result_page 取页 API + 越界 ValueError."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    esrc_path = os.path.join(_here_dir, "executor.py")
+    esrc = io.open(esrc_path, encoding="utf-8").read()
+    # 1. 分页常量与函数存在
+    check("Bug21a pagination constants + functions",
+          "RESULT_PAGE_SIZE = 4000" in esrc
+          and "def _paginate_result" in esrc and "def result_page" in esrc)
+    # 2. 两处 return 点接线分页(无 out[-4000:] 残留)
+    check("Bug21b return points wired to _paginate_result",
+          esrc.count("_paginate_result(out)[0]") >= 2
+          and "out[-4000:]" not in esrc)
+    # 3. 单元验证: 小结果集直通 + 大结果集截断标记
+    from vsql_task_executor.executor import _paginate_result, result_page, RESULT_PAGE_SIZE
+    p1, t1, pg1 = _paginate_result("hello")
+    assert p1 == "hello" and t1 == 5 and pg1 == 1
+    big = "x" * 10000
+    p2, t2, pg2 = _paginate_result(big)
+    assert t2 == 10000 and pg2 == 3 and "[truncated" in p2 and len(p2) < 10000
+    check("Bug21c _paginate_result units (small pass + big truncate)", True)
+    # 4. result_page 取页 + 越界 ValueError
+    assert result_page(big, 0) == "x" * RESULT_PAGE_SIZE
+    assert len(result_page(big, 2)) == 10000 - 2 * RESULT_PAGE_SIZE
+    try:
+        result_page(big, 5)
+        assert False, "out-of-range should raise"
+    except ValueError:
+        pass
+    try:
+        result_page(big, -1)
+        assert False, "negative should raise"
+    except ValueError:
+        pass
+    check("Bug21d result_page units (page fetch + ValueError guards)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -528,6 +565,7 @@ def main():
     bug18_sandbox()
     bug19_dep_version_lock()
     bug20_templates()
+    bug21_result_pagination()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
