@@ -716,6 +716,47 @@ def bug27_audit_log():
     check("Bug27e AuditLogger e2e (8 events + history + agg + invalid reject)", True)
 
 
+def bug28_cancel_mechanism():
+    """R29: 取消机制——cancel_task 三处 + 终态守卫 + pickup 排除 + executor 检查点."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backends.py")
+    es_path = os.path.join(_here_dir, "executor.py")
+    bsrc = io.open(bk_path, encoding="utf-8").read()
+    essrc = io.open(es_path, encoding="utf-8").read()
+    # 1. cancel_task 三处(抽象+SQLite+PG)
+    check("Bug28a cancel_task in 3 impls",
+          bsrc.count("def cancel_task(self, tid, namespace=") >= 3)
+    # 2. 终态守卫(SQLite/PG 均限 pending/running)
+    check("Bug28b terminal-state guard (pending/running only)",
+          bsrc.count("status IN ('pending', 'running')") >= 2
+          or bsrc.count("status in (\"pending\", \"running\")") >= 2)
+    # 3. executor 取消检查点(拾取后执行前)
+    check("Bug28c executor cancel checkpoint",
+          '== "canceled"' in essrc and "canceled before execute" in essrc
+          and "canceled between pickup and execute" in essrc)
+    # 4. SQLite 端到端取消验证(真跑 5 场景)
+    import tempfile
+    from vsql_task_executor.backends import make_backend
+    db = os.path.join(tempfile.mkdtemp(prefix="r29-reg-"), "tasks.db")
+    b = make_backend("sqlite", db_path=db)
+    b.init_schema()
+    t1 = b.insert_task("r29reg_p", "blobP", namespace="r29reg")
+    assert b.cancel_task(t1, namespace="r29reg", reason="t") == 1
+    t2 = b.insert_task("r29reg_r", "blobR", namespace="r29reg")
+    b.mark_running(t2)
+    assert b.cancel_task(t2, namespace="r29reg") == 1
+    t3 = b.insert_task("r29reg_d", "blobD", namespace="r29reg")
+    b.write_back(t3, "done", "x", "none", 0, 1)
+    assert b.cancel_task(t3, namespace="r29reg") == 0  # terminal guard
+    rows = b.pickup(limit=10, namespace="r29reg")
+    names = [r[1] for r in rows]
+    assert "r29reg_p" not in names and "r29reg_r" not in names  # pickup excludes
+    b.close()
+    import shutil
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+    check("Bug28d SQLite e2e cancel (pending/running/done-guard/pickup-exclude)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -793,6 +834,7 @@ def main():
     bug25_dep_gating()
     bug26_priority_scheduling()
     bug27_audit_log()
+    bug28_cancel_mechanism()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

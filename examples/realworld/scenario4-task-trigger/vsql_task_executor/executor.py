@@ -340,6 +340,22 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
     batch_t0 = time.time()
     results = []
     for tid, tname, blob in rows:
+        # R29: 取消检查点——任务已 canceled 则跳过(批量拾取后可能已被取消)
+        cur.execute(
+            "SELECT status FROM meta.code_tasks WHERE task_id = %s", (tid,)
+        )
+        _st_row = cur.fetchone()
+        if _st_row and _st_row[0] == "canceled":
+            if not quiet:
+                print(f"[executor] task {tid}: canceled, skipped")
+            results.append(TaskResult(tid, "canceled", "canceled before execute", "canceled", None, None))
+            # R28: 审计打点——取消跳过(running → canceled)
+            try:
+                _al.log(tid, namespace, "canceled", "running", "canceled",
+                        reason="canceled between pickup and execute")
+            except OSError:
+                pass
+            continue
         elapsed = time.time() - batch_t0
         if elapsed > BATCH_TOTAL_BUDGET_S:
             cur.execute(

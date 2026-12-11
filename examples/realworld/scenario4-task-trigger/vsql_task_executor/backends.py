@@ -101,6 +101,9 @@ class StoreBackend:
     def write_back(self, tid, status, result, error_code, exit_code, duration_ms):
         raise NotImplementedError
 
+    def cancel_task(self, tid, namespace="default", reason=""):
+        raise NotImplementedError
+
     def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0):
         raise NotImplementedError
 
@@ -245,6 +248,21 @@ class SqliteBackend(StoreBackend):
             (status, result, error_code, exit_code, duration_ms, tid),
         )
         self.conn.commit()
+
+    def cancel_task(self, tid, namespace="default", reason=""):
+        """R29: 取消任务——pending/running → canceled(进行中任务标记取消, 执行器下轮跳过)。
+
+        状态语义: canceled 是终态(不再被拾取); 执行器拾取时已过滤(status='pending'),
+        running 任务被取消后其 workdir 由执行器 finally 清理(进程组 kill 由 R10 保障)。
+        """
+        cur = self.conn.execute(
+            "UPDATE code_tasks SET status = 'canceled', result = ?, error_code = 'canceled' "
+            "WHERE task_id = ? AND namespace = ? AND status IN ('pending', 'running')",
+            (f"canceled: {reason}" if reason else "canceled", tid, namespace),
+        )
+        n = cur.rowcount
+        self.conn.commit()
+        return n
 
     def close(self):
         self.conn.close()
@@ -392,6 +410,22 @@ class PgBackend(StoreBackend):
             (status, result, error_code, exit_code, duration_ms, tid),
         )
         self.conn.commit()
+
+    def cancel_task(self, tid, namespace="default", reason=""):
+        """R29: 取消任务——pending/running → canceled(进行中任务标记取消, 执行器下轮跳过)。
+
+        状态语义: canceled 是终态(不再被拾取); 执行器拾取时已过滤(status='pending'),
+        running 任务被取消后其 workdir 由执行器 finally 清理(进程组 kill 由 R10 保障)。
+        """
+        cur = self.conn.cursor()
+        cur.execute(
+            "UPDATE meta.code_tasks SET status = 'canceled', result = %s, error_code = 'canceled' "
+            "WHERE task_id = %s AND namespace = %s AND status IN ('pending', 'running')",
+            (f"canceled: {reason}" if reason else "canceled", tid, namespace),
+        )
+        n = cur.rowcount
+        self.conn.commit()
+        return n
 
     def close(self):
         self.conn.close()
