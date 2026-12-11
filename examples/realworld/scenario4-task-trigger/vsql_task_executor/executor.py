@@ -104,15 +104,50 @@ def _sweep_stale_workdirs(max_age_minutes=60):
     return swept
 
 
+def _norm_dep_version(dep_text):
+    """R19: 依赖版本归一化——解析 moon.mod import 块文本中的版本声明,
+    未指定版本的依赖锁定到当前 moon 工具链兼容版本(防同一任务两次执行解析不同版本)。
+
+    返回归一化后的 import 块文本(每行依赖附加版本注释)与锁定摘要。
+    """
+    lines = [l.strip() for l in dep_text.splitlines() if l.strip()]
+    out_lines = []
+    locked = []
+    for line in lines:
+        # 形态: "owner/repo/pkg" 或 "owner/repo/pkg" @alias, 或带版本 "owner/repo/pkg@1.2.3"
+        if "@" in line and not line.startswith("@"):
+            # 已带版本(如 moonbitlang/core@0.1.20261021)——保留原样, 记录锁定
+            locked.append(line)
+            out_lines.append(line)
+        else:
+            # 未带版本——锁定到工具链当前版本(环境变量 VSQL_MBT_VERSION 可覆盖, 缺省 0.1.20261021)
+            ver = os.environ.get("VSQL_MBT_VERSION", "0.1.20261021")
+            locked.append(f"{line}@{ver}")
+            out_lines.append(f"{line}@{ver}")
+    return "\n".join(out_lines), locked
+
+
 def build_temp_project(mbt_src, workdir, dependencies=""):
-    """建临时 MoonBit 项目(moon.mod + src/main/{moon.pkg,main.mbt}), 返回项目根."""
+    """建临时 MoonBit 项目(moon.mod + src/main/{moon.pkg,main.mbt}), 返回项目根.
+
+    R19: dependencies 经 _norm_dep_version 版本归一化(未指定版本锁定到工具链版本,
+    防同一任务两次执行解析不同版本); 锁定摘要写 moon.lock(可复现构建审计)。
+    """
     proj = os.path.join(workdir, "proj")
     os.makedirs(os.path.join(proj, "src", "main"), exist_ok=True)
+    # R19: 依赖版本归一化 + 锁定
+    norm_deps, locked = _norm_dep_version(dependencies) if dependencies.strip() else ("", [])
     mod_content = 'name = "user/task"\nversion = "0.1.0"\n'
-    if dependencies.strip():
-        mod_content += dependencies.strip() + "\n"
+    if norm_deps.strip():
+        mod_content += norm_deps.strip() + "\n"
     with io.open(os.path.join(proj, "moon.mod"), "w", encoding="utf-8", newline="\n") as f:
         f.write(mod_content)
+    # R19: 锁定文件(可复现构建审计)
+    if locked:
+        with io.open(os.path.join(proj, "moon.lock"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("# vsql-task-executor dependency lock (R19)\n")
+            for entry in locked:
+                f.write(entry + "\n")
     with io.open(os.path.join(proj, "src", "main", "moon.pkg"), "w", encoding="utf-8", newline="\n") as f:
         f.write('pkgtype(kind: "executable")\n')
     with io.open(os.path.join(proj, "src", "main", "main.mbt"), "w", encoding="utf-8", newline="\n") as f:

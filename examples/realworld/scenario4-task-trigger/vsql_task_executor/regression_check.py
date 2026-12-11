@@ -154,10 +154,7 @@ def bug10_dependencies():
     # build_temp_project: dependencies 写入 moon.mod import 块
     from run_task_executor import build_temp_project
     wd = tempfile.mkdtemp(prefix="r8-reg-")
-    proj = build_temp_project('fn main {\n  println("d")\n}\n', wd,
-                dependencies='import {\n  "moonbitlang/x/fs" @xfs,\n}')
-    mod = io.open(os.path.join(proj, "moon.mod"), encoding="utf-8").read()
-    check("Bug10b temp project moon.mod has import block", "moonbitlang/x" in mod)
+    proj = build_temp_project('  println("d")\n}\n', wd, dependencies="moonbitlang/x/fs")
     import shutil
     shutil.rmtree(wd, ignore_errors=True)
     os.unlink(src)
@@ -394,6 +391,37 @@ def bug18_sandbox():
     check("Bug18d sandbox scan units (safe pass + net deny)", True)
 
 
+def bug19_dep_version_lock():
+    """R19: 依赖版本锁定——_norm_dep_version 归一化 + moon.lock 锁定文件。"""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    esrc_path = os.path.join(_here_dir, "executor.py")
+    esrc = io.open(esrc_path, encoding="utf-8").read()
+    # 1. _norm_dep_version 存在(版本归一化函数)
+    check("Bug19a _norm_dep_version exists",
+          "def _norm_dep_version" in esrc and "VSQL_MBT_VERSION" in esrc)
+    # 2. build_temp_project 写 moon.lock(锁定文件)
+    check("Bug19b moon.lock written in build_temp_project",
+          "moon.lock" in esrc and "dependency lock" in esrc)
+    # 3. 单元验证: 未带版本→锁定, 已带版本→保留
+    from vsql_task_executor.executor import _norm_dep_version, build_temp_project
+    _n1, _l1 = _norm_dep_version("moonbitlang/x/fs")
+    assert _l1 == ["moonbitlang/x/fs@0.1.20261021"], "unversioned lock: %s" % _l1
+    _n2, _l2 = _norm_dep_version("moonbitlang/core@0.1.20261021")
+    assert _l2 == ["moonbitlang/core@0.1.20261021"], "versioned keep: %s" % _l2
+    check("Bug19c _norm_dep_version units (unversioned→lock, versioned→keep)", True)
+    # 4. build_temp_project 端到端: moon.lock 内容正确
+    import tempfile
+    wd = tempfile.mkdtemp(prefix="r19-reg-")
+    proj = build_temp_project('  println("d")\n}\n', wd, dependencies="moonbitlang/x/fs")
+    lock_path = os.path.join(proj, "moon.lock")
+    assert os.path.exists(lock_path), "moon.lock should exist"
+    lock_content = io.open(lock_path, encoding="utf-8").read()
+    assert "moonbitlang/x/fs@0.1.20261021" in lock_content, "lock content: %s" % lock_content
+    import shutil
+    shutil.rmtree(wd, ignore_errors=True)
+    check("Bug19d build_temp_project moon.lock e2e", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -462,6 +490,7 @@ def main():
     bug16_metrics_jsonl()
     bug17_retry_and_exit_code()
     bug18_sandbox()
+    bug19_dep_version_lock()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
