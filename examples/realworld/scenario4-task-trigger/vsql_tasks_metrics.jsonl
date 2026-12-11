@@ -1,0 +1,1 @@
+{"ts": "2026-12-11T17:57:55", "task_id": 19, "task_name": "r17_bad", "status": "failed", "error_code": "build_fail", "exit_code": 2147483647, "duration_ms": null, "target": "js", "task_type": "moonbit"}

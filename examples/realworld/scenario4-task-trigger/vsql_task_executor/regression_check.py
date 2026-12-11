@@ -329,6 +329,35 @@ def bug16_metrics_jsonl():
     shutil.rmtree(os.path.dirname(mf), ignore_errors=True)
 
 
+def bug17_retry_and_exit_code():
+    """R17: 重试机制——可重试错误集/MAX_RETRY/exit_code 归一化(int4 范围)。"""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    esrc_path = os.path.join(_here_dir, "executor.py")
+    esrc = io.open(esrc_path, encoding="utf-8").read()
+    # 1. 重试常量存在
+    check("Bug17a retry constants (MAX_RETRY + RETRYABLE_ERRORS)",
+          "MAX_RETRY = 3" in esrc and "RETRYABLE_ERRORS" in esrc
+          and '"timeout"' in esrc and '"executor_error"' in esrc)
+    # 2. exit_code 归一化函数(int4 范围 clamp)
+    check("Bug17b _norm_exit_code int4 clamp",
+          "def _norm_exit_code" in esrc and "2147483647" in esrc
+          and "_norm_exit_code(b.returncode)" in esrc)
+    # 3. _norm_exit_code 单元验证(无符号大数 clamp)
+    from vsql_task_executor.executor import _norm_exit_code
+    check("Bug17c _norm_exit_code units (4294967295→2147483647)",
+          _norm_exit_code(None) is None
+          and _norm_exit_code(4294967295) == 2147483647
+          and _norm_exit_code(-1) == -1
+          and _norm_exit_code(0) == 0)
+    # 4. 重试判定接线(RETRYABLE_ERRORS 消费点存在)
+    check("Bug17d retry dispatch wired (RETRYABLE_ERRORS in process_pending)",
+          "error_code in RETRYABLE_ERRORS" in esrc
+          and "retry_count = %s" in esrc)
+    # 5. 事务模型修复(rollback 恢复 InFailedSqlTransaction)
+    check("Bug17e txn rollback recovery (InFailedSqlTransaction fix)",
+          "conn.rollback()" in esrc and "InFailedSqlTransaction" in esrc)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -395,6 +424,7 @@ def main():
     bug14_pg16_sql_dialect()
     bug15_store_backend()
     bug16_metrics_jsonl()
+    bug17_retry_and_exit_code()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

@@ -36,6 +36,9 @@ DISK_QUOTA_GB = 10             # R11: workdir 磁盘配额上限(GB)
 BLOB_LIMIT = 1_000_000        # R2: blob 大小上限(1MB, 防解压 OOM)
 STUCK_RECOVERY_MINUTES = 10   # R2: running 悬挂回收阈值
 WORKDIR_MAX_AGE_MINUTES = 60  # R10: 泄漏清扫阈值
+MAX_RETRY = 3                 # R17: 瞬时错误最大重试次数
+RETRYABLE_ERRORS = {"timeout", "executor_error"}  # R17: 可重试错误码(瞬时: 超时/临时故障)
+# 不可重试: build_fail/run_fail/artifact_missing/cli_missing/disk_quota/budget(确定性错误, 重试必再失败)
 
 
 class TaskResult:
@@ -116,6 +119,20 @@ def build_temp_project(mbt_src, workdir, dependencies=""):
     return proj
 
 
+def _norm_exit_code(rc):
+    """R17: exit_code 归一化——subprocess 负退出码在 Windows 下呈无符号(4294967295),
+    超出 PG INT(int4)范围致 NumericValueOutOfRange。归一化到 int4 范围:
+    None→None; 超范围→clamp 到 -2147483648..2147483647(保留符号语义, 无符号大数 clamp 到 +2147483647)。
+    """
+    if rc is None:
+        return None
+    if rc > 2147483647:
+        return 2147483647  # 无符号大数(如 4294967295)clamp 到 int4 max
+    if rc < -2147483648:
+        return -2147483648
+    return rc
+
+
 def compile_and_run(proj, target="js"):
     """按 target 编译执行, 返回 TaskResult 五元组(status, output, error_code, exit_code, duration_ms)."""
     t0 = time.time()
@@ -124,7 +141,7 @@ def compile_and_run(proj, target="js"):
     except subprocess.TimeoutExpired:
         return ("failed", "build timeout (>120s)", "timeout", None, None)
     if b.returncode != 0:
-        return ("failed", "build error:\n" + (b.stderr or b.stdout)[-2000:], "build_fail", b.returncode, None)
+        return ("failed", "build error:\n" + (b.stderr or b.stdout)[-2000:], "build_fail", _norm_exit_code(b.returncode), None)
     if target == "native":
         exe = os.path.join(proj, "_build", "native", "debug", "build", "src", "main", "main.exe")
         if not os.path.exists(exe):
@@ -161,7 +178,7 @@ def compile_and_run(proj, target="js"):
     status = "done" if r.returncode == 0 else "failed"
     error_code = "none" if r.returncode == 0 else "run_fail"
     duration_ms = int((time.time() - t0) * 1000)
-    return (status, out[-4000:], error_code, r.returncode, duration_ms)
+    return (status, out[-4000:], error_code, _norm_exit_code(r.returncode), duration_ms)
 
 
 def compile_vsql(vsql_src, workdir, dialect="postgres"):
@@ -186,7 +203,7 @@ def compile_vsql(vsql_src, workdir, dialect="postgres"):
     status = "done" if r.returncode == 0 else "failed"
     error_code = "none" if r.returncode == 0 else "vsql_emit_fail"
     duration_ms = int((time.time() - t0) * 1000)
-    return (status, out[-4000:], error_code, r.returncode, duration_ms)
+    return (status, out[-4000:], error_code, _norm_exit_code(r.returncode), duration_ms)
 
 
 def process_pending(conn, task_id=None, quiet=False):
@@ -290,18 +307,52 @@ def process_pending(conn, task_id=None, quiet=False):
                          duration_ms, target=target, task_type=task_type)
             except OSError:
                 pass  # 指标写入失败不阻断任务主链
+            # R17: 重试判定——瞬时错误(timeout/executor_error)且 retry_count < MAX 时回退 pending 自动重试
+            if status == "failed" and error_code in RETRYABLE_ERRORS:
+                cur.execute("SELECT retry_count FROM meta.code_tasks WHERE task_id = %s", (tid,))
+                _rc_row = cur.fetchone()
+                _rc = _rc_row[0] if _rc_row else 0
+                if _rc < MAX_RETRY:
+                    cur.execute(
+                        "UPDATE meta.code_tasks SET status = 'pending', retry_count = %s WHERE task_id = %s",
+                        (_rc + 1, tid),
+                    )
+                    conn.commit()
+                    if not quiet:
+                        print(f"[executor] task {tid}: retryable ({error_code}), retry {_rc + 1}/{MAX_RETRY}, reverted to pending")
+                    results.append(TaskResult(tid, "pending", f"retry {_rc + 1}/{MAX_RETRY} ({error_code})", error_code, exit_code, duration_ms))
+                    continue
             if not quiet:
                 print(f"[executor] task {tid}: {status} (error_code={error_code} exit={exit_code} dur={duration_ms}ms)")
             results.append(TaskResult(tid, status, output, error_code, exit_code, duration_ms))
         except Exception as e:
+            # R17: 异常也走重试判定(executor_error 是瞬时错误)
+            # 事务模型修复: 异常路径先 rollback(恢复 InFailedSqlTransaction 污染), 再写错误状态
+            try:
+                conn.rollback()
+            except Exception:
+                pass  # rollback 失败不阻断(连接可能已断)
             cur.execute(
                 "UPDATE meta.code_tasks SET status = 'failed', result = %s, error_code = 'executor_error' WHERE task_id = %s",
                 (f"executor error: {e}"[-2000:], tid),
             )
             conn.commit()
-            if not quiet:
-                print(f"[executor] task {tid}: failed ({e})")
-            results.append(TaskResult(tid, "failed", f"executor error: {e}", "executor_error", None, None))
+            cur.execute("SELECT retry_count FROM meta.code_tasks WHERE task_id = %s", (tid,))
+            _rc_row = cur.fetchone()
+            _rc = _rc_row[0] if _rc_row else 0
+            if _rc < MAX_RETRY:
+                cur.execute(
+                    "UPDATE meta.code_tasks SET status = 'pending', retry_count = %s WHERE task_id = %s",
+                    (_rc + 1, tid),
+                )
+                conn.commit()
+                if not quiet:
+                    print(f"[executor] task {tid}: retryable exception, retry {_rc + 1}/{MAX_RETRY}")
+                results.append(TaskResult(tid, "pending", f"retry {_rc + 1}/{MAX_RETRY} (executor_error)", "executor_error", None, None))
+            else:
+                if not quiet:
+                    print(f"[executor] task {tid}: failed ({e})")
+                results.append(TaskResult(tid, "failed", f"executor error: {e}", "executor_error", None, None))
         finally:
             _rmtree_force(workdir)
     cur.close()
