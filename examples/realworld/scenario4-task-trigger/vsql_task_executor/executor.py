@@ -194,9 +194,10 @@ def process_pending(conn, task_id=None, quiet=False):
         raise RuntimeError("psycopg2 not installed (pip install psycopg2-binary)")
     cur = conn.cursor()
     # R2: 悬挂回收(running 超阈值 → pending)
+    # R14: 不用 % 拼接(psycopg2 把 % 当参数占位符), 改 f-string 安全插值(常量为 int 无注入面)
     cur.execute(
         "UPDATE meta.code_tasks SET status = 'pending' "
-        "WHERE status = 'running' AND created_at < CURRENT_TIMESTAMP - INTERVAL '%s minutes'" % STUCK_RECOVERY_MINUTES
+        f"WHERE status = 'running' AND created_at < CURRENT_TIMESTAMP - INTERVAL '{STUCK_RECOVERY_MINUTES} minutes'"
     )
     if cur.rowcount and not quiet:
         print(f"[executor] recovered {cur.rowcount} stuck running task(s)")
@@ -210,11 +211,13 @@ def process_pending(conn, task_id=None, quiet=False):
         )
     else:
         cur.execute(
-            "UPDATE meta.code_tasks SET status = 'running' "
-            "WHERE status = 'pending' ORDER BY task_id LIMIT %s "
-            "RETURNING task_id, task_name, code_blob",
-            (BATCH_LIMIT,),
+            "SELECT task_id, task_name, code_blob FROM meta.code_tasks "
+            f"WHERE status = 'pending' ORDER BY task_id LIMIT {BATCH_LIMIT} "
+            "FOR UPDATE SKIP LOCKED"
         )
+        rows = cur.fetchall()
+        for tid, _tname, _blob in rows:
+            cur.execute("UPDATE meta.code_tasks SET status = 'running' WHERE task_id = %s", (tid,))
     rows = cur.fetchall()
     conn.commit()
     # R10: 泄漏清扫

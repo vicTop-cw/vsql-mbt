@@ -15,9 +15,20 @@ import tempfile
 import shutil
 import subprocess
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from codec import compress, decompress, decompress_to_file
-from run_task_executor import build_temp_project
+_here = os.path.dirname(os.path.abspath(__file__))
+_parent = os.path.dirname(_here)
+# Dual-path compatibility: run from package directory (codec/executor in same directory,
+# run_task_executor in parent) or from script directory (legacy layout).
+sys.path.insert(0, _here)
+sys.path.insert(0, _parent)
+try:
+    from vsql_task_executor.codec import compress, decompress, decompress_to_file
+except ImportError:
+    from codec import compress, decompress, decompress_to_file
+try:
+    from vsql_task_executor.executor import build_temp_project
+except ImportError:
+    from run_task_executor import build_temp_project
 
 PASS = 0
 FAIL = 0
@@ -81,8 +92,7 @@ def bug6_codec_v2_integrity():
 
 def bug7_target_routing():
     """R4: 执行器消费 codec v2 target 元数据(js/native 路由, 不再硬编码 js)。"""
-    src = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                    "run_task_executor.py"), encoding="utf-8").read()
+    src = io.open(os.path.join(_parent, "run_task_executor.py"), encoding="utf-8").read()
     # 修复特征: compile_and_run 带 target 参数 + native 分派 + 元数据消费
     has_param = "def compile_and_run(proj: str, target: str" in src
     has_native = 'target == "native"' in src and "main.exe" in src
@@ -105,8 +115,7 @@ def bug8_task_type_dispatch():
           m_mb.get("task_type") == "moonbit" and m_vsql.get("task_type") == "vsql"
           and m_vsql.get("annotations") == "--@var a 1")
     # 执行器: task_type 分派(R9: vsql 落地走 compile_vsql, 不再骨架)
-    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                    "run_task_executor.py"), encoding="utf-8").read()
+    esrc = io.open(os.path.join(_parent, "run_task_executor.py"), encoding="utf-8").read()
     check("Bug8b executor task_type dispatch (R9 vsql landed via compile_vsql)",
           'task_type == "vsql"' in esrc and "compile_vsql" in esrc)
     os.unlink(src)
@@ -114,8 +123,7 @@ def bug8_task_type_dispatch():
 
 def bug9_structured_result():
     """R7: 结果结构化回写(error_code/exit_code/duration_ms 五元组 + DB 列)。"""
-    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                    "run_task_executor.py"), encoding="utf-8").read()
+    esrc = io.open(os.path.join(_parent, "run_task_executor.py"), encoding="utf-8").read()
     # compile_and_run 返回五元组
     has_5tuple = "error_code, exit_code, duration_ms" in esrc
     # 结构化回写 SQL
@@ -125,8 +133,7 @@ def bug9_structured_result():
     check("Bug9 structured result writeback (5-tuple + error_code/exit_code/duration_ms)",
           has_5tuple and has_writeback and has_timeout)
     # SQL schema 含结构化列
-    sqlsrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                    "task_trigger.sql"), encoding="utf-8").read()
+    sqlsrc = io.open(os.path.join(_parent, "task_trigger.sql"), encoding="utf-8").read()
     check("Bug9b SQL schema structured columns",
           "error_code VARCHAR" in sqlsrc and "exit_code INT" in sqlsrc
           and "duration_ms INT" in sqlsrc and "retry_count INT" in sqlsrc)
@@ -155,16 +162,14 @@ def bug10_dependencies():
     shutil.rmtree(wd, ignore_errors=True)
     os.unlink(src)
     # 执行器: dependencies 元数据消费
-    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                    "run_task_executor.py"), encoding="utf-8").read()
+    esrc = io.open(os.path.join(_parent, "run_task_executor.py"), encoding="utf-8").read()
     check("Bug10c executor consumes dependencies metadata",
           '_meta.get("dependencies"' in esrc and "build_temp_project(src, workdir, dependencies=deps)" in esrc)
 
 
 def bug11_vsql_landed():
     """R9: vsql 任务落地——compile_vsql 走主项目编译链(CLI emit-sql) + dialect 元数据。"""
-    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                    "run_task_executor.py"), encoding="utf-8").read()
+    esrc = io.open(os.path.join(_parent, "run_task_executor.py"), encoding="utf-8").read()
     # compile_vsql 存在 + CLI 调用 + 五元组契约
     check("Bug11a compile_vsql via CLI emit-sql (R9 landed)",
           "def compile_vsql" in esrc and "emit-sql" in esrc
@@ -187,8 +192,7 @@ def bug11_vsql_landed():
 
 def bug12_concurrency_safety():
     """R10: 执行侧并发安全——进程组隔离/孤儿回收/workdir 强清/泄漏清扫。"""
-    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                    "run_task_executor.py"), encoding="utf-8").read()
+    esrc = io.open(os.path.join(_parent, "run_task_executor.py"), encoding="utf-8").read()
     # 1. _run_isolated 存在(进程组隔离 helper)
     check("Bug12a _run_isolated process-group helper",
           "def _run_isolated" in esrc and "start_new_session" in esrc
@@ -207,8 +211,7 @@ def bug12_concurrency_safety():
 
 def bug13_resource_governance():
     """R11: 资源治理——单轮总时长闸 + 磁盘配额守卫(超预算/超配额回退 pending)。"""
-    esrc = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                    "run_task_executor.py"), encoding="utf-8").read()
+    esrc = io.open(os.path.join(_parent, "run_task_executor.py"), encoding="utf-8").read()
     # 1. 总时长闸常量 + 检查逻辑
     check("Bug13a batch total time budget gate",
           "BATCH_TOTAL_BUDGET_S" in esrc and "budget exhausted" in esrc
@@ -221,6 +224,36 @@ def bug13_resource_governance():
     check("Bug13c guards inside task loop",
           esrc.index("BATCH_TOTAL_BUDGET_S") < esrc.index("for tid, tname, blob in rows")
           or "budget exhausted" in esrc)
+
+
+def bug14_pg16_sql_dialect():
+    """R14: PG 16 SQL 方言修复——SKIP LOCKED 原子拾取 + f-string 插值(无 % 拼接)。"""
+    _parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__))
+                               if False else os.path.abspath(__file__))
+    # 包目录内运行: executor.py 在同目录; 脚本版运行: 上级目录
+    _pkg_dir = os.path.dirname(os.path.abspath(__file__))
+    _repo_dir = os.path.dirname(_pkg_dir)
+    _esrc_paths = [
+        os.path.join(_pkg_dir, "executor.py"),
+        os.path.join(_repo_dir, "run_task_executor.py"),
+    ]
+    esrc = ""
+    for _p in _esrc_paths:
+        if os.path.exists(_p):
+            esrc = io.open(_p, encoding="utf-8").read()
+            break
+    if not esrc:
+        check("Bug14 executor.py not found", False)
+        return
+    # 1. SKIP LOCKED 原子拾取存在(两步式)
+    check("Bug14a atomic pickup via SELECT FOR UPDATE SKIP LOCKED (PG16 compatible)",
+          "FOR UPDATE SKIP LOCKED" in esrc and esrc.count("FOR UPDATE SKIP LOCKED") >= 1)
+    # 2. 无 UPDATE...ORDER BY...LIMIT 残留(PG16 方言错误)
+    check("Bug14b no UPDATE-ORDER-BY-LIMIT residue (PG16 dialect error)",
+          "ORDER BY task_id LIMIT %s" not in esrc)
+    # 3. 悬挂回收无 % 拼接(psycopg2 占位符冲突), 改 f-string
+    check("Bug14c no % string concat in SQL (psycopg2 placeholder conflict)",
+          "INTERVAL '%s minutes'" not in esrc)
 
 
 def bug2_executable_pkgtype():
@@ -263,8 +296,7 @@ def bug4_trigger_pending():
 
 def bug5_pg_connect_captured():
     """PG 连接失败须捕获优雅退出(R1 寻虫修复: main 裸奔 psycopg2.connect)。"""
-    src = io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                    "run_task_executor.py"), encoding="utf-8").read()
+    src = io.open(os.path.join(_parent, "run_task_executor.py"), encoding="utf-8").read()
     # 修复特征: connect 包在 try/except 里 + 失败 return 1
     has_try = "try:\n        conn = psycopg2.connect" in src
     has_except = "except Exception as e:" in src and "PG connect failed" in src
@@ -287,6 +319,7 @@ def main():
     bug11_vsql_landed()
     bug12_concurrency_safety()
     bug13_resource_governance()
+    bug14_pg16_sql_dialect()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

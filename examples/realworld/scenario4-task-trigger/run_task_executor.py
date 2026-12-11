@@ -230,25 +230,29 @@ def process_pending(conn, task_id=None):
     if cur.rowcount:
         conn.commit()
         print(f"[executor] recovered {cur.rowcount} stuck running task(s)")
-    # R2: 原子拾取(UPDATE...WHERE status='pending' RETURNING——双执行器竞态守卫)
+    # R2: 原子拾取(R14: PG 16 不支持 UPDATE...ORDER BY...LIMIT, 改两步式 SKIP LOCKED)
     # R5: 批量上限(单轮最多拾取 BATCH_LIMIT 个, 防资源耗尽; 优先级列留后续演化)
     BATCH_LIMIT = 50
+    rows = []
     if task_id is not None:
         cur.execute(
-            "UPDATE meta.code_tasks SET status = 'running' "
+            "SELECT task_id, task_name, code_blob FROM meta.code_tasks "
             "WHERE task_id = %s AND status = 'pending' "
-            "RETURNING task_id, task_name, code_blob",
+            "FOR UPDATE SKIP LOCKED",
             (task_id,),
         )
+        rows = cur.fetchall()
+        for tid, _tname, _blob in rows:
+            cur.execute("UPDATE meta.code_tasks SET status = 'running' WHERE task_id = %s", (tid,))
     else:
         cur.execute(
-            "UPDATE meta.code_tasks SET status = 'running' "
-            "WHERE status = 'pending' ORDER BY task_id "
-            "LIMIT %s "
-            "RETURNING task_id, task_name, code_blob",
-            (BATCH_LIMIT,),
+            "SELECT task_id, task_name, code_blob FROM meta.code_tasks "
+            f"WHERE status = 'pending' ORDER BY task_id LIMIT {BATCH_LIMIT} "
+            "FOR UPDATE SKIP LOCKED"
         )
-    rows = cur.fetchall()
+        rows = cur.fetchall()
+        for tid, _tname, _blob in rows:
+            cur.execute("UPDATE meta.code_tasks SET status = 'running' WHERE task_id = %s", (tid,))
     conn.commit()  # 拾取即提交(running 状态对其他执行器可见)
     # R10: 泄漏累积清扫(执行器崩溃残留的超龄 workdir, 每轮入口一次)
     swept = _sweep_stale_workdirs(max_age_minutes=60)
