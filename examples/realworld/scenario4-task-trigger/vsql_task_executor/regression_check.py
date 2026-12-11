@@ -902,6 +902,59 @@ def bug31_health_check():
     check("Bug31d HealthChecker e2e (beat + liveness 3-state + readiness degraded + corrupt)", True)
 
 
+def bug32_config_system():
+    """R33: 配置体系——环境变量+TOML 双源+默认值三级 + 脱敏 + 容错."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    cf_path = os.path.join(_here_dir, "config.py")
+    init_path = os.path.join(_here_dir, "__init__.py")
+    cfs = io.open(cf_path, encoding="utf-8").read()
+    inits = io.open(init_path, encoding="utf-8").read()
+    # 1. config.py 三级优先级(ENV_MAP/TOML/DEFAULTS)+ 类结构
+    check("Bug32a config.py 3-tier (ENV_MAP + TOML + DEFAULTS)",
+          "class Config" in cfs and "ENV_MAP" in cfs and "DEFAULTS" in cfs
+          and "def get" in cfs and "def get_int" in cfs and "def snapshot" in cfs)
+    # 2. __init__ 导出 config
+    check("Bug32b __init__ exports config",
+          "from . import config" in inits and '"config"' in inits)
+    # 3. Config 单元验证(真跑: 默认/TOML/环境变量优先/容错/脱敏)
+    import tempfile
+    from vsql_task_executor.config import make_config, DEFAULTS, ENV_MAP
+    tmpdir = tempfile.mkdtemp(prefix="r33-reg-")
+    toml_path = os.path.join(tmpdir, "vsql.toml")
+    # 默认值(无文件无环境变量)
+    cfg = make_config(config_path=os.path.join(tmpdir, "nonexistent.toml"))
+    assert cfg.get("tenant_quota") == 100
+    assert cfg.get("batch_limit") == 50
+    # TOML 基线(嵌套 [limits] 段)
+    with io.open(toml_path, "w", encoding="utf-8") as f:
+        f.write("tenant_quota = 200" + chr(10) + "[limits]" + chr(10) + "batch_limit = 100" + chr(10))
+    cfg2 = make_config(config_path=toml_path)
+    assert cfg2.get("tenant_quota") == 200
+    assert cfg2.get("batch_limit") == 100
+    # 环境变量优先(覆盖 TOML)
+    os.environ["VSQL_TENANT_QUOTA"] = "300"
+    cfg3 = make_config(config_path=toml_path)
+    assert cfg3.get("tenant_quota") == "300"  # str 类型保持
+    assert cfg3.get_int("tenant_quota") == 300
+    del os.environ["VSQL_TENANT_QUOTA"]
+    # 损坏 TOML 静默降级
+    bad_path = os.path.join(tmpdir, "bad.toml")
+    with io.open(bad_path, "w", encoding="utf-8") as f:
+        f.write("not [valid toml")
+    cfg4 = make_config(config_path=bad_path)
+    assert cfg4.get("tenant_quota") == 100  # 回落内置默认
+    # pg_dsn 脱敏(snapshot)
+    os.environ["PG_DSN"] = "host=x password=secret123"
+    snap = make_config(config_path=toml_path).snapshot()
+    assert "password=***" in snap["pg_dsn"] and "secret123" not in snap["pg_dsn"]
+    del os.environ["PG_DSN"]
+    # ENV_MAP/DEFAULTS 完整性
+    assert len(ENV_MAP) == 8 and len(DEFAULTS) == 14
+    import shutil
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug32c Config e2e (defaults + toml + env priority + corrupt + desensitize)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -983,6 +1036,7 @@ def main():
     bug29_tenant_quota()
     bug30_event_notification()
     bug31_health_check()
+    bug32_config_system()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

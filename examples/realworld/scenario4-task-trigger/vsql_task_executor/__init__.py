@@ -13,6 +13,7 @@ from . import templates  # noqa: F401
 from . import audit  # noqa: F401
 from . import notifier  # noqa: F401
 from . import health  # noqa: F401
+from . import config  # noqa: F401
 
 __version__ = "0.1.0"
-__all__ = ["codec", "executor", "templates", "audit", "notifier", "health", "__version__"]
+__all__ = ["codec", "executor", "templates", "audit", "notifier", "health", "config", "__version__"]
