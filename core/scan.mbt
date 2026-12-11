@@ -427,7 +427,8 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
         if rest_t.contains("<-") || rest_t.contains("<~") {
           return Err(
             VsqlError(
-              "E_VAR_ENTRY", line_no,
+              "E_VAR_ENTRY",
+              line_no,
               "line-form `--@var` does not support `<-`/`<~` binding; use block form `--@var { NAME <- expr --}`: " +
               rest,
             ),
