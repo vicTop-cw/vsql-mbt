@@ -20,22 +20,34 @@ jobs:
 
       - name: Install MoonBit toolchain
         uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+        with:
+          # 通道说明:该 action 只接受 latest / nightly / pre-release,不接受
+          # 精确版本。cli.moonbitlang.com 的版本化归档只保留 latest / nightly
+          # 别名(具体版本号路径返回 403),因此工具链无法钉死到某个版本。
+          version: latest
 
       - name: moon version
         run: |
           moon version --all
 
       - name: moon update
-        run: |
-          moon update
+        run: moon update
 
       - name: moon check
         run: moon check --deny-warn
 
-      - name: format diff
+      # 格式门禁的权威位置在提交钩子(.githooks/pre-commit:moon fmt --check)。
+      # 原因:CI 侧 moon 走 latest 通道,格式化器版本会随上游漂移,同一份源码
+      # 在不同工具链版本下可能给出不同的格式化结果。漂移只应提示,不阻断
+      # 功能门禁(check / build / test)。此处保留为可见信号,便于发现漂移。
+      - name: format check (advisory, non-blocking)
+        continue-on-error: true
+        run: moon fmt --check
+
+      - name: moon build
         run: |
-          moon fmt
-          git diff --exit-code
+          moon build --target js
+          moon build --target native
 
       - name: moon test
         run: |

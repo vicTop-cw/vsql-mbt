@@ -31,3 +31,9 @@ examples/realworld/**/spark-warehouse/
 examples/realworld/**/derby.log
 __pycache__/
 *.pyc
+
+# 309_errors 用例的冗余单文件副本目录(与同名已跟踪 .vsql 重复,本地生成)
+tests/golden/project/309_errors/a/
+tests/golden/project/309_errors/b_seg/
+tests/golden/project/309_errors/b_unknown/
+tests/golden/project/309_errors/c_cycle/

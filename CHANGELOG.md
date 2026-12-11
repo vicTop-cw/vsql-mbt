@@ -1,0 +1,37 @@
+# Changelog
+
+本项目遵循语义化版本。mooncakes.io 的发布版本与仓库 tag 一一对应：`vX.Y.Z` tag 指向该版本实际发布时的提交。
+
+## [Unreleased]
+
+`v0.1.1` 发布之后的仓库变更，**尚未**发布到 mooncakes.io（下次发布需把 `moon.mod` 的 version 递增到 0.1.2）。
+
+### 子项目孵化 R1–R13（面向 fist-mbt 的集成方向）
+
+- R1–R5：PG 连接缺陷修正；原子领取与并发安全（唯一领取、卡死恢复、体积上限）；codec v2（版本化 blob + CRC/SHA256 + 元数据 v1 兼容）；目标路由（js / native 分派，取代硬编码 js）；批量上限与资源守卫
+- R6–R8：task_type 元数据与执行器分发骨架；依赖元数据 codec v2 与临时工程 `moon.mod` import 回归；结构化结果回写（error_code / exit_code / duration_ms / retry_count）
+- R9–R11：vsql 任务落地（经 CLI `emit-sql` 编译并带方言元数据）；资源治理与批量总时间预算、磁盘配额守卫；并发安全（进程组隔离、孤儿进程回收、工作目录强制清理、陈旧清扫）
+- R12–R13：子项目孵化评估与场景4 执行器（903 LOC / 25 断言，fist-mbt 依赖就绪）；python 包化（`pyproject.toml` + `vsql_task_executor` 包）
+
+### 工程与文档收口
+
+- **CI**：补 `adapters/cli/sqlite_ffi.wasm-gc.mbt`——此前 wasm-gc 缺 sqlite FFI 桩，`moon test --target all` 直接编译失败（`run_eval` 未绑定）；格式门禁从 CI 移到提交钩子 `.githooks/pre-commit`（CI 侧工具链只能走 latest/nightly 通道，精确版本归档不可得，格式化器版本会漂移）；CI 增加显式 `moon build` 步骤；musl 静态链接 job 暂改为非阻断（glibc 专有符号别名已补，未在真实 musl 环境验证）
+- **验收脚本** `runtime/jvm/acceptance/run_all.ps1`：补 `-SqlServerPassword`（此前 sqlserver 分支读取未声明变量，永远跑不起来）与 `-SparkCli`；补 spark 分支（此前落入 unknown dialect）；Oracle 驱动改从 Maven Central 获取（此前硬编码本机 `E:\Oracle\sqlcl\lib\ojdbc11.jar`）；仅在真的要跑 oracle 时才要求 Oracle 密码
+- **文档**：README / 验收指南 / AGENTS 的方言口径统一为"编译器方言 2 个 + 执行目标 4 类 JDBC + Spark CLI"；写死的金样数字（112）改为实测可复算口径（134 个 `.vsql` 输入、124 条 golden 用例）；README 状态段更新到 2026-12-11
+- **申报材料入库** `docs/competition/`：项目申报书（对外提交件）、项目立项卡、初审缺口诊断报告
+
+## [0.1.1] - 2026-12-10
+
+- mooncakes.io 发布 v0.1.1（tag `v0.1.1`）
+- W7–W8：`run` 子命令内嵌 sqlite 真执行（native FFI + vendored amalgamation 3.45.1）；jvm-runtime 消费方（`runtime/jvm/`）；JDBC 执行目标验收程序（pg / mysql / oracle / sqlserver 各 3 用例 + Spark CLI 3 用例）；musl 静态构建 CI
+- 方言能力：dot 依赖图输出（依赖图第二格式）；语句级方言改写（`INSERT OVERWRITE TABLE` → PG 的 DELETE+INSERT 等价式）
+- 四个实战场景入库：PG 任务库预编排、Spark 跑批（WSL Spark 3.5.1 真跑，产出行数与金额核对）、抽象分层（lenient 透传未绑定占位符）、任务表触发器动态编译执行（base64+gzip → 临时 MoonBit 工程 → `moon build --target js` → node 执行 → 结果回写）
+- 实战暴露的 9 个缺陷全部固化为回归用例（提交 `2e615d3` / `ad7cebe` / `2348d3e`），改动不带回归不进主干
+
+## [0.1.0] - 2026-11-28
+
+- mooncakes.io 首次发布 v0.1.0（发布点未精确记录，未打 tag）
+- W1：注解扫描器 + Spark emit-sql + CLI
+- W2：plan IR + 依赖反演 + lint v0 + mermaid 血缘图
+- W3：PostgresDialect + 方言差异报告 + MCP server + fist-mbt preflight spike
+- W4：README / USAGE / 架构说明 / 演示脚本 + 浏览器 playground

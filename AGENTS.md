@@ -114,7 +114,7 @@ moon test --target all --release
 
 ## 8. 提交与协作纪律
 
-- 结构性改动**先 commit 在途改动**（当前仓有未提交的 `core/` 对齐改动）。
+- 结构性改动**先 commit 在途改动**，不留半截状态在主干。
 - 一提交一主题；跨主题拆分提交。
 - **不擅自 push**；破坏性 git 操作先请示。
 - 语言无关分发目标：native CLI（musl 静态）+ JS bundle；产物带 `doctor` 自检。

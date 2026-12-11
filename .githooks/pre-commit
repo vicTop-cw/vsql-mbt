@@ -1,3 +1,9 @@
 #!/bin/sh
-
+# 提交前门禁:格式 + 编译检查。
+#
+# 格式门禁放在这里而不是 CI,是因为 CI 侧的 moon 走 latest/nightly 通道
+# (cli.moonbitlang.com 只保留 latest/nightly 别名,精确版本返回 403),
+# 格式化器版本会随上游漂移;本地钩子用的是提交者本机工具链,与格式化
+# 时的版本一致,判定是确定的。CI 侧保留同名的非阻断提示步骤。
+moon fmt --check
 moon check
