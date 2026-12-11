@@ -590,6 +590,47 @@ def bug24_namespace_isolation():
     check("Bug24d SQLite e2e namespace isolation (tenant-x/y)", True)
 
 
+def bug25_dep_gating():
+    """R26: 任务依赖 DAG——depends_on 列 + pickup 门控 + 迁移幂等."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backends.py")
+    bsrc = io.open(bk_path, encoding="utf-8").read()
+    # 1. schema 含 depends_on 列(双后端)
+    check("Bug25a schema has depends_on column",
+          "depends_on TEXT NOT NULL DEFAULT" in bsrc
+          and bsrc.count("depends_on TEXT NOT NULL DEFAULT") >= 2)
+    # 2. 接口含 depends_on 参数(insert_task 双后端 + 抽象基类)
+    check("Bug25b insert_task has depends_on param",
+          bsrc.count("def insert_task(self, task_name, code_blob, namespace=") >= 2
+          and "depends_on=" in bsrc)
+    # 3. 依赖门控函数存在(双后端 _deps_satisfied)
+    check("Bug25c _deps_satisfied gating (dual backend)",
+          bsrc.count("def _deps_satisfied") >= 2
+          and "status != " in bsrc or "status != 'done'" in bsrc)
+    # 4. PG 迁移清单含 depends_on(幂等迁移)
+    check("Bug25d PG migration includes depends_on",
+          "ALTER TABLE meta.code_tasks ADD COLUMN depends_on" in bsrc)
+    # 5. SQLite 端到端依赖门控(真跑)
+    import tempfile
+    from vsql_task_executor.backends import make_backend
+    db = os.path.join(tempfile.mkdtemp(prefix="r26-reg-"), "tasks.db")
+    b = make_backend("sqlite", db_path=db)
+    b.init_schema()
+    ta = b.insert_task("r26_sql_a", "blobA", namespace="dep-sq", depends_on="")
+    tb = b.insert_task("r26_sql_b", "blobB", namespace="dep-sq", depends_on=str(ta))
+    rows1 = b.pickup(limit=10, namespace="dep-sq")
+    names1 = [r[1] for r in rows1]
+    assert "r26_sql_a" in names1 and "r26_sql_b" not in names1, "gating: %s" % names1
+    b.write_back(ta, "done", "A out", "none", 0, 5)
+    rows2 = b.pickup(limit=10, namespace="dep-sq")
+    names2 = [r[1] for r in rows2]
+    assert "r26_sql_b" in names2, "unlock after dep done: %s" % names2
+    b.close()
+    import shutil
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+    check("Bug25e SQLite e2e dep gating (A gated, B unlock after A done)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -664,6 +705,7 @@ def main():
     bug22_api_doc()
     bug23_release_readiness()
     bug24_namespace_isolation()
+    bug25_dep_gating()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

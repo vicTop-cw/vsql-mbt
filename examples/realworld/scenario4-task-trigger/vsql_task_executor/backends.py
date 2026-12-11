@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS code_tasks (
   exit_code INTEGER,
   duration_ms INTEGER,
   retry_count INTEGER NOT NULL DEFAULT 0,
+  depends_on TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   finished_at TIMESTAMP,
   UNIQUE(namespace, task_name)
@@ -54,6 +55,7 @@ CREATE TABLE IF NOT EXISTS meta.code_tasks (
   exit_code INT,
   duration_ms INT,
   retry_count INT NOT NULL DEFAULT 0,
+  depends_on TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   finished_at TIMESTAMP,
   UNIQUE(namespace, task_name)
@@ -95,7 +97,7 @@ class StoreBackend:
     def write_back(self, tid, status, result, error_code, exit_code, duration_ms):
         raise NotImplementedError
 
-    def insert_task(self, task_name, code_blob, namespace="default"):
+    def insert_task(self, task_name, code_blob, namespace="default", depends_on=""):
         raise NotImplementedError
 
     def schema_sql(self):
@@ -141,6 +143,7 @@ class SqliteBackend(StoreBackend):
 
     def pickup(self, task_id=None, limit=50, namespace="default"):
         # R25: namespace 过滤(多租户隔离拾取)
+        # R26: 依赖门控——depends_on 非空的任务仅当依赖全 done 才可拾取(应用层过滤, 避免 SQL 兼容面)
         # SQLite 单写者: 无并发拾取竞态, 直接 SELECT + UPDATE(事务内)
         if task_id is not None:
             cur = self.conn.execute(
@@ -148,23 +151,56 @@ class SqliteBackend(StoreBackend):
                 "WHERE task_id = ? AND namespace = ? AND status = 'pending'",
                 (task_id, namespace),
             )
+            rows = cur.fetchall()
+            # R26: 单任务拾取也做依赖检查
+            rows = [r for r in rows if self._deps_satisfied(r[0], namespace)]
         else:
             cur = self.conn.execute(
                 "SELECT task_id, task_name, code_blob FROM code_tasks "
-                "WHERE namespace = ? AND status = 'pending' ORDER BY task_id LIMIT ?",
-                (namespace, limit),
+                "WHERE namespace = ? AND status = 'pending' ORDER BY task_id",
+                (namespace,),
             )
-        rows = cur.fetchall()
+            # R26: 应用层依赖过滤(全量取回后筛, limit 在筛后生效)
+            all_rows = cur.fetchall()
+            rows = []
+            for r in all_rows:
+                if len(rows) >= limit:
+                    break
+                if self._deps_satisfied(r[0], namespace):
+                    rows.append(r)
         for tid, _name, _blob in rows:
             self.conn.execute("UPDATE code_tasks SET status = 'running' WHERE task_id = ?", (tid,))
         self.conn.commit()
         return rows
 
-    def insert_task(self, task_name, code_blob, namespace="default"):
-        """R25: 插入任务行(namespace 隔离); 触发器标记 pending。"""
+    def _deps_satisfied(self, tid, namespace):
+        """R26: 依赖满足判定——depends_on 空=True; 否则依赖任务全 done。"""
         cur = self.conn.execute(
-            "INSERT INTO code_tasks (task_name, namespace, code_blob) VALUES (?, ?, ?)",
-            (task_name, namespace, code_blob),
+            "SELECT depends_on FROM code_tasks WHERE task_id = ? AND namespace = ?",
+            (tid, namespace),
+        )
+        row = cur.fetchone()
+        if not row:
+            return False
+        deps = (row[0] or "").strip()
+        if not deps:
+            return True
+        dep_ids = [int(d) for d in deps.split(",") if d.strip().isdigit()]
+        if not dep_ids:
+            return True
+        placeholders = ",".join("?" * len(dep_ids))
+        cur2 = self.conn.execute(
+            f"SELECT COUNT(*) FROM code_tasks WHERE task_id IN ({placeholders}) AND status != 'done'",
+            dep_ids,
+        )
+        return cur2.fetchone()[0] == 0
+
+    def insert_task(self, task_name, code_blob, namespace="default", depends_on=""):
+        """R25: 插入任务行(namespace 隔离); 触发器标记 pending。
+        R26: depends_on 依赖声明(逗号分隔 task_id 串, 空=无依赖)。"""
+        cur = self.conn.execute(
+            "INSERT INTO code_tasks (task_name, namespace, code_blob, depends_on) VALUES (?, ?, ?, ?)",
+            (task_name, namespace, code_blob, depends_on),
         )
         self.conn.commit()
         return cur.lastrowid
@@ -210,10 +246,12 @@ class PgBackend(StoreBackend):
     def init_schema(self):
         # R25: 幂等列迁移前置(autocommit 独立执行; SCHEMA_PG 的触发器函数引用 NEW.namespace,
         # 旧表无此列时 CREATE TRIGGER/FUNCTION 会失败——必须先加列再跑 schema)
+        # R26: depends_on 列也需迁移(旧表无此列致 INSERT 报 UndefinedColumn)
         self.conn.autocommit = True
         cur = self.conn.cursor()
         for stmt in (
             "ALTER TABLE meta.code_tasks ADD COLUMN namespace VARCHAR(64) NOT NULL DEFAULT 'default'",
+            "ALTER TABLE meta.code_tasks ADD COLUMN depends_on TEXT NOT NULL DEFAULT ''",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_code_tasks_ns_name ON meta.code_tasks(namespace, task_name)",
             "CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_status ON meta.code_tasks(namespace, status)",
         ):
@@ -239,6 +277,7 @@ class PgBackend(StoreBackend):
 
     def pickup(self, task_id=None, limit=50, namespace="default"):
         # R25: namespace 过滤(多租户隔离拾取, 与 fist-mbt 对齐)
+        # R26: 依赖门控——depends_on 非空的任务仅当依赖全 done 才可拾取(应用层过滤)
         cur = self.conn.cursor()
         if task_id is not None:
             cur.execute(
@@ -247,26 +286,59 @@ class PgBackend(StoreBackend):
                 "FOR UPDATE SKIP LOCKED",
                 (task_id, namespace),
             )
+            rows = cur.fetchall()
+            # R26: 单任务拾取也做依赖检查
+            rows = [r for r in rows if self._deps_satisfied(r[0], namespace)]
         else:
             cur.execute(
                 "SELECT task_id, task_name, code_blob FROM meta.code_tasks "
                 "WHERE namespace = %s AND status = 'pending' ORDER BY task_id "
-                f"LIMIT {int(limit)} "
                 "FOR UPDATE SKIP LOCKED",
                 (namespace,),
             )
-        rows = cur.fetchall()
+            # R26: 应用层依赖过滤(SKIP LOCKED 已取回, 筛后截断 limit)
+            all_rows = cur.fetchall()
+            rows = []
+            for r in all_rows:
+                if len(rows) >= limit:
+                    break
+                if self._deps_satisfied(r[0], namespace):
+                    rows.append(r)
         for tid, _name, _blob in rows:
             cur.execute("UPDATE meta.code_tasks SET status = 'running' WHERE task_id = %s", (tid,))
         self.conn.commit()
         return rows
 
-    def insert_task(self, task_name, code_blob, namespace="default"):
-        """R25: 插入任务行(namespace 隔离); 触发器标记 pending。"""
+    def _deps_satisfied(self, tid, namespace):
+        """R26: 依赖满足判定——depends_on 空=True; 否则依赖任务全 done。"""
         cur = self.conn.cursor()
         cur.execute(
-            "INSERT INTO meta.code_tasks (task_name, namespace, code_blob) VALUES (%s, %s, %s) RETURNING task_id",
-            (task_name, namespace, code_blob),
+            "SELECT depends_on FROM meta.code_tasks WHERE task_id = %s AND namespace = %s",
+            (tid, namespace),
+        )
+        row = cur.fetchone()
+        if not row:
+            return False
+        deps = (row[0] or "").strip()
+        if not deps:
+            return True
+        dep_ids = [int(d) for d in deps.split(",") if d.strip().isdigit()]
+        if not dep_ids:
+            return True
+        cur.execute(
+            "SELECT COUNT(*) FROM meta.code_tasks WHERE task_id = ANY(%s) AND status != 'done'",
+            (dep_ids,),
+        )
+        return cur.fetchone()[0] == 0
+
+    def insert_task(self, task_name, code_blob, namespace="default", depends_on=""):
+        """R25: 插入任务行(namespace 隔离); 触发器标记 pending。
+        R26: depends_on 依赖声明(逗号分隔 task_id 串, 空=无依赖)。"""
+        cur = self.conn.cursor()
+        cur.execute(
+            "INSERT INTO meta.code_tasks (task_name, namespace, code_blob, depends_on) "
+            "VALUES (%s, %s, %s, %s) RETURNING task_id",
+            (task_name, namespace, code_blob, depends_on),
         )
         tid = cur.fetchone()[0]
         self.conn.commit()
