@@ -16,6 +16,7 @@ from . import health  # noqa: F401
 from . import config  # noqa: F401
 from . import bench  # noqa: F401
 from . import chaos  # noqa: F401
+from . import distlock  # noqa: F401
 
 __version__ = "0.2.0"
-__all__ = ["codec", "executor", "templates", "audit", "notifier", "health", "config", "bench", "chaos", "__version__"]
+__all__ = ["codec", "executor", "templates", "audit", "notifier", "health", "config", "bench", "chaos", "distlock", "__version__"]

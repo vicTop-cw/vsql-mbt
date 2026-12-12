@@ -1165,6 +1165,66 @@ def bug37_list_tasks():
     check("Bug37c SQLite e2e list (ns+status+like+combo+paging+structure)", True)
 
 
+def bug38_dist_lock():
+    """R40: 分布式锁——PG advisory + SQLite 文件锁双后端 + 互斥/幂等/陈旧清理/上下文/超时."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    dl_path = os.path.join(_here_dir, "distlock.py")
+    init_path = os.path.join(_here_dir, "__init__.py")
+    dls = io.open(dl_path, encoding="utf-8").read()
+    inits = io.open(init_path, encoding="utf-8").read()
+    # 1. distlock.py 双后端 + 锁语义 API
+    check("Bug38a distlock dual backend + lock API",
+          "class PgDistLock" in dls and "class SqliteDistLock" in dls
+          and "def try_acquire" in dls and "def acquire" in dls
+          and "def release" in dls and "__enter__" in dls
+          and "pg_try_advisory_lock" in dls and "O_EXCL" in dls)
+    # 2. __init__ 导出 distlock
+    check("Bug38b __init__ exports distlock",
+          "from . import distlock" in inits and '"distlock"' in inits)
+    # 3. SQLite 端到端(7 场景: 获取/幂等/互斥/释放/陈旧清理/上下文/超时)
+    import tempfile, json, time as _t
+    from vsql_task_executor.distlock import make_dist_lock, SqliteDistLock, LockAcquireError
+    tmpdir = tempfile.mkdtemp(prefix="r40-reg-")
+    # 获取+幂等
+    lock = make_dist_lock("sqlite", db_path=os.path.join(tmpdir, "t.db"), lock_name="reg-lock")
+    assert lock.try_acquire() and lock.held
+    assert lock.try_acquire()  # 幂等
+    # 互斥(第二实例失败)
+    lock2 = SqliteDistLock(os.path.join(tmpdir, "t.db"), "reg-lock", executor_id="other")
+    assert not lock2.try_acquire()
+    # 释放后互斥解除
+    lock.release()
+    assert not lock.held
+    assert lock2.try_acquire()
+    lock2.release()
+    # 陈旧锁清理(死 pid)
+    fake_path = os.path.join(tmpdir, "t3.db.dead.lock")
+    with io.open(fake_path, "w", encoding="utf-8") as f:
+        json.dump({"pid": 99999999, "executor_id": "dead", "ts": _t.time()}, f)
+    lock3 = SqliteDistLock(os.path.join(tmpdir, "t3.db"), "dead")
+    lock3.lock_path = fake_path
+    assert lock3.try_acquire()  # 陈旧清理后获取成功
+    lock3.release()
+    # 上下文管理器
+    lock4 = make_dist_lock("sqlite", db_path=os.path.join(tmpdir, "t4.db"), lock_name="ctx")
+    with lock4:
+        assert lock4.held
+    assert not lock4.held
+    # 阻塞超时
+    lockA = make_dist_lock("sqlite", db_path=os.path.join(tmpdir, "t5.db"), lock_name="blk")
+    lockA.try_acquire()
+    lockB = SqliteDistLock(os.path.join(tmpdir, "t5.db"), "blk", executor_id="B")
+    try:
+        lockB.acquire(block=True, timeout_s=0.3, poll_s=0.1)
+        assert False, "timeout should raise"
+    except LockAcquireError:
+        pass
+    lockA.release()
+    import shutil
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug38c SQLite e2e distlock (acquire/idempotent/mutex/release/stale/ctx/timeout)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1252,6 +1312,7 @@ def main():
     bug35_cli_subcommands()
     bug36_batch_insert()
     bug37_list_tasks()
+    bug38_dist_lock()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
