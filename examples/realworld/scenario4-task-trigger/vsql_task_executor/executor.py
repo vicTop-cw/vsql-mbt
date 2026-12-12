@@ -519,6 +519,27 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
                         print(f"[executor] task {tid}: retryable ({error_code}), retry {_rc + 1}/{MAX_RETRY}, reverted to pending")
                     results.append(TaskResult(tid, "pending", f"retry {_rc + 1}/{MAX_RETRY} ({error_code})", error_code, exit_code, duration_ms))
                     continue
+                # R44: 死信队列——重试耗尽进 dead(不再回退 pending, 终态可查询)
+                cur.execute(
+                    "UPDATE meta.code_tasks SET status = 'dead' WHERE task_id = %s",
+                    (tid,),
+                )
+                conn.commit()
+                try:
+                    _al.log(tid, namespace, "dead", "failed", "dead",
+                            reason=f"retry exhausted ({_rc + 1}/{MAX_RETRY}, {error_code})",
+                            extra={"retry_count": _rc, "error_code": error_code})
+                except OSError:
+                    pass
+                try:
+                    _nt.notify("dead", tid, namespace, "failed", "dead",
+                             reason=f"retry exhausted ({_rc + 1}/{MAX_RETRY}, {error_code})")
+                except Exception:
+                    pass
+                if not quiet:
+                    print(f"[executor] task {tid}: retry exhausted → dead ({error_code})")
+                results.append(TaskResult(tid, "dead", f"retry exhausted ({error_code})", error_code, exit_code, duration_ms))
+                continue
             if not quiet:
                 print(f"[executor] task {tid}: {status} (error_code={error_code} exit={exit_code} dur={duration_ms}ms)")
             results.append(TaskResult(tid, status, output, error_code, exit_code, duration_ms))
@@ -553,9 +574,26 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
                     print(f"[executor] task {tid}: retryable exception, retry {_rc + 1}/{MAX_RETRY}")
                 results.append(TaskResult(tid, "pending", f"retry {_rc + 1}/{MAX_RETRY} (executor_error)", "executor_error", None, None))
             else:
+                # R44: dead letter queue — exception path retry exhausted → dead
+                cur.execute(
+                    "UPDATE meta.code_tasks SET status = 'dead' WHERE task_id = %s",
+                    (tid,),
+                )
+                conn.commit()
+                try:
+                    _al.log(tid, namespace, "dead", "failed", "dead",
+                            reason=f"retry exhausted (exception, {_rc + 1}/{MAX_RETRY})",
+                            extra={"retry_count": _rc, "error_code": "executor_error"})
+                except OSError:
+                    pass
+                try:
+                    _nt.notify("dead", tid, namespace, "failed", "dead",
+                             reason=f"retry exhausted (exception, {_rc + 1}/{MAX_RETRY})")
+                except Exception:
+                    pass
                 if not quiet:
-                    print(f"[executor] task {tid}: failed ({e})")
-                results.append(TaskResult(tid, "failed", f"executor error: {e}", "executor_error", None, None))
+                    print(f"[executor] task {tid}: retry exhausted → dead ({e})")
+                results.append(TaskResult(tid, "dead", f"retry exhausted (executor_error)", "executor_error", None, None))
         finally:
             _rmtree_force(workdir)
     cur.close()

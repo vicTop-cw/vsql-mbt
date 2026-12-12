@@ -32,8 +32,9 @@ AUDIT_FILE_ENV = "VSQL_AUDIT_FILE"
 DEFAULT_AUDIT_FILE = "vsql_tasks_audit.jsonl"
 
 # 审计事件类型(与 executor 状态变迁一一对应)
+# R44: dead 事件——重试耗尽进死信队列(running/failed → dead)
 EVENTS = ("inserted", "picked", "done", "failed", "retried",
-          "reverted", "stuck_recovered", "canceled")
+         "reverted", "stuck_recovered", "canceled", "dead")
 
 
 class AuditLogger:
