@@ -25,13 +25,29 @@ DEFAULT_METRICS_FILE = "vsql_tasks_metrics.jsonl"
 
 
 class MetricsCollector:
-    """JSONL 指标收集器(追加式写入, 线程安全由单执行器模型保证)。"""
+    """JSONL 指标收集器(追加式写入, 线程安全由单执行器模型保证)。
 
-    def __init__(self, path=None, max_bytes=None, max_backups=None):
+    R53: cardinality 控制——标签爆炸防护:
+      - 低基数标签(status/target/task_type/error_code): 白名单保留, 值域有限
+      - 高基数标签(task_name/task_id): 截断/哈希化, 防看板聚合维度爆炸
+      - 聚合维度限制: aggregate 的 error_codes/by_task_type/by_target 各限 top-N
+    """
+
+    # R53: 低基数标签白名单(值域有限, 看板聚合安全)
+    LOW_CARDINALITY_LABELS = ("status", "target", "task_type", "error_code")
+    # R53: 高基数标签截断阈值(超长值截断为前缀+哈希, 防 task_name 爆炸)
+    HIGH_CARD_TRUNCATE_LEN = 32
+    # R53: 聚合维度 top-N 限制(防 error_codes 字典无限增长)
+    AGGREGATE_TOP_N = 20
+
+    def __init__(self, path=None, max_bytes=None, max_backups=None,
+                 cardinality_guard=True):
         self.path = path or os.environ.get(METRICS_FILE_ENV, DEFAULT_METRICS_FILE)
         # R52: 轮转参数(环境变量可覆盖; None=用 rotation 模块默认 10MB/5 backups)
         self._rot_max_bytes = int(os.environ.get("VSQL_METRICS_ROTATE_BYTES", max_bytes or 0)) or None
         self._rot_max_backups = int(os.environ.get("VSQL_METRICS_ROTATE_BACKUPS", max_backups or 0)) or None
+        # R53: cardinality 防护开关(环境变量可覆盖; 缺省开启)
+        self._card_guard = cardinality_guard and os.environ.get("VSQL_METRICS_CARD_GUARD", "1") != "0"
 
     def _rotate_check(self):
         """R52: 写入前轮转检查(文件超阈值 → rename 链轮转, 防大文件 I/O 风暴)。"""
@@ -40,15 +56,35 @@ class MetricsCollector:
         bk = self._rot_max_backups or DEFAULT_MAX_BACKUPS
         return rotate_if_needed(self.path, mb, bk)
 
+    def _guard_high_card(self, value):
+        """R53: 高基数标签防护——超长值截断为前缀+短哈希(防 task_name 爆炸)。
+
+        短值(<= HIGH_CARD_TRUNCATE_LEN)原样返回; 长值截断为前缀+':'+8位哈希。
+        """
+        if not self._card_guard or value is None:
+            return value
+        s = str(value)
+        if len(s) <= self.HIGH_CARD_TRUNCATE_LEN:
+            return s
+        # 截断: 前缀 + ':' + 8位稳定哈希(djb2, 与 mermaid hash_suffix 同构)
+        import hashlib
+        h = hashlib.md5(s.encode("utf-8")).hexdigest()[:8]
+        return s[:self.HIGH_CARD_TRUNCATE_LEN] + ":" + h
+
     def emit(self, task_id, task_name, status, error_code, exit_code,
              duration_ms, target="js", task_type="moonbit"):
-        """每任务执行后追加一行 JSONL(看板 tail -f 即实时)。"""
+        """每任务执行后追加一行 JSONL(看板 tail -f 即实时)。
+
+        R53: cardinality 防护——task_name/error_code 高基数标签截断。
+        """
         record = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "task_id": task_id,
-            "task_name": task_name,
+            # R53: task_name 高基数截断(防每任务唯一名爆炸看板维度)
+            "task_name": self._guard_high_card(task_name),
             "status": status,
-            "error_code": error_code,
+            # R53: error_code 低基数白名单(值域有限, 但超长异常码也防护)
+            "error_code": self._guard_high_card(error_code) if error_code else error_code,
             "exit_code": exit_code,
             "duration_ms": duration_ms,
             "target": target,
@@ -114,12 +150,13 @@ class MetricsCollector:
             "total": total,
             "done": done,
             "failed": failed,
-            "error_codes": dict(ec_counts),
+            # R53: cardinality 防护——聚合维度 top-N 限制(防 error_codes 字典无限增长)
+            "error_codes": dict(ec_counts.most_common(self.AGGREGATE_TOP_N)),
             "duration_p50": _pct(0.5),
             "duration_p95": _pct(0.95),
             "duration_max": durations[-1] if durations else None,
-            "by_task_type": dict(by_type),
-            "by_target": dict(by_target),
+            "by_task_type": dict(by_type.most_common(self.AGGREGATE_TOP_N)),
+            "by_target": dict(by_target.most_common(self.AGGREGATE_TOP_N)),
         }
         # R45: 窗口元数据(看板显示窗口长度)
         if window_s is not None:

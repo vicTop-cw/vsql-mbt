@@ -1767,6 +1767,54 @@ def bug49_jsonl_rotation():
     check("Bug49d rotation e2e (small/big/chain/mixin/3-writers)", True)
 
 
+def bug50_metrics_cardinality():
+    """R53: metrics cardinality control — high-card truncate + top-N aggregate + guard switch."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    mt_path = os.path.join(_here_dir, "metrics.py")
+    mts = io.open(mt_path, encoding="utf-8").read()
+    # 1. cardinality constants + guard method
+    check("Bug50a cardinality constants + guard method",
+          "LOW_CARDINALITY_LABELS" in mts and "HIGH_CARD_TRUNCATE_LEN" in mts
+          and "AGGREGATE_TOP_N" in mts and "def _guard_high_card" in mts)
+    # 2. emit applies guard to task_name/error_code
+    check("Bug50b emit guards high-card labels",
+          "_guard_high_card(task_name)" in mts and "_guard_high_card(error_code)" in mts)
+    # 3. aggregate top-N limit (most_common)
+    check("Bug50c aggregate top-N limit",
+          "most_common(self.AGGREGATE_TOP_N)" in mts)
+    # 4. guard switch (env var VSQL_METRICS_CARD_GUARD)
+    check("Bug50d guard switch env var", "VSQL_METRICS_CARD_GUARD" in mts)
+    # 5. e2e: truncate/preserve/whitelist/top-N/switch
+    import tempfile, shutil
+    from vsql_task_executor.metrics import MetricsCollector
+    tmpdir = tempfile.mkdtemp(prefix="r50-reg-")
+    mf = os.path.join(tmpdir, "metrics.jsonl")
+    mc = MetricsCollector(path=mf)
+    # high-card truncate
+    long_name = "very-long-task-name-" + "x" * 50
+    rec = mc.emit(1, long_name, "done", "none", 0, 100)
+    assert len(rec["task_name"]) < 60 and ":" in rec["task_name"]
+    # short preserve
+    rec2 = mc.emit(2, "short-task", "done", "none", 0, 200)
+    assert rec2["task_name"] == "short-task"
+    # low-card whitelist (status/target/task_type not truncated)
+    rec3 = mc.emit(3, "normal", "done", "none", 0, 300, target="js", task_type="moonbit")
+    assert rec3["status"] == "done" and rec3["target"] == "js"
+    # aggregate top-N (25 error codes > 20 limit)
+    for i in range(25):
+        mc.emit(100+i, "t-%d" % i, "failed", "err-%03d" % i, 1, 50+i)
+    agg = mc.aggregate()
+    assert len(agg["error_codes"]) <= 20, "top-N not limited: %d" % len(agg["error_codes"])
+    # guard switch off
+    os.environ["VSQL_METRICS_CARD_GUARD"] = "0"
+    mc_off = MetricsCollector(path=mf)
+    rec_off = mc_off.emit(999, long_name, "done", "none", 0, 400)
+    assert rec_off["task_name"] == long_name  # not truncated when guard off
+    del os.environ["VSQL_METRICS_CARD_GUARD"]
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug50e cardinality e2e (truncate/preserve/whitelist/top-N/switch)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1866,6 +1914,7 @@ def main():
     bug47_cli_stats_panel()
     bug48_cli_export_roundtrip()
     bug49_jsonl_rotation()
+    bug50_metrics_cardinality()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
