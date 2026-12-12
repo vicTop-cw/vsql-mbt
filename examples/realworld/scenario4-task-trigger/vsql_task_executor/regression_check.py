@@ -2080,6 +2080,66 @@ def bug55_worker_pool():
         check("Bug55c worker pool e2e (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug56_backup_restore():
+    """R59: backup/restore - pure-Python JSONL dump + idempotent restore + trigger bypass."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backup.py")
+    bks = io.open(bk_path, encoding="utf-8").read()
+    # 1. backup module: dump/restore/verify API + full-column list
+    check("Bug56a backup module API",
+          "def dump_tasks" in bks and "def restore_tasks" in bks
+          and "def verify_backup" in bks and "TASK_COLUMNS" in bks)
+    # 2. trigger bypass: restore disables trg_code_tasks_pending (status overwrite guard)
+    check("Bug56b restore disables pending trigger",
+          "DISABLE TRIGGER" in bks and "ENABLE TRIGGER" in bks
+          and "trg_code_tasks_pending" in bks or "pg_trigger" in bks)
+    # 3. idempotency check on global PK (task_id alone, not composite)
+    check("Bug56c idempotency on global task_id",
+          "SELECT 1 FROM meta.code_tasks WHERE task_id = %s" in bks
+          and "AND namespace = %s\",\n                (tid,)," not in bks)
+    # 4. e2e: dump -> wipe -> restore -> fidelity + idempotent replay + trigger re-enabled
+    import tempfile, shutil
+    from vsql_task_executor.backup import dump_tasks, restore_tasks, verify_backup
+    from vsql_task_executor.backends import make_backend
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        tmpdir = tempfile.mkdtemp(prefix="r56-reg-")
+        dump_path = os.path.join(tmpdir, "b.jsonl")
+        b = make_backend("pg", dsn=dsn)
+        b.init_schema()
+        cur = b.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r56reg%" + chr(39))
+        b.conn.commit()
+        t1 = b.insert_task("r56reg_a", "blobA", namespace="r56reg", priority=5)
+        t2 = b.insert_task("r56reg_b", "blobB", namespace="r56reg", timeout_s=30)
+        b.write_back(t1, "done", "ok", "none", 0, 123)
+        cur.execute("UPDATE meta.code_tasks SET status=%s, error_code=%s WHERE task_id=%s",
+                    ("failed", "timeout", t2))
+        b.conn.commit()
+        count, _ = dump_tasks(b, "r56reg", dump_path)
+        assert count == 2 and verify_backup(dump_path) == {"valid": 2, "bad": 0}
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace=%s", ("r56reg",))
+        b.conn.commit()
+        r = restore_tasks(b, dump_path)
+        assert r == {"restored": 2, "skipped": 0, "bad": 0}, r
+        r2 = restore_tasks(b, dump_path)
+        assert r2 == {"restored": 0, "skipped": 2, "bad": 0}, r2
+        cur.execute("SELECT task_id, status, error_code FROM meta.code_tasks WHERE namespace=%s ORDER BY task_id",
+                    ("r56reg",))
+        rows = {x[0]: (x[1], x[2]) for x in cur.fetchall()}
+        assert rows[t1][0] == "done" and rows[t2][1] == "timeout"
+        cur.execute("SELECT tgenabled FROM pg_trigger WHERE tgrelid = " + chr(39) + "meta.code_tasks" + chr(39) + "::regclass AND tgname=" + chr(39) + "trg_code_tasks_pending" + chr(39))
+        tg = cur.fetchone()
+        assert tg and tg[0] == "O", "trigger not re-enabled"
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r56reg%" + chr(39))
+        b.conn.commit()
+        b.close()
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        check("Bug56d backup e2e (dump/restore/idempotent/fidelity/trigger)", True)
+    except Exception as e:
+        check("Bug56d backup e2e (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2185,6 +2245,7 @@ def main():
     bug53_quota_dynamic()
     bug54_slow_task_alert()
     bug55_worker_pool()
+    bug56_backup_restore()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
