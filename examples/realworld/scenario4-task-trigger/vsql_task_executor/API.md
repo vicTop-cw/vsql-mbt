@@ -207,7 +207,8 @@ vsql-executor --quiet                   # 抑制进度输出
 
 ## 版本与冻结面
 
-- 当前版本: `0.4.0`(`vsql_task_executor.__version__`)
+- 当前版本: `0.5.0`(`vsql_task_executor.__version__`)
+- **0.5.0 新增能力(R61-R71 十一链)**: JSONL 并发安全追加 append_line_safe 进程级锁(实测无锁 8 线程×200 行丢 53 行+5 损坏, R61) / quota 工厂缓存单例 mtime 热重载+运行时覆盖跨拾取保留(R62) / 双后端 9 操作差分对拍(R63) / rotation.scan_and_repair JSONL 损坏行修复 首坏行窗口+空行噪声跳过(R64) / CLI 错误输出统一 stderr+rc=1(R65) / lineage 拓扑排序 heapq Kahn(3000 节点 33.7ms→3.8ms, R66) / backup 增量备份 服务器墙钟水位+meta 头行+update_existing 回放+write_back 回写 finished_at(R67) / e2e_new_modules 六模块整合流(R68) / soak 并行拾取压测 SKIP LOCKED 无重复(R70) / lineage 拓扑容忍外部依赖(R71)
 - **0.4.0 新增能力(R49-R59 十一链)**: cli batch/list/tags 数据运维子命令(R49) / cli stats 状态分布面板(R50) / cli export JSONL 导出(R51) / rotation JSONL 轮转 audit/metrics/health 三写入器接线(R52) / metrics cardinality 防护 高基数截断+top-N 聚合(R53) / backends.replay_dead 死信重放+cli replay(R54) / lineage 血缘 depends_on 解析+拓扑排序+环检测+mermaid/dot+cli lineage(R55) / quota per-tenant 动态配额 三级优先+TOML 热重载+executor 接线(R56) / slowalert 慢任务告警 超阈+冷却防风暴+notifier slow 事件(R57) / workerpool 多线程并行拾取 SKIP LOCKED 安全+优雅关停(R58) / backup 纯 Python JSONL 备份恢复+幂等+pending 触发器绕行(R59)
 - **0.3.0 新增能力(R37-R47 十一链)**: cli(health/bench/chaos/config 四运维子命令, R37) / batch_insert_tasks(批量插入+all-or-nothing 回滚, R38) / list_tasks(tag 过滤+分页, R39/R43) / distlock(PG advisory+SQLite 文件锁, R40) / timeout_s per-task 超时, R41) / ratelimit(token_bucket+sliding_window, R42) / tags 标签列+逗号边界过滤, R43) / dead 死信队列+dead 审计事件, R44) / metrics aggregate window_s 时间窗, R45) / config 热重载 mtime+env 动态修复, R46) / watch 优雅关停 SIGTERM drain, R47)
 - **发布就绪**: pyproject.toml classifiers+urls 已完善; 回归 198/198 全绿; e2e 16/16
