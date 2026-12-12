@@ -767,9 +767,10 @@ def bug29_tenant_quota():
     # 1. check_tenant_quota 三处(抽象+SQLite+PG)
     check("Bug29a check_tenant_quota in 3 impls",
           bsrc.count("def check_tenant_quota(self, namespace, max_pending=") >= 3)
-    # 2. executor 配额检查点(VSQL_TENANT_QUOTA + 拒绝拾取)
+    # 2. executor 配额检查点(R56 起动态配额: QuotaManager 三级优先 + 拒绝拾取)
     check("Bug29b executor quota checkpoint",
-          "VSQL_TENANT_QUOTA" in essrc and "quota exceeded" in essrc
+          "make_quota_manager" in essrc and "get_quota(namespace)" in essrc
+          and "quota exceeded" in essrc
           and "pickup skipped" in essrc)
     # 3. SQLite 端到端配额验证(真跑 4 场景)
     import tempfile
@@ -1931,6 +1932,64 @@ def bug52_task_lineage():
     check("Bug52c lineage e2e (parse/build/topo/mermaid/dot/cycle/diamond/render)", True)
 
 
+def bug53_quota_dynamic():
+    """R56: per-tenant quota dynamic adjustment — 3-level priority + runtime override + reload + executor wiring."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    qt_path = os.path.join(_here_dir, "quota.py")
+    ex_path = os.path.join(_here_dir, "executor.py")
+    qts = io.open(qt_path, encoding="utf-8").read()
+    exs = io.open(ex_path, encoding="utf-8").read()
+    # 1. quota module: QuotaManager + 3-level priority + reload + snapshot
+    check("Bug53a quota module API",
+          "class QuotaManager" in qts and "def get_quota" in qts
+          and "def set_quota" in qts and "def reload" in qts and "def snapshot" in qts)
+    # 2. executor wired to QuotaManager (dynamic, replaces static env read)
+    check("Bug53b executor uses QuotaManager",
+          "make_quota_manager" in exs and "get_quota(namespace)" in exs)
+    # 3. TOML parse filter correctly parenthesized (isinstance tuple closed before and)
+    check("Bug53c isinstance filter parenthesization",
+          "isinstance(v, (int, float)) and not isinstance(v, bool)" in qts)
+    # 4. e2e: builtin/toml/runtime/clear/env/reload/snapshot/corrupt
+    import tempfile, shutil
+    from vsql_task_executor.quota import QuotaManager, make_quota_manager
+    tmpdir = tempfile.mkdtemp(prefix="r53-reg-")
+    qm = make_quota_manager(config_path=os.path.join(tmpdir, "missing.toml"))
+    assert qm.get_quota("tenant-a") == 100
+    toml_path = os.path.join(tmpdir, "vsql.toml")
+    with io.open(toml_path, "w", encoding="utf-8") as f:
+        f.write("[quotas]\ndefault = 200\ntenant-a = 500\ntenant-b = 50\n")
+    qm2 = make_quota_manager(config_path=toml_path)
+    assert qm2.get_quota("tenant-a") == 500
+    assert qm2.get_quota("tenant-c") == 200
+    qm2.set_quota("tenant-a", 999)
+    assert qm2.get_quota("tenant-a") == 999
+    qm2.set_quota("tenant-a", 0)
+    assert qm2.get_quota("tenant-a") == 500
+    os.environ["VSQL_TENANT_QUOTA"] = "300"
+    nd_path = os.path.join(tmpdir, "nd.toml")
+    with io.open(nd_path, "w", encoding="utf-8") as f:
+        f.write("[quotas]\ntenant-x = 77\n")
+    qm3 = make_quota_manager(config_path=nd_path)
+    assert qm3.get_quota("tenant-unknown") == 300
+    assert qm3.get_quota("tenant-x") == 77
+    del os.environ["VSQL_TENANT_QUOTA"]
+    with io.open(toml_path, "w", encoding="utf-8") as f:
+        f.write("[quotas]\ndefault = 250\ntenant-a = 600\n")
+    qm2.set_quota("tenant-b", 888)
+    qm2.reload()
+    assert qm2.get_quota("tenant-a") == 600
+    assert qm2.get_quota("tenant-b") == 888
+    snap = qm2.snapshot()
+    assert snap["default"] == 250
+    bad_path = os.path.join(tmpdir, "bad.toml")
+    with io.open(bad_path, "w", encoding="utf-8") as f:
+        f.write("not [valid toml")
+    qm4 = make_quota_manager(config_path=bad_path)
+    assert qm4.get_quota("tenant-z") == 100
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug53d quota e2e (builtin/toml/runtime/clear/env/reload/snapshot/corrupt)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2033,6 +2092,7 @@ def main():
     bug50_metrics_cardinality()
     bug51_dead_letter_replay()
     bug52_task_lineage()
+    bug53_quota_dynamic()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

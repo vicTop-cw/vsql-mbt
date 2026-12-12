@@ -317,8 +317,11 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
     if cur.rowcount and not quiet:
         print(f"[executor] recovered {cur.rowcount} stuck running task(s)")
     # R30: per-tenant 配额检查——该 namespace 的 pending+running 超上限则拒绝拾取
-    # (防单租户灌入大量任务饿死其它租户; 环境变量 VSQL_TENANT_QUOTA 可覆盖, 缺省 100)
-    _tenant_quota = int(os.environ.get("VSQL_TENANT_QUOTA", "100"))
+    # (防单租户灌入大量任务饿死其它租户)
+    # R56: 动态配额——QuotaManager 三级优先(运行时覆盖 > TOML per-tenant > 默认), 热重载生效
+    from .quota import make_quota_manager
+    _quota_mgr = make_quota_manager()
+    _tenant_quota = _quota_mgr.get_quota(namespace)
     cur.execute(
         "SELECT COUNT(*) FROM meta.code_tasks WHERE namespace = %s AND status IN ('pending', 'running')",
         (namespace,),
