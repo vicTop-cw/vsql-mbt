@@ -1288,6 +1288,68 @@ def bug39_task_timeout():
     check("Bug39e SQLite e2e timeout (persist + batch 5-tuple + old-table migration)", True)
 
 
+def bug40_rate_limiter():
+    """R42: 速率限制——token_bucket+sliding_window 双算法 + RLock 死锁修复 + 配置."""
+    import os as _os_r42
+    import json as _json_r42
+    _here_dir = _os_r42.path.dirname(_os_r42.path.abspath(__file__))
+    rl_path = os.path.join(_here_dir, "ratelimit.py")
+    init_path = os.path.join(_here_dir, "__init__.py")
+    rls = io.open(rl_path, encoding="utf-8").read()
+    inits = io.open(init_path, encoding="utf-8").read()
+    # 1. 双算法类 + 工厂 + 配置 API
+    check("Bug40a dual algorithm + factory + config API",
+          "class TokenBucketRateLimiter" in rls and "class SlidingWindowRateLimiter" in rls
+          and "def make_rate_limiter" in rls and "def load_rate_config" in rls
+          and "def make_limiter_from_config" in rls)
+    # 2. RLock 死锁修复( threading.RLock 而非 Lock——try_acquire 持锁调 _record 再取锁)
+    check("Bug40b RLock fix (threading.RLock not Lock)",
+          "threading.RLock()" in rls and "threading.Lock()" not in rls)
+    # 3. __init__ 导出 ratelimit
+    check("Bug40c __init__ exports ratelimit",
+          "from . import ratelimit" in inits and '"ratelimit"' in inits)
+    # 4. 令牌桶端到端(突发+拒绝+补充+wait_time)——RLock 修复后不再死锁
+    import time as _t
+    from vsql_task_executor.ratelimit import (make_rate_limiter, TokenBucketRateLimiter,
+        SlidingWindowRateLimiter, RateLimitExceeded, load_rate_config, make_limiter_from_config)
+    tb = make_rate_limiter("token_bucket", name="reg-tb", capacity=2, refill_rate=10.0)
+    assert tb.try_acquire() and tb.try_acquire()  # 满桶 2
+    assert not tb.try_acquire()  # 桶空拒绝(RLock 不死锁)
+    _t.sleep(0.12)  # 补充 ~1.2 令牌
+    assert tb.try_acquire()  # 补充后允许
+    wt = tb.wait_time(5)
+    assert wt > 0  # 大 deficit 需等待
+    # 5. 滑动窗口端到端(计数+拒绝+滑出+批量占额)
+    sw = make_rate_limiter("sliding_window", name="reg-sw", window_s=0.2, max_requests=2)
+    assert sw.try_acquire() and sw.try_acquire()
+    assert not sw.try_acquire()  # 窗口满
+    assert sw.current_count() == 2
+    _t.sleep(0.25)  # 窗口滑出
+    assert sw.try_acquire()
+    sw2 = SlidingWindowRateLimiter(name="reg-batch", window_s=60, max_requests=5)
+    assert sw2.try_acquire(tokens=3) and sw2.current_count() == 3
+    assert not sw2.try_acquire(tokens=3)  # 3+3>5 拒绝
+    # 6. 阻塞 acquire 超时(RateLimitExceeded)
+    tb3 = TokenBucketRateLimiter(name="reg-blk", capacity=1, refill_rate=0.5)
+    tb3.try_acquire()
+    try:
+        tb3.acquire(timeout_s=0.15, poll_s=0.05)
+        assert False, "timeout should raise"
+    except RateLimitExceeded:
+        pass
+    # 7. 配置加载(环境变量 JSON + 损坏降级 + 缺省回落)——R42 修复: 用 _os_r42 别名避免遮蔽模块级 os
+    _os_r42.environ["VSQL_RATE_CONFIG"] = _json_r42.dumps({"tp": {"algorithm": "token_bucket", "capacity": 7, "refill_rate": 3}})
+    cfg = load_rate_config()
+    rl = make_limiter_from_config(cfg, "tp")
+    assert rl.capacity == 7 and rl.refill_rate == 3.0
+    _os_r42.environ["VSQL_RATE_CONFIG"] = "{broken"
+    assert load_rate_config() == {}  # 损坏降级
+    rl_def = make_limiter_from_config({}, "unknown")
+    assert rl_def.capacity == 10 and rl_def.refill_rate == 5.0  # 缺省回落
+    del _os_r42.environ["VSQL_RATE_CONFIG"]
+    check("Bug40d ratelimit e2e (bucket+window+RLock+timeout+config)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1377,6 +1439,7 @@ def main():
     bug37_list_tasks()
     bug38_dist_lock()
     bug39_task_timeout()
+    bug40_rate_limiter()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
