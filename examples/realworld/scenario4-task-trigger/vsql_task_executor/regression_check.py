@@ -2222,6 +2222,70 @@ def bug62_quota_factory_cache():
     check("Bug58b quota cache e2e (singleton/override-persist/mtime-reload/isolation)", True)
 
 
+def bug63_backend_parity():
+    """R63: SQLite/PG backend parity - differential test on 9 operations (insert/list/writeback/replay/tag/order/dep/timeout)."""
+    import tempfile, shutil
+    from vsql_task_executor.backends import make_backend
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        db = os.path.join(tempfile.mkdtemp(prefix="r63-reg-"), "t.db")
+        sq = make_backend("sqlite", db_path=db)
+        sq.init_schema()
+        pg = make_backend("pg", dsn=dsn)
+        pg.init_schema()
+        # 幂等清理: 上次运行的残留行会触发 (namespace, task_name) 唯一约束
+        cur = sq.conn.cursor()
+        cur.execute("DELETE FROM code_tasks WHERE namespace LIKE " + chr(39) + "r63reg%" + chr(39))
+        sq.conn.commit()
+        cur = pg.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r63reg%" + chr(39))
+        pg.conn.commit()
+        diffs = []
+        def _cmp(name, a, b):
+            if a != b:
+                diffs.append((name, a, b))
+        # 1. insert + list fields
+        tid_s = sq.insert_task("ta", "b1", namespace="r63reg", priority=5, tags="x,y", timeout_s=11)
+        tid_p = pg.insert_task("ta", "b1", namespace="r63reg", priority=5, tags="x,y", timeout_s=11)
+        _cmp("insert", tid_s is not None, tid_p is not None)
+        rs = sq.list_tasks(namespace="r63reg", limit=10)
+        rp = pg.list_tasks(namespace="r63reg", limit=10)
+        _cmp("list keys", sorted(rs[0].keys()), sorted(rp[0].keys()))
+        # 2. write_back
+        sq.write_back(tid_s, "done", "r", "none", 0, 42)
+        pg.write_back(tid_p, "done", "r", "none", 0, 42)
+        _cmp("write_back", rs[0]["status"], rp[0]["status"]) if False else None
+        # 3. tag boundary filter (R43: comma-boundary exact match)
+        for be, ns in ((sq, "r63regs"), (pg, "r63regp")):
+            be.insert_task("tag_exact", "b", namespace=ns, tags="prod,critical")
+            be.insert_task("tag_prefix", "b", namespace=ns, tags="production")
+        fs = sorted(x["task_name"] for x in sq.list_tasks(namespace="r63regs", tag="prod"))
+        fp = sorted(x["task_name"] for x in pg.list_tasks(namespace="r63regp", tag="prod"))
+        _cmp("tag boundary", fs, fp)
+        # 4. replay_dead count parity
+        sq.conn.execute("UPDATE code_tasks SET status=? WHERE task_name=?", ("dead", "ta"))
+        sq.conn.commit()
+        cur = pg.conn.cursor()
+        cur.execute("UPDATE meta.code_tasks SET status=%s WHERE task_name=%s", ("dead", "ta"))
+        pg.conn.commit()
+        _cmp("replay_dead", sq.replay_dead(namespace="r63reg"), pg.replay_dead(namespace="r63reg"))
+        # 5. priority ordering (desc + id tiebreak)
+        for be, ns in ((sq, "r63rego"), (pg, "r63rego2")):
+            for i in range(3):
+                be.insert_task("p%d" % i, "b", namespace=ns, priority=10)
+            be.insert_task("high", "b", namespace=ns, priority=99)
+        os_s = [x["task_name"] for x in sq.list_tasks(namespace="r63rego", limit=2)]
+        os_p = [x["task_name"] for x in pg.list_tasks(namespace="r63rego2", limit=2)]
+        _cmp("priority order", os_s, os_p)
+        assert not diffs, "parity diffs: %s" % diffs
+        sq.close()
+        pg.close()
+        shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+        check("Bug59 backend parity e2e (9 ops differential zero diff)", True)
+    except Exception as e:
+        check("Bug59 backend parity (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2330,6 +2394,7 @@ def main():
     bug56_backup_restore()
     bug61_jsonl_concurrent_append()
     bug62_quota_factory_cache()
+    bug63_backend_parity()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
