@@ -2353,6 +2353,41 @@ def bug65_cli_stderr():
     check("Bug61b CLI stderr e2e (export/replay/lineage rc=1 + stderr only)", True)
 
 
+def bug66_lineage_perf():
+    """R66: lineage topo-sort performance - heapq Kahn (no per-iteration sort O(n^2))."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    ln_path = os.path.join(_here_dir, "lineage.py")
+    lns = io.open(ln_path, encoding="utf-8").read()
+    # 1. heapq-based Kahn (queue.sort() eliminated)
+    check("Bug62a heapq Kahn (no per-iteration sort)",
+          "heapq.heappop" in lns and "heapq.heappush" in lns
+          and "queue.sort()" not in lns)
+    # 2. e2e: flat 3000-node graph sorts under 200ms (O(n log n); O(n^2) was ~34ms@3000 x slowdown risk)
+    import time
+    from vsql_task_executor.lineage import build_lineage, topological_order, render_lineage
+    n = 3000
+    tasks = [{"task_id": i + 1, "task_name": "t%d" % i, "status": "pending", "depends_on": ""}
+             for i in range(n)]
+    lin = build_lineage(tasks)
+    t0 = time.perf_counter()
+    order = topological_order(lin)
+    dt = time.perf_counter() - t0
+    assert len(order) == n
+    assert dt < 0.2, "topo sort too slow: %.1f ms for %d nodes" % (dt * 1000, n)
+    # correctness: chain + diamond unchanged by fix
+    chain = [{"task_id": i + 1, "task_name": "t%d" % i, "status": "pending",
+              "depends_on": "" if i == 0 else str(i)} for i in range(500)]
+    assert topological_order(build_lineage(chain)) == list(range(1, 501))
+    diamond = [
+        {"task_id": 1, "task_name": "A", "status": "done", "depends_on": ""},
+        {"task_id": 2, "task_name": "B", "status": "pending", "depends_on": "1"},
+        {"task_id": 3, "task_name": "C", "status": "pending", "depends_on": "1"},
+        {"task_id": 4, "task_name": "D", "status": "pending", "depends_on": "2,3"},
+    ]
+    assert topological_order(build_lineage(diamond)) == [1, 2, 3, 4]
+    check("Bug62b topo perf e2e (3000-node < 200ms + chain/diamond correctness)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2464,6 +2499,7 @@ def main():
     bug63_backend_parity()
     bug64_jsonl_repair()
     bug65_cli_stderr()
+    bug66_lineage_perf()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

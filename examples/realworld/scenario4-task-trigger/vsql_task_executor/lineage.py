@@ -104,17 +104,18 @@ def topological_order(lineage):
         for d in dep_map.get(tid, []):
             if d in reverse:
                 reverse[d].append(tid)
-    # Kahn: 入度 0 入队
+    # Kahn: 入度 0 入队(R66: heapq 维持稳定序, 替代每轮 sort 的 O(n²) 退化)
+    import heapq
     queue = [tid for tid in nodes if in_degree[tid] == 0]
+    heapq.heapify(queue)
     order = []
     while queue:
-        queue.sort()  # 稳定序(task_id 升序, 可复现)
-        tid = queue.pop(0)
+        tid = heapq.heappop(queue)  # 稳定序(task_id 升序, 可复现) O(log n)
         order.append(tid)
         for dependent in reverse.get(tid, []):
             in_degree[dependent] -= 1
             if in_degree[dependent] == 0:
-                queue.append(dependent)
+                heapq.heappush(queue, dependent)
     if len(order) != len(nodes):
         raise LineageError("topological order incomplete: %d/%d (cycle or external dep)" % (len(order), len(nodes)))
     return order
