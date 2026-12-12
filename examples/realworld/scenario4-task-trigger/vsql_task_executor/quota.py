@@ -142,5 +142,32 @@ class QuotaManager:
 
 
 def make_quota_manager(config_path=None):
-    """工厂: make_quota_manager() 或 make_quota_manager(config_path="vsql.toml")。"""
-    return QuotaManager(config_path=config_path)
+    """工厂: make_quota_manager() 或 make_quota_manager(config_path="vsql.toml")。
+
+    R62: 模块级缓存单例——process_pending 每次拾取都调本工厂, 若每次新建实例,
+    set_quota 的运行时覆盖会在下一轮拾取丢失(正确性缺陷), 且每轮重读解析 TOML。
+    缓存语义: 同 config_path 且文件 mtime 未变 → 返回缓存实例(保留运行时覆盖);
+    mtime 变化 → 对缓存实例 reload()(热重载 TOML, 覆盖仍保留);
+    config_path=None 时按当前环境解析出的路径参与缓存键(环境变量变更换实例)。
+    """
+    import io as _io
+    path = config_path or os.environ.get(QUOTA_CONFIG_ENV, DEFAULT_CONFIG_FILE)
+    try:
+        mtime = os.path.getmtime(path) if os.path.exists(path) else None
+    except OSError:
+        mtime = None
+    global _qcache
+    cached = _qcache.get(path)
+    if cached is not None and cached[0] == mtime:
+        return cached[1]
+    if cached is not None and cached[0] != mtime and cached[0] is not None and mtime is not None:
+        inst = cached[1]
+        inst.reload()  # 热重载 TOML(运行时覆盖保留)
+        _qcache[path] = (mtime, inst)
+        return inst
+    inst = QuotaManager(config_path=config_path)
+    _qcache[path] = (mtime, inst)
+    return inst
+
+# R62: 工厂缓存 {path: (mtime, instance)}
+_qcache = {}

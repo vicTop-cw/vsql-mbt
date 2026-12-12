@@ -2181,6 +2181,47 @@ def bug61_jsonl_concurrent_append():
     check("Bug57c concurrent append e2e (8x200 zero loss/corruption)", True)
 
 
+def bug62_quota_factory_cache():
+    """R62: quota factory cache - singleton per path + runtime override persistence + mtime hot-reload."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    qt_path = os.path.join(_here_dir, "quota.py")
+    qts = io.open(qt_path, encoding="utf-8").read()
+    # 1. factory caches per path (no fresh instance per pickup)
+    check("Bug58a factory cache (mtime-keyed singleton)",
+          "_qcache" in qts and "os.path.getmtime" in qts
+          and "inst.reload()" in qts)
+    # 2. e2e: singleton identity + override persistence + mtime hot-reload + key isolation
+    import tempfile, shutil, time
+    import vsql_task_executor.quota as qmod
+    from vsql_task_executor.quota import make_quota_manager
+    tmpdir = tempfile.mkdtemp(prefix="r62-reg-")
+    toml_path = os.path.join(tmpdir, "vsql.toml")
+    with io.open(toml_path, "w", encoding="utf-8") as f:
+        f.write("[quotas]\ndefault = 100\ntenant-heavy = 2\n")
+    os.environ["VSQL_QUOTA_CONFIG"] = toml_path
+    qmod._qcache.clear()
+    qm1 = make_quota_manager()
+    assert make_quota_manager() is qm1, "factory must return cached instance"
+    assert qm1.get_quota("tenant-heavy") == 2
+    qm1.set_quota("tenant-heavy", 50)
+    assert make_quota_manager().get_quota("tenant-heavy") == 50, "override lost across pickups"
+    with io.open(toml_path, "w", encoding="utf-8") as f:
+        f.write("[quotas]\ndefault = 200\ntenant-heavy = 7\n")
+    os.utime(toml_path, (time.time() + 2, time.time() + 2))
+    qm3 = make_quota_manager()
+    assert qm3 is qm1, "mtime change must reload same instance"
+    assert qm3.get_quota("tenant-heavy") == 50, "runtime override must survive reload"
+    assert qm3.get_quota("tenant-unknown") == 200, "default hot-reloaded"
+    qm3.set_quota("tenant-heavy", 0)
+    assert make_quota_manager().get_quota("tenant-heavy") == 7, "new toml after clear"
+    qm_other = make_quota_manager(config_path=os.path.join(tmpdir, "other.toml"))
+    assert qm_other is not qm1, "cache key isolation"
+    del os.environ["VSQL_QUOTA_CONFIG"]
+    qmod._qcache.clear()
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug58b quota cache e2e (singleton/override-persist/mtime-reload/isolation)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2288,6 +2329,7 @@ def main():
     bug55_worker_pool()
     bug56_backup_restore()
     bug61_jsonl_concurrent_append()
+    bug62_quota_factory_cache()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
