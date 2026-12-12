@@ -1225,6 +1225,69 @@ def bug38_dist_lock():
     check("Bug38c SQLite e2e distlock (acquire/idempotent/mutex/release/stale/ctx/timeout)", True)
 
 
+def bug39_task_timeout():
+    """R41: per-task 超时——timeout_s 列 + insert/batch 参数 + 迁移幂等 + executor 覆盖."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backends.py")
+    es_path = os.path.join(_here_dir, "executor.py")
+    bks = io.open(bk_path, encoding="utf-8").read()
+    ess = io.open(es_path, encoding="utf-8").read()
+    # 1. schema 双后端含 timeout_s 列
+    check("Bug39a schema timeout_s column (dual backend)",
+          bks.count("timeout_s INTEGER NOT NULL DEFAULT 0") >= 1
+          and bks.count("timeout_s INT NOT NULL DEFAULT 0") >= 1)
+    # 2. 双后端幂等迁移含 timeout_s
+    check("Bug39b idempotent migration timeout_s (dual backend)",
+          "ADD COLUMN timeout_s INTEGER" in bks
+          and "ADD COLUMN timeout_s INT" in bks)
+    # 3. insert_task 含 timeout_s 参数(三实现)
+    check("Bug39c insert_task timeout_s param",
+          bks.count("timeout_s=0)") >= 3)
+    # 4. executor compile_and_run/compile_vsql 含 timeout_s 覆盖
+    check("Bug39d executor timeout override wired",
+          "def compile_and_run(proj, target=\"js\", timeout_s=0)" in ess
+          and "def compile_vsql(vsql_src, workdir, dialect=\"postgres\", timeout_s=0)" in ess
+          and "task_timeout" in ess)
+    # 5. SQLite 端到端(timeout_s 持久化 + 批量 5 元组 + 旧表迁移)
+    import tempfile, sqlite3
+    from vsql_task_executor.backends import make_backend
+    db = os.path.join(tempfile.mkdtemp(prefix="r41-reg-"), "tasks.db")
+    b = make_backend("sqlite", db_path=db)
+    b.init_schema()
+    tid = b.insert_task("r41reg_task", "blobT", namespace="r41reg", timeout_s=45)
+    cur = b.conn.execute("SELECT timeout_s FROM code_tasks WHERE task_id=?", (tid,))
+    assert cur.fetchone()[0] == 45
+    ins, errs = b.batch_insert_tasks([("r41reg_fast", "blobF", "", 0, 10), ("r41reg_def", "blobD")],
+                                     namespace="r41reg")
+    assert ins == 2 and not errs
+    cur2 = b.conn.execute("SELECT task_name, timeout_s FROM code_tasks WHERE namespace=? AND task_name LIKE ?",
+                          ("r41reg", "r41reg_%"))
+    tm = {r[0]: r[1] for r in cur2.fetchall()}
+    assert tm["r41reg_fast"] == 10 and tm["r41reg_def"] == 0
+    b.close()
+    # 旧表幂等迁移(无 timeout_s 列的表 init_schema 后应有该列)
+    old_db = os.path.join(tempfile.mkdtemp(prefix="r41reg-old-"), "old.db")
+    conn_old = sqlite3.connect(old_db)
+    conn_old.execute("CREATE TABLE code_tasks (task_id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "task_name VARCHAR(128) NOT NULL, namespace VARCHAR(64) NOT NULL DEFAULT 'default', "
+        "code_blob TEXT NOT NULL, status VARCHAR(16) NOT NULL DEFAULT 'pending', result TEXT, "
+        "error_code VARCHAR(32), exit_code INTEGER, duration_ms INTEGER, "
+        "retry_count INTEGER NOT NULL DEFAULT 0, depends_on TEXT NOT NULL DEFAULT '', "
+        "priority INT NOT NULL DEFAULT 0, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+        "finished_at TIMESTAMP, UNIQUE(namespace, task_name))")
+    conn_old.commit(); conn_old.close()
+    b2 = make_backend("sqlite", db_path=old_db)
+    b2.init_schema()
+    cur3 = b2.conn.execute("PRAGMA table_info(code_tasks)")
+    cols = [r[1] for r in cur3.fetchall()]
+    assert "timeout_s" in cols, "migration failed: %s" % cols
+    b2.close()
+    import shutil
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+    shutil.rmtree(os.path.dirname(old_db), ignore_errors=True)
+    check("Bug39e SQLite e2e timeout (persist + batch 5-tuple + old-table migration)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1313,6 +1376,7 @@ def main():
     bug36_batch_insert()
     bug37_list_tasks()
     bug38_dist_lock()
+    bug39_task_timeout()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

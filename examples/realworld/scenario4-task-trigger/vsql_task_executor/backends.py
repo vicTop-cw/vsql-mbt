@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS code_tasks (
   retry_count INTEGER NOT NULL DEFAULT 0,
   depends_on TEXT NOT NULL DEFAULT '',
   priority INT NOT NULL DEFAULT 0,
+  timeout_s INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   finished_at TIMESTAMP,
   UNIQUE(namespace, task_name)
@@ -59,6 +60,7 @@ CREATE TABLE IF NOT EXISTS meta.code_tasks (
   retry_count INT NOT NULL DEFAULT 0,
   depends_on TEXT NOT NULL DEFAULT '',
   priority INT NOT NULL DEFAULT 0,
+  timeout_s INT NOT NULL DEFAULT 0,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   finished_at TIMESTAMP,
   UNIQUE(namespace, task_name)
@@ -107,7 +109,7 @@ class StoreBackend:
     def check_tenant_quota(self, namespace, max_pending=100):
         raise NotImplementedError
 
-    def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0):
+    def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0, timeout_s=0):
         raise NotImplementedError
 
     def batch_insert_tasks(self, tasks, namespace="default"):
@@ -145,6 +147,11 @@ class SqliteBackend(StoreBackend):
             pass
         try:
             self.conn.execute("ALTER TABLE code_tasks ADD COLUMN priority INT NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
+        try:
+            # R41: per-task 超时列(0=用全局缺省; >0=覆盖 build/run 超时)
+            self.conn.execute("ALTER TABLE code_tasks ADD COLUMN timeout_s INTEGER NOT NULL DEFAULT 0")
         except sqlite3.OperationalError:
             pass
         try:
@@ -226,13 +233,14 @@ class SqliteBackend(StoreBackend):
         )
         return cur2.fetchone()[0] == 0
 
-    def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0):
+    def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0, timeout_s=0):
         """R25: 插入任务行(namespace 隔离); 触发器标记 pending。
         R26: depends_on 依赖声明(逗号分隔 task_id 串, 空=无依赖)。
-        R27: priority 优先级(整数, 越大越先拾; 缺省 0=FIFO)。"""
+        R27: priority 优先级(整数, 越大越先拾; 缺省 0=FIFO)。
+        R41: timeout_s per-task 超时(秒, 0=用全局缺省 build 120s/run 30s)。"""
         cur = self.conn.execute(
-            "INSERT INTO code_tasks (task_name, namespace, code_blob, depends_on, priority) VALUES (?, ?, ?, ?, ?)",
-            (task_name, namespace, code_blob, depends_on, priority),
+            "INSERT INTO code_tasks (task_name, namespace, code_blob, depends_on, priority, timeout_s) VALUES (?, ?, ?, ?, ?, ?)",
+            (task_name, namespace, code_blob, depends_on, priority, timeout_s),
         )
         self.conn.commit()
         return cur.lastrowid
@@ -242,6 +250,7 @@ class SqliteBackend(StoreBackend):
 
         tasks: [(task_name, code_blob, depends_on, priority), ...] 或
                [(task_name, code_blob), ...](depends_on/priority 缺省)。
+               R41: 5 元组 (task_name, code_blob, depends_on, priority, timeout_s) 可选。
         返回 (inserted_count, errors): errors 为失败项列表 [(index, task_name, err), ...]。
         触发器逐行标记 pending; 全成功时单事务提交。
         """
@@ -250,14 +259,16 @@ class SqliteBackend(StoreBackend):
         rows = []
         for i, t in enumerate(tasks):
             if len(t) == 2:
-                rows.append((t[0], namespace, t[1], "", 0))
+                rows.append((t[0], namespace, t[1], "", 0, 0))
+            elif len(t) >= 5:
+                rows.append((t[0], namespace, t[1], t[2], t[3], t[4]))
             elif len(t) >= 4:
-                rows.append((t[0], namespace, t[1], t[2], t[3]))
+                rows.append((t[0], namespace, t[1], t[2], t[3], 0))
             else:
-                errors.append((i, t[0] if t else "?", "invalid tuple length (need 2 or 4)"))
+                errors.append((i, t[0] if t else "?", "invalid tuple length (need 2, 4 or 5)"))
         try:
             cur = self.conn.executemany(
-                "INSERT INTO code_tasks (task_name, namespace, code_blob, depends_on, priority) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO code_tasks (task_name, namespace, code_blob, depends_on, priority, timeout_s) VALUES (?, ?, ?, ?, ?, ?)",
                 rows,
             )
             self.conn.commit()
@@ -371,6 +382,7 @@ class PgBackend(StoreBackend):
             "ALTER TABLE meta.code_tasks ADD COLUMN namespace VARCHAR(64) NOT NULL DEFAULT 'default'",
             "ALTER TABLE meta.code_tasks ADD COLUMN depends_on TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE meta.code_tasks ADD COLUMN priority INT NOT NULL DEFAULT 0",
+            "ALTER TABLE meta.code_tasks ADD COLUMN timeout_s INT NOT NULL DEFAULT 0",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_code_tasks_ns_name ON meta.code_tasks(namespace, task_name)",
             "CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_status ON meta.code_tasks(namespace, status)",
             "CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_prio ON meta.code_tasks(namespace, priority, task_id)",
@@ -452,15 +464,16 @@ class PgBackend(StoreBackend):
         )
         return cur.fetchone()[0] == 0
 
-    def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0):
+    def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0, timeout_s=0):
         """R25: 插入任务行(namespace 隔离); 触发器标记 pending。
         R26: depends_on 依赖声明(逗号分隔 task_id 串, 空=无依赖)。
-        R27: priority 优先级(整数, 越大越先拾; 缺省 0=FIFO)。"""
+        R27: priority 优先级(整数, 越大越先拾; 缺省 0=FIFO)。
+        R41: timeout_s per-task 超时(秒, 0=用全局缺省 build 120s/run 30s)。"""
         cur = self.conn.cursor()
         cur.execute(
-            "INSERT INTO meta.code_tasks (task_name, namespace, code_blob, depends_on, priority) "
-            "VALUES (%s, %s, %s, %s, %s) RETURNING task_id",
-            (task_name, namespace, code_blob, depends_on, priority),
+            "INSERT INTO meta.code_tasks (task_name, namespace, code_blob, depends_on, priority, timeout_s) "
+            "VALUES (%s, %s, %s, %s, %s, %s) RETURNING task_id",
+            (task_name, namespace, code_blob, depends_on, priority, timeout_s),
         )
         tid = cur.fetchone()[0]
         self.conn.commit()
@@ -471,6 +484,7 @@ class PgBackend(StoreBackend):
 
         tasks: [(task_name, code_blob, depends_on, priority), ...] 或
                [(task_name, code_blob), ...](depends_on/priority 缺省)。
+               R41: 5 元组 (task_name, code_blob, depends_on, priority, timeout_s) 可选。
         返回 (inserted_count, errors): errors 为失败项列表 [(index, task_name, err), ...]。
         触发器逐行标记 pending; 全成功时单事务提交。
         """
@@ -479,16 +493,18 @@ class PgBackend(StoreBackend):
         rows = []
         for i, t in enumerate(tasks):
             if len(t) == 2:
-                rows.append((t[0], namespace, t[1], "", 0))
+                rows.append((t[0], namespace, t[1], "", 0, 0))
+            elif len(t) >= 5:
+                rows.append((t[0], namespace, t[1], t[2], t[3], t[4]))
             elif len(t) >= 4:
-                rows.append((t[0], namespace, t[1], t[2], t[3]))
+                rows.append((t[0], namespace, t[1], t[2], t[3], 0))
             else:
-                errors.append((i, t[0] if t else "?", "invalid tuple length (need 2 or 4)"))
+                errors.append((i, t[0] if t else "?", "invalid tuple length (need 2, 4 or 5)"))
         cur = self.conn.cursor()
         try:
             cur.executemany(
-                "INSERT INTO meta.code_tasks (task_name, namespace, code_blob, depends_on, priority) "
-                "VALUES (%s, %s, %s, %s, %s)",
+                "INSERT INTO meta.code_tasks (task_name, namespace, code_blob, depends_on, priority, timeout_s) "
+                "VALUES (%s, %s, %s, %s, %s, %s)",
                 rows,
             )
             self.conn.commit()

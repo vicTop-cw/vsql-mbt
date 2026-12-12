@@ -202,13 +202,19 @@ def _norm_exit_code(rc):
     return rc
 
 
-def compile_and_run(proj, target="js"):
-    """按 target 编译执行, 返回 TaskResult 五元组(status, output, error_code, exit_code, duration_ms)."""
+def compile_and_run(proj, target="js", timeout_s=0):
+    """按 target 编译执行, 返回 TaskResult 五元组(status, output, error_code, exit_code, duration_ms).
+
+    R41: timeout_s per-task 超时覆盖(秒, 0=用全局缺省 build 120s/run 30s)。
+    >0 时 build 与 run 共用该值(任务级统一预算)。
+    """
     t0 = time.time()
+    build_to = timeout_s if timeout_s > 0 else 120
+    run_to = timeout_s if timeout_s > 0 else 30
     try:
-        b = _run_isolated(["moon", "build", "--target", target], cwd=proj, timeout=120)
+        b = _run_isolated(["moon", "build", "--target", target], cwd=proj, timeout=build_to)
     except subprocess.TimeoutExpired:
-        return ("failed", "build timeout (>120s)", "timeout", None, None)
+        return ("failed", f"build timeout (>{build_to}s)", "timeout", None, None)
     if b.returncode != 0:
         return ("failed", "build error:\n" + (b.stderr or b.stdout)[-2000:], "build_fail", _norm_exit_code(b.returncode), None)
     if target == "native":
@@ -224,9 +230,9 @@ def compile_and_run(proj, target="js"):
         if not os.path.exists(exe):
             return ("failed", "no native artifact found after build", "artifact_missing", None, None)
         try:
-            r = _run_isolated([exe], cwd=proj, timeout=30)
+            r = _run_isolated([exe], cwd=proj, timeout=run_to)
         except subprocess.TimeoutExpired:
-            return ("failed", "run timeout (>30s)", "timeout", None, None)
+            return ("failed", f"run timeout (>{run_to}s)", "timeout", None, None)
     else:
         js_main = os.path.join(proj, "_build", "js", "debug", "build", "src", "main", "main.js")
         if not os.path.exists(js_main):
@@ -240,9 +246,9 @@ def compile_and_run(proj, target="js"):
         if not os.path.exists(js_main):
             return ("failed", "no js artifact found after build", "artifact_missing", None, None)
         try:
-            r = _run_isolated(["node", js_main], cwd=proj, timeout=30)
+            r = _run_isolated(["node", js_main], cwd=proj, timeout=run_to)
         except subprocess.TimeoutExpired:
-            return ("failed", "run timeout (>30s)", "timeout", None, None)
+            return ("failed", f"run timeout (>{run_to}s)", "timeout", None, None)
     out = (r.stdout or "") + (("\nSTDERR:\n" + r.stderr) if r.stderr else "")
     status = "done" if r.returncode == 0 else "failed"
     error_code = "none" if r.returncode == 0 else "run_fail"
@@ -250,9 +256,13 @@ def compile_and_run(proj, target="js"):
     return (status, _paginate_result(out)[0], error_code, _norm_exit_code(r.returncode), duration_ms)
 
 
-def compile_vsql(vsql_src, workdir, dialect="postgres"):
-    """R9: vsql 任务走主项目编译链(CLI emit-sql), 返回五元组."""
+def compile_vsql(vsql_src, workdir, dialect="postgres", timeout_s=0):
+    """R9: vsql 任务走主项目编译链(CLI emit-sql), 返回五元组.
+
+    R41: timeout_s per-task 超时覆盖(秒, 0=用全局缺省 60s)。
+    """
     t0 = time.time()
+    vsql_to = timeout_s if timeout_s > 0 else 60
     vsql_path = os.path.join(workdir, "task.vsql")
     with io.open(vsql_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(vsql_src)
@@ -265,9 +275,9 @@ def compile_vsql(vsql_src, workdir, dialect="postgres"):
     if not os.path.exists(cli_js):
         return ("failed", f"vsql CLI not found: {cli_js} (set VSQL_CLI_JS)", "cli_missing", None, None)
     try:
-        r = _run_isolated(["node", cli_js, "emit-sql", "--dialect", dialect, vsql_path], cwd=workdir, timeout=60)
+        r = _run_isolated(["node", cli_js, "emit-sql", "--dialect", dialect, vsql_path], cwd=workdir, timeout=vsql_to)
     except subprocess.TimeoutExpired:
-        return ("failed", "vsql emit-sql timeout (>60s)", "timeout", None, None)
+        return ("failed", f"vsql emit-sql timeout (>{vsql_to}s)", "timeout", None, None)
     out = (r.stdout or "") + (("\nSTDERR:\n" + r.stderr) if r.stderr else "")
     status = "done" if r.returncode == 0 else "failed"
     error_code = "none" if r.returncode == 0 else "vsql_emit_fail"
@@ -320,15 +330,16 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
         return []
     # R2: 原子拾取 + R5: 批量上限
     # R22: 两路径统一——if 路径也先 fetch 再逐行 UPDATE(消除重复 fetchall)
+    # R41: pickup 返回 timeout_s 列(per-task 超时覆盖, 0=用全局缺省)
     if task_id is not None:
         cur.execute(
-            "SELECT task_id, task_name, code_blob FROM meta.code_tasks "
+            "SELECT task_id, task_name, code_blob, timeout_s FROM meta.code_tasks "
             "WHERE task_id = %s AND status = 'pending' "
             "FOR UPDATE SKIP LOCKED",
             (task_id,),
         )
         rows = cur.fetchall()
-        for tid, _tname, _blob in rows:
+        for tid, _tname, _blob, _ts in rows:
             cur.execute("UPDATE meta.code_tasks SET status = 'running' WHERE task_id = %s", (tid,))
             # R28: 审计打点——拾取(pending → running)
             try:
@@ -342,12 +353,12 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
                 pass  # 通知失败不阻断主链
     else:
         cur.execute(
-            "SELECT task_id, task_name, code_blob FROM meta.code_tasks "
+            "SELECT task_id, task_name, code_blob, timeout_s FROM meta.code_tasks "
             f"WHERE status = 'pending' ORDER BY task_id LIMIT {BATCH_LIMIT} "
             "FOR UPDATE SKIP LOCKED"
         )
         rows = cur.fetchall()
-        for tid, _tname, _blob in rows:
+        for tid, _tname, _blob, _ts in rows:
             cur.execute("UPDATE meta.code_tasks SET status = 'running' WHERE task_id = %s", (tid,))
             # R28: 审计打点——拾取(pending → running)
             try:
@@ -362,7 +373,8 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
     # R11: 资源治理
     batch_t0 = time.time()
     results = []
-    for tid, tname, blob in rows:
+    # R41: rows 现为 4 列(task_id, task_name, code_blob, timeout_s)——解包 timeout_s 供 compile 覆盖
+    for tid, tname, blob, task_timeout in rows:
         # R29: 取消检查点——任务已 canceled 则跳过(批量拾取后可能已被取消)
         cur.execute(
             "SELECT status FROM meta.code_tasks WHERE task_id = %s", (tid,)
@@ -427,7 +439,9 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
             task_type = _meta.get("task_type", "moonbit")
             if task_type == "vsql":
                 dialect = _meta.get("dialect", "postgres")
-                status, output, error_code, exit_code, duration_ms = compile_vsql(src, workdir, dialect=dialect)
+                # R41: per-task 超时覆盖(任务行 timeout_s 列优先于 blob 元数据)
+                task_timeout = task_timeout or int(_meta.get("timeout_s", 0) or 0)
+                status, output, error_code, exit_code, duration_ms = compile_vsql(src, workdir, dialect=dialect, timeout_s=task_timeout)
             else:
                 # R18: 沙箱静态检查(编译前, 危险模式拒绝 error_code='sandbox_deny')
                 try:
@@ -445,7 +459,9 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
                     continue
                 deps = _meta.get("dependencies", "")
                 proj = build_temp_project(src, workdir, dependencies=deps)
-                status, output, error_code, exit_code, duration_ms = compile_and_run(proj, target=target)
+                # R41: per-task 超时覆盖(任务行 timeout_s 列优先于 blob 元数据)
+                task_timeout = task_timeout or int(_meta.get("timeout_s", 0) or 0)
+                status, output, error_code, exit_code, duration_ms = compile_and_run(proj, target=target, timeout_s=task_timeout)
             cur.execute(
                 "UPDATE meta.code_tasks SET status = %s, result = %s, "
                 "error_code = %s, exit_code = %s, duration_ms = %s WHERE task_id = %s",
