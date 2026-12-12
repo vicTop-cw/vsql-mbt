@@ -168,8 +168,9 @@ def run_synth_bench(iterations=None, payload_size=None):
     with io.open(tmp_src, "w", encoding="utf-8") as f:
         f.write(src_block.decode("utf-8"))
     t0 = time.perf_counter()
-    blob = compress(tmp_src)
-    t_compress = time.perf_counter() - t0
+    for _ in range(iters):
+        blob = compress(tmp_src)
+    t_compress = (time.perf_counter() - t0) / iters
     t0 = time.perf_counter()
     for _ in range(iters):
         decompress(blob)

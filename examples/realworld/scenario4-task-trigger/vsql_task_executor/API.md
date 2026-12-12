@@ -207,22 +207,26 @@ vsql-executor --quiet                   # 抑制进度输出
 
 ## 版本与冻结面
 
-- 当前版本: `0.3.0`(`vsql_task_executor.__version__`)
+- 当前版本: `0.4.0`(`vsql_task_executor.__version__`)
+- **0.4.0 新增能力(R49-R59 十一链)**: cli batch/list/tags 数据运维子命令(R49) / cli stats 状态分布面板(R50) / cli export JSONL 导出(R51) / rotation JSONL 轮转 audit/metrics/health 三写入器接线(R52) / metrics cardinality 防护 高基数截断+top-N 聚合(R53) / backends.replay_dead 死信重放+cli replay(R54) / lineage 血缘 depends_on 解析+拓扑排序+环检测+mermaid/dot+cli lineage(R55) / quota per-tenant 动态配额 三级优先+TOML 热重载+executor 接线(R56) / slowalert 慢任务告警 超阈+冷却防风暴+notifier slow 事件(R57) / workerpool 多线程并行拾取 SKIP LOCKED 安全+优雅关停(R58) / backup 纯 Python JSONL 备份恢复+幂等+pending 触发器绕行(R59)
 - **0.3.0 新增能力(R37-R47 十一链)**: cli(health/bench/chaos/config 四运维子命令, R37) / batch_insert_tasks(批量插入+all-or-nothing 回滚, R38) / list_tasks(tag 过滤+分页, R39/R43) / distlock(PG advisory+SQLite 文件锁, R40) / timeout_s per-task 超时, R41) / ratelimit(token_bucket+sliding_window, R42) / tags 标签列+逗号边界过滤, R43) / dead 死信队列+dead 审计事件, R44) / metrics aggregate window_s 时间窗, R45) / config 热重载 mtime+env 动态修复, R46) / watch 优雅关停 SIGTERM drain, R47)
-- **发布就绪**: pyproject.toml classifiers+urls 已完善; 回归 151/151 全绿; 主项目门禁 337(js)+347(native) 全绿; e2e 16/16
-- **冻结面正式化(R48 扩展为十二面)**: 以下十二面为 fist-mbt 依赖契约, 变更需走 deprecation(至少一个 minor 版本过渡):
+- **发布就绪**: pyproject.toml classifiers+urls 已完善; 回归 198/198 全绿; e2e 16/16
+- **冻结面正式化(R60 扩展为十五面)**: 以下十五面为 fist-mbt 依赖契约, 变更需走 deprecation(至少一个 minor 版本过渡):
   1. `codec.compress/decompress/decompress_to_file` 签名与 blob 格式(v2 十字段)
   2. `TaskResult` 五元组(task_id/status/output/error_code/exit_code/duration_ms)
-  3. `StoreBackend` 接口(recover_stuck/pickup/mark_running/revert_pending/write_back/cancel_task/check_tenant_quota/insert_task/batch_insert_tasks/list_tasks/schema_sql)
-  4. `metrics.emit` JSONL 行格式(十字段) + `aggregate(window_s)` 签名(R45)
-  5. `audit.log` 9 事件类型(含 dead, R44)与 JSONL 行格式
-  6. `notifier.notify` 签名与 payload 十字段(R31)
-  7. `health.beat/liveness/readiness` 签名与状态常量(R32, 含 dead 状态)
+  3. `StoreBackend` 接口(recover_stuck/pickup/mark_running/revert_pending/write_back/cancel_task/check_tenant_quota/replay_dead/insert_task/batch_insert_tasks/list_tasks/schema_sql)
+  4. `metrics.emit` JSONL 行格式(十字段, R53 高基数截断) + `aggregate(window_s)` 签名与 top-N 聚合(R45/R53)
+  5. `audit.log` 9 事件类型(含 dead, R44)与 JSONL 行格式 + 轮转参数(R52)
+  6. `notifier.notify` 签名与 payload 十字段(R31) + NOTIFY_EVENTS 含 slow(R57)
+  7. `health.beat/liveness/readiness` 签名与状态常量(R32, 含 dead 状态) + 轮转参数(R52)
   8. `config.get/get_int/reload` 签名与 ENV_MAP 8 键映射(R33, R46 热重载)
   9. `distlock.try_acquire/acquire/release` 签名与 make_dist_lock 工厂(R40)
   10. `ratelimit.try_acquire/acquire` 签名与 make_rate_limiter 工厂(R42)
-  11. `executor.process_pending/run_once/watch` 签名(watch 含 drain_timeout, R47)
-  12. `cli.main` 子命令体系(health/bench/chaos/config, R37)
+  11. `executor.process_pending/run_once/watch` 签名(watch 含 drain_timeout, R47; 配额经 QuotaManager 动态, R56; 慢任务告警接线, R57)
+  12. `cli.main` 子命令体系(health/bench/chaos/config/stats/batch/list/tags/export/replay/lineage, R37-R55)
+  13. `quota.get_quota/set_quota/reload` 三级优先语义(R56)与 `VSQL_QUOTA_CONFIG`/`VSQL_TENANT_QUOTA` 环境变量
+  14. `lineage.parse_depends_on/build_lineage/topological_order/render_lineage` 签名与 mermaid/dot 输出格式(R55); `slowalert.SlowTaskAlerter.check/stats` 与阈值/冷却环境变量(R57); `workerpool.WorkerPool.start/stop/stats` 与 once 语义(R58); `backup.dump_tasks/restore_tasks/verify_backup` JSONL 全列格式与幂等语义(R59); `rotation.rotate_if_needed` rename 链语义(R52)
+  15. 回归断言体系 `regression_check.py`(Bug1-Bug56, 198 断言)——断言文本为机械判定契约
 - 非冻结(内部实现): `_run_isolated`/`_rmtree_force`/`compile_and_run`/`compile_vsql`/`_deps_satisfied`/`_norm_exit_code`/`_paginate_result`/`_check_reload` 等下划线前缀函数
 
 ## 测试
