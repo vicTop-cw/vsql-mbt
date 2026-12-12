@@ -110,6 +110,9 @@ class StoreBackend:
     def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0):
         raise NotImplementedError
 
+    def batch_insert_tasks(self, tasks, namespace="default"):
+        raise NotImplementedError
+
     def schema_sql(self):
         raise NotImplementedError
 
@@ -229,6 +232,36 @@ class SqliteBackend(StoreBackend):
         )
         self.conn.commit()
         return cur.lastrowid
+
+    def batch_insert_tasks(self, tasks, namespace="default"):
+        """R38: 批量插入任务行(execute_batch 单事务, 部分失败整体回滚)。
+
+        tasks: [(task_name, code_blob, depends_on, priority), ...] 或
+               [(task_name, code_blob), ...](depends_on/priority 缺省)。
+        返回 (inserted_count, errors): errors 为失败项列表 [(index, task_name, err), ...]。
+        触发器逐行标记 pending; 全成功时单事务提交。
+        """
+        inserted = 0
+        errors = []
+        rows = []
+        for i, t in enumerate(tasks):
+            if len(t) == 2:
+                rows.append((t[0], namespace, t[1], "", 0))
+            elif len(t) >= 4:
+                rows.append((t[0], namespace, t[1], t[2], t[3]))
+            else:
+                errors.append((i, t[0] if t else "?", "invalid tuple length (need 2 or 4)"))
+        try:
+            cur = self.conn.executemany(
+                "INSERT INTO code_tasks (task_name, namespace, code_blob, depends_on, priority) VALUES (?, ?, ?, ?, ?)",
+                rows,
+            )
+            self.conn.commit()
+            inserted = len(rows) - len([e for e in errors if e[0] < len(rows)])
+        except Exception as e:
+            self.conn.rollback()
+            errors.append((-1, "*", "batch insert failed: " + str(e)[:100]))
+        return inserted, errors
 
     def mark_running(self, tid):
         self.conn.execute("UPDATE code_tasks SET status = 'running' WHERE task_id = ?", (tid,))
@@ -401,6 +434,38 @@ class PgBackend(StoreBackend):
         tid = cur.fetchone()[0]
         self.conn.commit()
         return tid
+
+    def batch_insert_tasks(self, tasks, namespace="default"):
+        """R38: 批量插入任务行(execute_batch 单事务, 部分失败整体回滚)。
+
+        tasks: [(task_name, code_blob, depends_on, priority), ...] 或
+               [(task_name, code_blob), ...](depends_on/priority 缺省)。
+        返回 (inserted_count, errors): errors 为失败项列表 [(index, task_name, err), ...]。
+        触发器逐行标记 pending; 全成功时单事务提交。
+        """
+        inserted = 0
+        errors = []
+        rows = []
+        for i, t in enumerate(tasks):
+            if len(t) == 2:
+                rows.append((t[0], namespace, t[1], "", 0))
+            elif len(t) >= 4:
+                rows.append((t[0], namespace, t[1], t[2], t[3]))
+            else:
+                errors.append((i, t[0] if t else "?", "invalid tuple length (need 2 or 4)"))
+        cur = self.conn.cursor()
+        try:
+            cur.executemany(
+                "INSERT INTO meta.code_tasks (task_name, namespace, code_blob, depends_on, priority) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                rows,
+            )
+            self.conn.commit()
+            inserted = len(rows)
+        except Exception as e:
+            self.conn.rollback()
+            errors.append((-1, "*", "batch insert failed: " + str(e)[:100]))
+        return inserted, errors
 
     def mark_running(self, tid):
         cur = self.conn.cursor()

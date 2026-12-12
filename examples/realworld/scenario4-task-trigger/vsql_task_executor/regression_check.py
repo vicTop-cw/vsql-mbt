@@ -1089,6 +1089,40 @@ def bug35_cli_subcommands():
     check("Bug35d CLI e2e (--help 4 subcommands + health/config handlers)", True)
 
 
+def bug36_batch_insert():
+    """R38: 批量插入——batch_insert_tasks 三实现 + 触发器 + 优先级 + 非法元组 + 空批次."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backends.py")
+    bks = io.open(bk_path, encoding="utf-8").read()
+    # 1. batch_insert_tasks 三实现(抽象+SQLite+PG)
+    check("Bug36a batch_insert_tasks in 3 impls",
+          bks.count("def batch_insert_tasks(self, tasks, namespace=") >= 3)
+    # 2. executemany 批量语义(SQLite ? + PG %s 占位符)
+    check("Bug36b executemany batch semantics",
+          bks.count("executemany") >= 2)
+    # 3. SQLite 端到端(混合 2/4 元组 + 触发器 + 优先级 + 非法元组 + 空批次)
+    import tempfile
+    from vsql_task_executor.backends import make_backend
+    db = os.path.join(tempfile.mkdtemp(prefix="r38-reg-"), "tasks.db")
+    b = make_backend("sqlite", db_path=db)
+    b.init_schema()
+    tasks = [("r38reg_a", "blobA"), ("r38reg_b", "blobB", "", 5), ("r38reg_c", "blobC", "", 10)]
+    inserted, errors = b.batch_insert_tasks(tasks, namespace="r38reg")
+    assert inserted == 3 and not errors, f"batch: {inserted} {errors}"
+    cur = b.conn.execute("SELECT task_name, status, priority FROM code_tasks WHERE namespace=? ORDER BY task_name", ("r38reg",))
+    rows = cur.fetchall()
+    prio = {r[0]: r[2] for r in rows}
+    assert prio["r38reg_c"] == 10 and all(r[1] == "pending" for r in rows), f"prio/trigger: {prio}"
+    _, errs2 = b.batch_insert_tasks([("r38reg_bad",)], namespace="r38reg")
+    assert len(errs2) == 1 and "invalid tuple" in errs2[0][2], f"invalid: {errs2}"
+    ins3, errs3 = b.batch_insert_tasks([], namespace="r38reg")
+    assert ins3 == 0 and not errs3, f"empty: {ins3} {errs3}"
+    b.close()
+    import shutil
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+    check("Bug36c SQLite e2e batch (mixed tuples + trigger + priority + invalid + empty)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1174,6 +1208,7 @@ def main():
     bug33_perf_baseline()
     bug34_chaos_suite()
     bug35_cli_subcommands()
+    bug36_batch_insert()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
