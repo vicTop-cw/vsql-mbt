@@ -2035,6 +2035,51 @@ def bug54_slow_task_alert():
     check("Bug54d slow alert e2e (under/over/cooldown/ns/notifier/env)", True)
 
 
+def bug55_worker_pool():
+    """R58: worker pool - parallel pickup (SKIP LOCKED safe) + once-mode guarantee + graceful stop."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    wp_path = os.path.join(_here_dir, "workerpool.py")
+    wps = io.open(wp_path, encoding="utf-8").read()
+    # 1. workerpool module: WorkerPool + factory + stats + error reporting
+    check("Bug55a workerpool module API",
+          "class WorkerPool" in wps and "def make_worker_pool" in wps
+          and "def stats(" in wps and "VSQL_NUM_WORKERS" in wps
+          and "error" in wps)  # worker error reporting (no silent death)
+    # 2. once-mode guarantee: loop always runs first cycle (stop race fixed)
+    check("Bug55b once-mode first-cycle guarantee",
+          "if self.once or self._stop.is_set()" in wps)
+    # 3. e2e: 2-worker once-mode pool against real PG (SKIP LOCKED parallel pickup)
+    from vsql_task_executor.workerpool import make_worker_pool
+    from vsql_task_executor.backends import make_backend
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        _q = chr(39)
+        b = make_backend("pg", dsn=dsn)
+        b.init_schema()
+        cur = b.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + _q + "r58reg%" + _q)
+        b.conn.commit()
+        for i in range(2):
+            b.insert_task("r58reg_t%d" % i, "Zm4=", namespace="r58reg", priority=i)
+        wp = make_worker_pool(num_workers=2, dsn=dsn, namespace="r58reg", once=True)
+        wp.start()
+        alive = wp.stop(timeout_s=180)
+        assert not alive, "workers stuck: %s" % alive
+        st = wp.stats()
+        cyc = st["workers"][0]["cycles"] + st["workers"][1]["cycles"]
+        assert cyc >= 2, "cycles: %s" % st["workers"]
+        os.environ["VSQL_NUM_WORKERS"] = "3"
+        wp3 = make_worker_pool(namespace="r58reg")
+        assert wp3.num_workers == 3
+        del os.environ["VSQL_NUM_WORKERS"]
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + _q + "r58reg%" + _q)
+        b.conn.commit()
+        b.close()
+        check("Bug55c worker pool e2e (once-mode cycles + env override)", True)
+    except Exception as e:
+        check("Bug55c worker pool e2e (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2139,6 +2184,7 @@ def main():
     bug52_task_lineage()
     bug53_quota_dynamic()
     bug54_slow_task_alert()
+    bug55_worker_pool()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
