@@ -2286,6 +2286,48 @@ def bug63_backend_parity():
         check("Bug59 backend parity (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug64_jsonl_repair():
+    """R64: JSONL scan_and_repair - truncated-tail repair + first-bad-line window + blank-line skip."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    rt_path = os.path.join(_here_dir, "rotation.py")
+    rts = io.open(rt_path, encoding="utf-8").read()
+    # 1. repair primitive present + atomic rewrite
+    check("Bug60a scan_and_repair primitive",
+          "def scan_and_repair" in rts and "os.replace" in rts
+          and "validator" in rts)
+    # 2. e2e: clean/truncated/mid-corrupt/blank/missing/post-repair-append
+    import tempfile, shutil
+    from vsql_task_executor.rotation import scan_and_repair
+    from vsql_task_executor.metrics import MetricsCollector
+    tmpdir = tempfile.mkdtemp(prefix="r64-reg-")
+    p = os.path.join(tmpdir, "data.jsonl")
+    # clean file: no-op
+    with io.open(p, "w", encoding="utf-8") as f:
+        f.write("{\"a\":1}" + chr(10) + "{\"a\":2}" + chr(10))
+    assert scan_and_repair(p) == {"total": 2, "valid": 2, "dropped": 0}
+    # truncated tail: dropped, prefix preserved (atomic rewrite)
+    with io.open(p, "w", encoding="utf-8") as f:
+        f.write("{\"a\":1}" + chr(10) + "{\"a\":2}" + chr(10) + "{\"a\":3")
+    assert scan_and_repair(p) == {"total": 3, "valid": 2, "dropped": 1}
+    assert io.open(p, encoding="utf-8").read() == "{\"a\":1}" + chr(10) + "{\"a\":2}" + chr(10)
+    # mid-file corruption: stops at first bad line (tail-window semantics)
+    with io.open(p, "w", encoding="utf-8") as f:
+        f.write("{\"a\":1}" + chr(10) + "not-json" + chr(10) + "{\"a\":3}" + chr(10))
+    assert scan_and_repair(p) == {"total": 3, "valid": 1, "dropped": 2}
+    # blank line: harmless noise, skipped not dropped
+    with io.open(p, "w", encoding="utf-8") as f:
+        f.write(chr(10) + "{\"a\":1}" + chr(10))
+    assert scan_and_repair(p) == {"total": 2, "valid": 1, "dropped": 0}
+    # missing file: zeros
+    assert scan_and_repair(os.path.join(tmpdir, "nope.jsonl")) == {"total": 0, "valid": 0, "dropped": 0}
+    # post-repair append: metrics consume repaired file
+    mc = MetricsCollector(path=p)
+    mc.emit(1, "t", "done", "none", 0, 10)
+    assert mc.aggregate()["total"] >= 1
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug60b repair e2e (clean/truncated/mid/blank/missing/post-append)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2395,6 +2437,7 @@ def main():
     bug61_jsonl_concurrent_append()
     bug62_quota_factory_cache()
     bug63_backend_parity()
+    bug64_jsonl_repair()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

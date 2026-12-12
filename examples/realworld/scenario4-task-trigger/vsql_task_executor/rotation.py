@@ -43,6 +43,51 @@ def append_line_safe(path, line):
             f.write(line + "\n")
 
 
+def scan_and_repair(path, validator=None):
+    """R64: JSONL 损坏行扫描修复——截断保留干净前缀, 原子重写。
+
+    用途: 进程崩溃/断电可致 JSONL 尾部出现半行(rotation 轮转瞬间/缓冲未刷)，
+    aggregate/tail 等消费端虽容错跳过，但坏行会永久残留并逐轮累积。
+    语义:
+      - 逐行 validator(line)->bool(缺省=JSON 可解析); 首个坏行起全部丢弃
+        (JSONL 追加语义: 坏行之后的行不可信——可能同属崩溃窗口)
+      - 干净前缀原子重写(os.replace 临时文件), 返回统计
+    返回 {"total": N, "valid": M, "dropped": K}(文件不存在返回全 0)。
+    """
+    import json as _json
+    if validator is None:
+        def validator(line):
+            try:
+                _json.loads(line)
+                return True
+            except Exception:
+                return False
+    if not os.path.exists(path):
+        return {"total": 0, "valid": 0, "dropped": 0}
+    with io.open(path, "r", encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    total = len(lines)
+    valid_lines = []
+    dropped = 0
+    broken = False
+    for line in lines:
+        if not line.strip():
+            continue  # 空行=无害噪声, 跳过不计数
+        if not broken and validator(line):
+            valid_lines.append(line)
+        else:
+            if not broken:
+                broken = True  # 首个坏行起全部丢弃(尾部半行语义)
+            dropped += 1
+    if dropped:
+        tmp = path + ".repair"
+        with io.open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            for line in valid_lines:
+                f.write(line + "\n")
+        os.replace(tmp, path)  # 原子替换(不丢干净前缀)
+    return {"total": total, "valid": len(valid_lines), "dropped": dropped}
+
+
 DEFAULT_MAX_BYTES = 10 * 1024 * 1024  # 10MB(典型 JSONL 日志轮转阈值)
 DEFAULT_MAX_BACKUPS = 5               # 保留 5 个备份(5×10MB=50MB 上限)
 
