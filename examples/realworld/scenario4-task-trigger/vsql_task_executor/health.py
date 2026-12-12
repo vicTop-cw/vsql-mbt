@@ -81,8 +81,9 @@ class HealthChecker:
             self._rotate_check()
         except Exception:
             pass  # 轮转失败不阻断写入(与容错同构)
-        with io.open(self.path, "a", encoding="utf-8", newline="\n") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        # R61: 线程安全追加(进程级锁, 防多 worker 并发写丢行/交错)
+        from .rotation import append_line_safe
+        append_line_safe(self.path, json.dumps(record, ensure_ascii=False))
         self.beat_count += 1
         return record
 

@@ -2140,6 +2140,47 @@ def bug56_backup_restore():
         check("Bug56d backup e2e (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug61_jsonl_concurrent_append():
+    """R61: thread-safe JSONL append - race reproduction + append_line_safe fix + 3-writer wiring."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    rt_path = os.path.join(_here_dir, "rotation.py")
+    rts = io.open(rt_path, encoding="utf-8").read()
+    for wname in ("metrics.py", "audit.py", "health.py"):
+        ws = io.open(os.path.join(_here_dir, wname), encoding="utf-8").read()
+        assert "append_line_safe" in ws, wname + " not wired"
+    check("Bug57a 3 writers wired to append_line_safe", True)
+    # 1. rotation module: process-level lock + safe append primitive
+    check("Bug57b append_line_safe primitive + lock",
+          "def append_line_safe" in rts and "_jsonl_lock" in rts
+          and "threading.Lock()" in rts)
+    # 2. e2e: 8 threads x 200 appends - zero loss, zero corruption
+    import tempfile, shutil, threading, json
+    from vsql_task_executor.metrics import MetricsCollector
+    tmpdir = tempfile.mkdtemp(prefix="r61-reg-")
+    mf = os.path.join(tmpdir, "metrics.jsonl")
+    mc = MetricsCollector(path=mf)
+    NT, NL = 8, 200
+    def _r61_worker(tid):
+        for i in range(NL):
+            mc.emit(tid * 1000 + i, "t%d" % tid, "done", "none", 0, i)
+    _r61_threads = [threading.Thread(target=_r61_worker, args=(t,)) for t in range(NT)]
+    for t in _r61_threads:
+        t.start()
+    for t in _r61_threads:
+        t.join()
+    lines = io.open(mf, encoding="utf-8").read().splitlines()
+    bad = 0
+    for l in lines:
+        try:
+            json.loads(l)
+        except json.JSONDecodeError:
+            bad += 1
+    assert len(lines) == NT * NL, "lost lines: %d/%d" % (len(lines), NT * NL)
+    assert bad == 0, "corrupted lines: %d" % bad
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug57c concurrent append e2e (8x200 zero loss/corruption)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2246,6 +2287,7 @@ def main():
     bug54_slow_task_alert()
     bug55_worker_pool()
     bug56_backup_restore()
+    bug61_jsonl_concurrent_append()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

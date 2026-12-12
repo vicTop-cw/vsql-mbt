@@ -22,6 +22,26 @@
 import os
 import io
 import glob
+import threading
+
+# R61: 进程级写入锁——JSONL 追加跨线程互斥(workerpool 多 worker 并发写同一文件
+# 时, 无锁 append 会丢行/行交错: 实测 8 线程×200 行丢 53 行+5 行损坏)
+_jsonl_lock = threading.Lock()
+
+# 追加行长度上限诊断阈值(超过记录 warning 计数, 不阻断)
+MAX_SAFE_LINE = 10 * 1024 * 1024
+
+
+def append_line_safe(path, line):
+    """R61: 线程安全 JSONL 追加(单行写入跨线程互斥, 防丢行/交错)。
+
+    workerpool 多 worker 各建收集器写同一文件路径——O_APPEND 单 write 在
+    Windows/Linux 均不保证跨线程原子(Python 缓冲写入可拆分), 必须进程级锁。
+    """
+    with _jsonl_lock:
+        with io.open(path, "a", encoding="utf-8", newline="\n") as f:
+            f.write(line + "\n")
+
 
 DEFAULT_MAX_BYTES = 10 * 1024 * 1024  # 10MB(典型 JSONL 日志轮转阈值)
 DEFAULT_MAX_BACKUPS = 5               # 保留 5 个备份(5×10MB=50MB 上限)
