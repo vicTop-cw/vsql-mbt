@@ -2482,6 +2482,24 @@ def bug70_soak():
     check("Bug65b soak e2e (2x2 no-duplicate + SOAK_OK)", True)
 
 
+def bug71_lineage_external_dep():
+    """R71: lineage external dependency - topo sort tolerates deps outside the graph."""
+    from vsql_task_executor.lineage import build_lineage, topological_order
+    # 1. external dep only: node still topologically ordered (no exception)
+    tasks = [{"task_id": 1, "task_name": "a", "status": "pending", "depends_on": "9999"}]
+    order = topological_order(build_lineage(tasks))
+    assert order == [1], order
+    check("Bug66a external dep tolerated (order=[1])", True)
+    # 2. mixed in-graph + external deps
+    tasks2 = [
+        {"task_id": 1, "task_name": "a", "status": "pending", "depends_on": "8888"},
+        {"task_id": 2, "task_name": "b", "status": "pending", "depends_on": "1,7777"},
+    ]
+    order2 = topological_order(build_lineage(tasks2))
+    assert order2 == [1, 2], order2
+    check("Bug66b mixed in-graph/external deps (order=[1, 2])", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2597,6 +2615,7 @@ def main():
     bug67_backup_incremental()
     bug68_new_modules_e2e()
     bug70_soak()
+    bug71_lineage_external_dep()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

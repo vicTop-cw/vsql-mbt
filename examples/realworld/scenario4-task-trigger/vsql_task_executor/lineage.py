@@ -96,8 +96,9 @@ def topological_order(lineage):
     detect_cycle(lineage)  # 环检测先行(拓扑排序遇环会死循环)
     dep_map = lineage["dep_map"]
     nodes = lineage["nodes"]
-    # 入度: 被依赖数(每个任务的依赖未满足数)
-    in_degree = {tid: len(dep_map.get(tid, [])) for tid in nodes}
+    # 入度: 被依赖数(仅计图内依赖——外部依赖(任务不在本图)不阻塞拓扑, R71)
+    in_degree = {tid: sum(1 for d in dep_map.get(tid, []) if d in nodes)
+                 for tid in nodes}
     # 反向边: 依赖 → 被依赖列表(依赖完成后减少被依赖入度)
     reverse = {tid: [] for tid in nodes}
     for tid in nodes:
