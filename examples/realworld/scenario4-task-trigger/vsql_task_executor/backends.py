@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS code_tasks (
   depends_on TEXT NOT NULL DEFAULT '',
   priority INT NOT NULL DEFAULT 0,
   timeout_s INTEGER NOT NULL DEFAULT 0,
+  tags TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   finished_at TIMESTAMP,
   UNIQUE(namespace, task_name)
@@ -61,6 +62,7 @@ CREATE TABLE IF NOT EXISTS meta.code_tasks (
   depends_on TEXT NOT NULL DEFAULT '',
   priority INT NOT NULL DEFAULT 0,
   timeout_s INT NOT NULL DEFAULT 0,
+  tags TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   finished_at TIMESTAMP,
   UNIQUE(namespace, task_name)
@@ -109,14 +111,14 @@ class StoreBackend:
     def check_tenant_quota(self, namespace, max_pending=100):
         raise NotImplementedError
 
-    def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0, timeout_s=0):
+    def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0, timeout_s=0, tags=""):
         raise NotImplementedError
 
     def batch_insert_tasks(self, tasks, namespace="default"):
         raise NotImplementedError
 
     def list_tasks(self, namespace="default", status=None, name_like=None,
-                   limit=100, offset=0):
+                   limit=100, offset=0, tag=None):
         raise NotImplementedError
 
     def schema_sql(self):
@@ -152,6 +154,11 @@ class SqliteBackend(StoreBackend):
         try:
             # R41: per-task 超时列(0=用全局缺省; >0=覆盖 build/run 超时)
             self.conn.execute("ALTER TABLE code_tasks ADD COLUMN timeout_s INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            pass
+        try:
+            # R43: tags 标签列(逗号分隔, 空=无标签; 按标签过滤用)
+            self.conn.execute("ALTER TABLE code_tasks ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
         except sqlite3.OperationalError:
             pass
         try:
@@ -233,14 +240,15 @@ class SqliteBackend(StoreBackend):
         )
         return cur2.fetchone()[0] == 0
 
-    def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0, timeout_s=0):
+    def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0, timeout_s=0, tags=""):
         """R25: 插入任务行(namespace 隔离); 触发器标记 pending。
         R26: depends_on 依赖声明(逗号分隔 task_id 串, 空=无依赖)。
         R27: priority 优先级(整数, 越大越先拾; 缺省 0=FIFO)。
-        R41: timeout_s per-task 超时(秒, 0=用全局缺省 build 120s/run 30s)。"""
+        R41: timeout_s per-task 超时(秒, 0=用全局缺省 build 120s/run 30s)。
+        R43: tags 标签(逗号分隔, 空=无标签; 按标签过滤用)。"""
         cur = self.conn.execute(
-            "INSERT INTO code_tasks (task_name, namespace, code_blob, depends_on, priority, timeout_s) VALUES (?, ?, ?, ?, ?, ?)",
-            (task_name, namespace, code_blob, depends_on, priority, timeout_s),
+            "INSERT INTO code_tasks (task_name, namespace, code_blob, depends_on, priority, timeout_s, tags) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (task_name, namespace, code_blob, depends_on, priority, timeout_s, tags),
         )
         self.conn.commit()
         return cur.lastrowid
@@ -279,12 +287,13 @@ class SqliteBackend(StoreBackend):
         return inserted, errors
 
     def list_tasks(self, namespace="default", status=None, name_like=None,
-                   limit=100, offset=0):
-        """R39: 任务查询——namespace/status/name_like 三过滤 + 分页。
+                   limit=100, offset=0, tag=None):
+        """R39: 任务查询——namespace/status/name_like/tag 四过滤 + 分页。
 
         返回 [{task_id, task_name, status, priority, depends_on, retry_count,
-               error_code, created_at, finished_at}, ...](dict 列表, 不含 code_blob 大字段)。
+               error_code, tags, created_at, finished_at}, ...](dict 列表, 不含 code_blob 大字段)。
         status: 精确匹配(None=全部); name_like: 子串匹配(None=不过滤);
+        tag: 标签精确匹配(R43, tags 列逗号分隔含该标签即命中; None=不过滤);
         limit/offset: 分页(缺省 100/0)。
         """
         where = ["namespace = ?"]
@@ -295,14 +304,19 @@ class SqliteBackend(StoreBackend):
         if name_like is not None:
             where.append("task_name LIKE ?")
             params.append("%" + name_like + "%")
+        if tag is not None:
+            # R43: tags 逗号分隔列含该标签(精确匹配单个标签, 防子串误命中:
+            # LIKE '%,tag,%' 需先补首尾逗号——用 (',' || tags || ',') LIKE '%,tag,%')
+            where.append("(',' || tags || ',') LIKE ?")
+            params.append("%," + tag + ",%")
         sql = ("SELECT task_id, task_name, status, priority, depends_on, retry_count, "
-               "error_code, created_at, finished_at FROM code_tasks WHERE " +
+               "error_code, tags, created_at, finished_at FROM code_tasks WHERE " +
                " AND ".join(where) + " ORDER BY task_id LIMIT ? OFFSET ?")
         params.extend([limit, offset])
         cur = self.conn.execute(sql, params)
         rows = cur.fetchall()
         cols = ("task_id", "task_name", "status", "priority", "depends_on",
-                "retry_count", "error_code", "created_at", "finished_at")
+                "retry_count", "error_code", "tags", "created_at", "finished_at")
         return [dict(zip(cols, r)) for r in rows]
 
     def mark_running(self, tid):
@@ -383,6 +397,7 @@ class PgBackend(StoreBackend):
             "ALTER TABLE meta.code_tasks ADD COLUMN depends_on TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE meta.code_tasks ADD COLUMN priority INT NOT NULL DEFAULT 0",
             "ALTER TABLE meta.code_tasks ADD COLUMN timeout_s INT NOT NULL DEFAULT 0",
+            "ALTER TABLE meta.code_tasks ADD COLUMN tags TEXT NOT NULL DEFAULT ''",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_code_tasks_ns_name ON meta.code_tasks(namespace, task_name)",
             "CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_status ON meta.code_tasks(namespace, status)",
             "CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_prio ON meta.code_tasks(namespace, priority, task_id)",
@@ -464,16 +479,17 @@ class PgBackend(StoreBackend):
         )
         return cur.fetchone()[0] == 0
 
-    def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0, timeout_s=0):
+    def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0, timeout_s=0, tags=""):
         """R25: 插入任务行(namespace 隔离); 触发器标记 pending。
         R26: depends_on 依赖声明(逗号分隔 task_id 串, 空=无依赖)。
         R27: priority 优先级(整数, 越大越先拾; 缺省 0=FIFO)。
-        R41: timeout_s per-task 超时(秒, 0=用全局缺省 build 120s/run 30s)。"""
+        R41: timeout_s per-task 超时(秒, 0=用全局缺省 build 120s/run 30s)。
+        R43: tags 标签(逗号分隔, 空=无标签; 按标签过滤用)。"""
         cur = self.conn.cursor()
         cur.execute(
-            "INSERT INTO meta.code_tasks (task_name, namespace, code_blob, depends_on, priority, timeout_s) "
-            "VALUES (%s, %s, %s, %s, %s, %s) RETURNING task_id",
-            (task_name, namespace, code_blob, depends_on, priority, timeout_s),
+            "INSERT INTO meta.code_tasks (task_name, namespace, code_blob, depends_on, priority, timeout_s, tags) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING task_id",
+            (task_name, namespace, code_blob, depends_on, priority, timeout_s, tags),
         )
         tid = cur.fetchone()[0]
         self.conn.commit()
@@ -515,11 +531,12 @@ class PgBackend(StoreBackend):
         return inserted, errors
 
     def list_tasks(self, namespace="default", status=None, name_like=None,
-                   limit=100, offset=0):
-        """R39: 任务查询——namespace/status/name_like 三过滤 + 分页(PG 版)。
+                   limit=100, offset=0, tag=None):
+        """R39: 任务查询——namespace/status/name_like/tag 四过滤 + 分页(PG 版)。
 
         返回 [{task_id, task_name, status, priority, depends_on, retry_count,
-               error_code, created_at, finished_at}, ...](dict 列表, 不含 code_blob 大字段)。
+               error_code, tags, created_at, finished_at}, ...](dict 列表, 不含 code_blob 大字段)。
+        R43: tag 标签精确匹配(tags 逗号分隔含该标签即命中, 首尾补逗号防子串误命中)。
         """
         where = ["namespace = %s"]
         params = [namespace]
@@ -529,15 +546,19 @@ class PgBackend(StoreBackend):
         if name_like is not None:
             where.append("task_name LIKE %s")
             params.append("%" + name_like + "%")
+        if tag is not None:
+            # R43: tags 逗号分隔列含该标签(精确匹配单个标签, 防子串误命中)
+            where.append("(',' || tags || ',') LIKE %s")
+            params.append("%," + tag + ",%")
         sql = ("SELECT task_id, task_name, status, priority, depends_on, retry_count, "
-               "error_code, created_at, finished_at FROM meta.code_tasks WHERE " +
+               "error_code, tags, created_at, finished_at FROM meta.code_tasks WHERE " +
                " AND ".join(where) + " ORDER BY task_id LIMIT %s OFFSET %s")
         params.extend([limit, offset])
         cur = self.conn.cursor()
         cur.execute(sql, params)
         rows = cur.fetchall()
         cols = ("task_id", "task_name", "status", "priority", "depends_on",
-                "retry_count", "error_code", "created_at", "finished_at")
+                "retry_count", "error_code", "tags", "created_at", "finished_at")
         return [dict(zip(cols, r)) for r in rows]
 
     def mark_running(self, tid):

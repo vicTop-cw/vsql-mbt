@@ -1242,7 +1242,7 @@ def bug39_task_timeout():
           and "ADD COLUMN timeout_s INT" in bks)
     # 3. insert_task 含 timeout_s 参数(三实现)
     check("Bug39c insert_task timeout_s param",
-          bks.count("timeout_s=0)") >= 3)
+          bks.count("timeout_s=0") >= 3)
     # 4. executor compile_and_run/compile_vsql 含 timeout_s 覆盖
     check("Bug39d executor timeout override wired",
           "def compile_and_run(proj, target=\"js\", timeout_s=0)" in ess
@@ -1350,6 +1350,55 @@ def bug40_rate_limiter():
     check("Bug40d ratelimit e2e (bucket+window+RLock+timeout+config)", True)
 
 
+def bug41_tags_filter():
+    """R43: 任务标签——tags 列 + insert 参数 + list tag 过滤(逗号边界防子串误命中)."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backends.py")
+    bks = io.open(bk_path, encoding="utf-8").read()
+    # 1. schema 双后端含 tags 列 + 幂等迁移
+    check("Bug41a schema tags column + migration (dual backend)",
+          bks.count("tags TEXT NOT NULL DEFAULT") >= 2
+          and "ADD COLUMN tags TEXT NOT NULL DEFAULT" in bks)
+    # 2. insert_task 含 tags 参数(三实现) + list_tasks 含 tag 过滤(三实现)
+    check("Bug41b insert tags param + list tag filter (3 impls each)",
+          bks.count("timeout_s=0, tags=") >= 3
+          and bks.count("offset=0, tag=None)") >= 3)
+    # 3. 逗号边界防子串误命中(首尾补逗号 LIKE)
+    _guard = "(" + chr(39) + "," + chr(39) + " || tags || " + chr(39) + "," + chr(39) + ") LIKE"
+    check("Bug41c comma-boundary tag match (no substring false-hit)",
+          _guard in bks)
+    # 4. SQLite 端到端(7 场景)
+    import tempfile
+    from vsql_task_executor.backends import make_backend
+    db = os.path.join(tempfile.mkdtemp(prefix="r43-reg-"), "tasks.db")
+    b = make_backend("sqlite", db_path=db)
+    b.init_schema()
+    tid1 = b.insert_task("r43reg_alpha", "blobA", namespace="r43reg", tags="prod,critical")
+    tid2 = b.insert_task("r43reg_beta", "blobB", namespace="r43reg", tags="dev")
+    b.insert_task("r43reg_gamma", "blobC", namespace="r43reg")
+    b.insert_task("r43reg_production", "blobP", namespace="r43reg", tags="production")
+    rows = b.list_tasks(namespace="r43reg", tag="critical")
+    assert len(rows) == 1 and rows[0]["task_name"] == "r43reg_alpha"
+    rows = b.list_tasks(namespace="r43reg", tag="dev")
+    assert len(rows) == 1 and rows[0]["task_name"] == "r43reg_beta"
+    rows = b.list_tasks(namespace="r43reg", tag="prod")
+    names = [r["task_name"] for r in rows]
+    assert "r43reg_alpha" in names and "r43reg_production" not in names
+    rows = b.list_tasks(namespace="r43reg")
+    assert "tags" in rows[0]
+    tag_map = {r["task_name"]: r["tags"] for r in rows}
+    assert tag_map["r43reg_alpha"] == "prod,critical"
+    b.write_back(tid2, "done", "x", "none", 0, 10)
+    rows = b.list_tasks(namespace="r43reg", status="done", tag="dev")
+    assert len(rows) == 1 and rows[0]["task_name"] == "r43reg_beta"
+    rows = b.list_tasks(namespace="r43reg", tag="anything")
+    assert all(r["task_name"] != "r43reg_gamma" for r in rows)
+    b.close()
+    import shutil
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+    check("Bug41d SQLite e2e tags (insert/exact/boundary/column/combo/empty)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1440,6 +1489,7 @@ def main():
     bug38_dist_lock()
     bug39_task_timeout()
     bug40_rate_limiter()
+    bug41_tags_filter()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
