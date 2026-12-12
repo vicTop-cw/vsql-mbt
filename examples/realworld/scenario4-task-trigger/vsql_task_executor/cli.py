@@ -263,6 +263,55 @@ def _cmd_replay(args):
     return 0
 
 
+def _cmd_lineage(args):
+    """R55 lineage 子命令: 任务血缘可视化(depends_on 链 → mermaid/dot)。
+
+    --fmt: mermaid(缺省) | dot; --output: 输出文件(缺省 stdout)。
+    环检测: depends_on 成环抛 LineageError(死锁风险, 报错不渲染)。
+    """
+    from .backends import make_backend
+    from .lineage import render_lineage, LineageError
+    import os as _os
+    dsn = args.dsn or _os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        b = make_backend("pg", dsn=dsn)
+        rows = b.list_tasks(namespace=args.namespace, limit=1000)
+        b.close()
+    except Exception as e:
+        print(f"[lineage] DB unreachable: {str(e)[:80]}")
+        return 1
+    if not rows:
+        print(f"[lineage] no tasks in namespace={args.namespace}")
+        return 0
+    # list_tasks 不含 depends_on 列——直接 SQL 补查(血缘需要依赖信息)
+    try:
+        b2 = make_backend("pg", dsn=dsn)
+        cur = b2.conn.cursor()
+        cur.execute(
+            "SELECT task_id, task_name, status, depends_on FROM meta.code_tasks "
+            "WHERE namespace = %s ORDER BY task_id",
+            (args.namespace,),
+        )
+        tasks = [{"task_id": r[0], "task_name": r[1], "status": r[2], "depends_on": r[3] or ""}
+                 for r in cur.fetchall()]
+        b2.close()
+    except Exception as e:
+        print(f"[lineage] query failed: {str(e)[:80]}")
+        return 1
+    try:
+        output = render_lineage(tasks, fmt=args.fmt)
+    except LineageError as e:
+        print(f"[lineage] {e}")
+        return 1
+    if args.output:
+        with open(args.output, "w", encoding="utf-8", newline="\n") as f:
+            f.write(output + "\n")
+        print(f"[lineage] {len(tasks)} task(s) → {args.output} (fmt={args.fmt}, namespace={args.namespace})")
+    else:
+        print(output)
+    return 0
+
+
 def _cmd_stats(args):
     """R50 stats 子命令: 任务状态分布统计(DB 聚合 + 模块 stats 汇总)。
 
@@ -407,6 +456,13 @@ def main(argv=None):
     p_replay.add_argument("--keep-retry", action="store_true", help="preserve retry_count (default: reset to 0)")
     p_replay.add_argument("--dsn", default=None, help="PG DSN")
     p_replay.set_defaults(func=_cmd_replay)
+    # R55: lineage 子命令(任务血缘可视化 depends_on 链 → mermaid/dot)
+    p_lineage = sub.add_parser("lineage", help="task lineage visualization (depends_on → mermaid/dot)")
+    p_lineage.add_argument("--namespace", default="default", help="target namespace")
+    p_lineage.add_argument("--fmt", default="mermaid", choices=["mermaid", "dot"], help="output format")
+    p_lineage.add_argument("--output", default=None, help="output file (default: stdout)")
+    p_lineage.add_argument("--dsn", default=None, help="PG DSN")
+    p_lineage.set_defaults(func=_cmd_lineage)
 
     # 执行模式参数(无子命令时生效, 向后兼容)
     mode = ap.add_mutually_exclusive_group()

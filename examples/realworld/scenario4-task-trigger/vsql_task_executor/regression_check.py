@@ -1867,6 +1867,70 @@ def bug51_dead_letter_replay():
     check("Bug51e SQLite replay e2e (all/single/terminal-guard)", True)
 
 
+def bug52_task_lineage():
+    """R55: task lineage — depends_on parse + topo sort + cycle detect + mermaid/dot + CLI."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    ln_path = os.path.join(_here_dir, "lineage.py")
+    cp_path = os.path.join(_here_dir, "cli.py")
+    lns = io.open(ln_path, encoding="utf-8").read()
+    cps = io.open(cp_path, encoding="utf-8").read()
+    # 1. lineage module: parse/build/topo/cycle/mermaid/dot/render
+    check("Bug52a lineage module full API",
+          "def parse_depends_on" in lns and "def build_lineage" in lns
+          and "def topological_order" in lns and "def detect_cycle" in lns
+          and "def to_mermaid" in lns and "def to_dot" in lns and "def render_lineage" in lns)
+    # 2. CLI lineage handler + registration
+    check("Bug52b CLI lineage handler + registration",
+          "def _cmd_lineage" in cps and 'sub.add_parser("lineage"' in cps)
+    # 3. e2e: parse/build/topo/cycle/mermaid/dot/diamond
+    from vsql_task_executor.lineage import (parse_depends_on, build_lineage,
+        detect_cycle, topological_order, to_mermaid, to_dot, render_lineage, LineageError)
+    # parse_depends_on
+    assert parse_depends_on("1,2,3") == [1, 2, 3]
+    assert parse_depends_on("") == []
+    assert parse_depends_on("1,abc,3") == [1, 3]  # invalid skip
+    # build_lineage 3-task chain
+    tasks = [
+        {"task_id": 1, "task_name": "a", "status": "done", "depends_on": ""},
+        {"task_id": 2, "task_name": "b", "status": "pending", "depends_on": "1"},
+        {"task_id": 3, "task_name": "c", "status": "pending", "depends_on": "2"},
+    ]
+    lin = build_lineage(tasks)
+    assert len(lin["nodes"]) == 3 and lin["roots"] == [1] and lin["leaves"] == [3]
+    # topological_order
+    order = topological_order(lin)
+    assert order == [1, 2, 3], "topo: %s" % order
+    # mermaid + dot
+    mm = to_mermaid(lin)
+    assert "graph LR" in mm and "t1 --> t2" in mm
+    dt = to_dot(lin)
+    assert "digraph lineage" in dt and "rankdir=LR" in dt
+    # cycle detect
+    cyclic = [
+        {"task_id": 1, "task_name": "a", "status": "pending", "depends_on": "2"},
+        {"task_id": 2, "task_name": "b", "status": "pending", "depends_on": "1"},
+    ]
+    try:
+        detect_cycle(build_lineage(cyclic))
+        assert False, "cycle should raise"
+    except LineageError:
+        pass
+    # diamond (A->B, A->C, B->D, C->D)
+    diamond = [
+        {"task_id": 1, "task_name": "A", "status": "done", "depends_on": ""},
+        {"task_id": 2, "task_name": "B", "status": "pending", "depends_on": "1"},
+        {"task_id": 3, "task_name": "C", "status": "pending", "depends_on": "1"},
+        {"task_id": 4, "task_name": "D", "status": "pending", "depends_on": "2,3"},
+    ]
+    lin_d = build_lineage(diamond)
+    order_d = topological_order(lin_d)
+    assert order_d[0] == 1 and order_d[-1] == 4
+    # render_lineage one-call
+    assert "graph LR" in render_lineage(tasks, "mermaid")
+    assert "digraph" in render_lineage(tasks, "dot")
+    check("Bug52c lineage e2e (parse/build/topo/mermaid/dot/cycle/diamond/render)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1968,6 +2032,7 @@ def main():
     bug49_jsonl_rotation()
     bug50_metrics_cardinality()
     bug51_dead_letter_replay()
+    bug52_task_lineage()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
