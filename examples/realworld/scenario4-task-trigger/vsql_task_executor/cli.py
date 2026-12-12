@@ -112,7 +112,7 @@ def _cmd_batch(args):
             tasks.append((name, blob, rec.get("depends_on", ""), rec.get("priority", 0),
                           rec.get("timeout_s", 0)))
     if not tasks:
-        print(f"[batch] no valid tasks in {args.file}")
+        print(f"[batch] no valid tasks in {args.file}", file=sys.stderr)
         for e in errors:
             print(f"  line {e[0]} ({e[1]}): {e[2]}")
         return 1
@@ -219,7 +219,7 @@ def _cmd_export(args):
         rows = cur.fetchall()
         b.close()
     except Exception as e:
-        print(f"[export] DB unreachable: {str(e)[:80]}")
+        print(f"[export] DB unreachable: {str(e)[:80]}", file=sys.stderr)
         return 1
 
     # 写 JSONL(每行一任务, 与 batch 导入格式对称)
@@ -255,7 +255,7 @@ def _cmd_replay(args):
                           reset_retry=not args.keep_retry)
         b.close()
     except Exception as e:
-        print(f"[replay] DB unreachable: {str(e)[:80]}")
+        print(f"[replay] DB unreachable: {str(e)[:80]}", file=sys.stderr)
         return 1
     scope = f"task {args.task_id}" if args.task_id else "all dead"
     retry_note = "retry preserved" if args.keep_retry else "retry reset to 0"
@@ -278,10 +278,10 @@ def _cmd_lineage(args):
         rows = b.list_tasks(namespace=args.namespace, limit=1000)
         b.close()
     except Exception as e:
-        print(f"[lineage] DB unreachable: {str(e)[:80]}")
+        print(f"[lineage] DB unreachable: {str(e)[:80]}", file=sys.stderr)
         return 1
     if not rows:
-        print(f"[lineage] no tasks in namespace={args.namespace}")
+        print(f"[lineage] no tasks in namespace={args.namespace}", file=sys.stderr)
         return 0
     # list_tasks 不含 depends_on 列——直接 SQL 补查(血缘需要依赖信息)
     try:
@@ -296,7 +296,7 @@ def _cmd_lineage(args):
                  for r in cur.fetchall()]
         b2.close()
     except Exception as e:
-        print(f"[lineage] query failed: {str(e)[:80]}")
+        print(f"[lineage] query failed: {str(e)[:80]}", file=sys.stderr)
         return 1
     try:
         output = render_lineage(tasks, fmt=args.fmt)
@@ -354,7 +354,7 @@ def _cmd_stats(args):
         durations = [r[0] for r in cur.fetchall()]
         b.close()
     except Exception as e:
-        print(f"[stats] DB unreachable: {str(e)[:80]}")
+        print(f"[stats] DB unreachable: {str(e)[:80]}", file=sys.stderr)
         status_map = {}
         ec_map = {}
         durations = []

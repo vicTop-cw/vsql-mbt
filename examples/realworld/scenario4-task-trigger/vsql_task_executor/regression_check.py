@@ -2328,6 +2328,31 @@ def bug64_jsonl_repair():
     check("Bug60b repair e2e (clean/truncated/mid/blank/missing/post-append)", True)
 
 
+def bug65_cli_stderr():
+    """R65: CLI stderr consistency - error output to stderr (not stdout) + nonzero rc on unreachable DB."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    cp_path = os.path.join(_here_dir, "cli.py")
+    cps = io.open(cp_path, encoding="utf-8").read()
+    # 1. error prints routed to stderr (file=sys.stderr) in handlers
+    check("Bug61a error prints use stderr",
+          cps.count("file=sys.stderr") >= 7)
+    # 2. e2e: export/replay/lineage with unreachable DSN -> rc=1 + stderr message + clean stdout
+    import subprocess, sys as _sys, shutil
+    _env = dict(os.environ)
+    _parent = os.path.dirname(_here_dir)
+    _env["PYTHONPATH"] = _parent + os.pathsep + _env.get("PYTHONPATH", "")
+    _env["PG_DSN"] = "host=127.0.0.1 port=59999 dbname=nope user=x password=y"
+    for cmd in ("export", "replay", "lineage"):
+        args = [_sys.executable, "-m", "vsql_task_executor.cli", cmd,
+                "--namespace", "r65reg", "--dsn", _env["PG_DSN"]]
+        r = subprocess.run(args, capture_output=True, text=True, timeout=60,
+                          cwd=_here_dir, env=_env)
+        assert r.returncode == 1, cmd + " rc=" + str(r.returncode)
+        assert "DB unreachable" in r.stderr, cmd + " stderr missing"
+        assert "DB unreachable" not in r.stdout, cmd + " error leaked to stdout"
+    check("Bug61b CLI stderr e2e (export/replay/lineage rc=1 + stderr only)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2438,6 +2463,7 @@ def main():
     bug62_quota_factory_cache()
     bug63_backend_parity()
     bug64_jsonl_repair()
+    bug65_cli_stderr()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
