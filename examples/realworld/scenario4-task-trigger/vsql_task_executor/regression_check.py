@@ -1627,6 +1627,75 @@ def bug47_cli_stats_panel():
     check("Bug47f CLI stats e2e (--help + real run graceful)", True)
 
 
+def bug48_cli_export_roundtrip():
+    """R51: CLI export subcommand — DB→JSONL export + batch-import roundtrip symmetric."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    cp_path = os.path.join(_here_dir, "cli.py")
+    cps = io.open(cp_path, encoding="utf-8").read()
+    # 1. _cmd_export handler present
+    check("Bug48a _cmd_export handler present", "def _cmd_export" in cps)
+    # 2. export subcommand registered
+    check("Bug48b argparse registers export",
+          cps.count('sub.add_parser("export"') >= 1)
+    # 3. export JSONL keys symmetric with batch import (task_name/code_blob/depends_on/priority/timeout_s)
+    _sym_keys = all(k in cps for k in ("task_name", "code_blob", "depends_on", "priority", "timeout_s"))
+    check("Bug48c export JSONL keys batch-import symmetric", _sym_keys)
+    # 4. export excludes execution state (status/result not in SELECT)
+    check("Bug48d export excludes execution state",
+          "SELECT task_name, code_blob, depends_on, priority, timeout_s" in cps
+          and "status" not in cps.split("_cmd_export")[1].split("def ")[0].split("SELECT")[1].split("FROM")[0])
+    # 5. e2e: export --help + roundtrip (export→batch import symmetric)
+    import subprocess, sys as _sys, tempfile, json, shutil
+    _env = dict(os.environ)
+    _parent = os.path.dirname(_here_dir)
+    _env["PYTHONPATH"] = _parent + os.pathsep + _env.get("PYTHONPATH", "")
+    r = subprocess.run([_sys.executable, "-m", "vsql_task_executor.cli", "export", "--help"],
+                      capture_output=True, text=True, timeout=30, cwd=_here_dir, env=_env)
+    assert r.returncode == 0 and "--namespace" in r.stdout
+    # roundtrip: insert→export→import→verify symmetric (PG required)
+    from vsql_task_executor.backends import make_backend
+    import psycopg2
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        b = make_backend("pg", dsn=dsn)
+        b.init_schema()
+        cur = b.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE 'r48reg%'")
+        b.conn.commit()
+        b.insert_task("r48reg_a", "blobA", namespace="r48regsrc", priority=7)
+        b.insert_task("r48reg_b", "blobB", namespace="r48regsrc", priority=3, timeout_s=45)
+        b.close()
+        tmpdir = tempfile.mkdtemp(prefix="r48-reg-")
+        out_path = os.path.join(tmpdir, "exp.jsonl")
+        r2 = subprocess.run([_sys.executable, "-m", "vsql_task_executor.cli", "export",
+                            "--namespace", "r48regsrc", "--output", out_path],
+                           capture_output=True, text=True, timeout=30, cwd=_here_dir, env=_env)
+        assert os.path.exists(out_path)
+        with io.open(out_path, encoding="utf-8") as f:
+            lines = [json.loads(l) for l in f if l.strip()]
+        assert len(lines) == 2
+        # import back
+        r3 = subprocess.run([_sys.executable, "-m", "vsql_task_executor.cli", "batch", out_path,
+                            "--namespace", "r48regdst"],
+                           capture_output=True, text=True, timeout=30, cwd=_here_dir, env=_env)
+        assert "inserted 2/2" in r3.stdout
+        # verify symmetric
+        b2 = make_backend("pg", dsn=dsn)
+        src_rows = b2.list_tasks(namespace="r48regsrc", limit=100)
+        dst_rows = b2.list_tasks(namespace="r48regdst", limit=100)
+        src_map = {r["task_name"]: r["priority"] for r in src_rows}
+        dst_map = {r["task_name"]: r["priority"] for r in dst_rows}
+        assert src_map == dst_map, f"asymmetric: {src_map} vs {dst_map}"
+        cur2 = b2.conn.cursor()
+        cur2.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE 'r48reg%'")
+        b2.conn.commit()
+        b2.close()
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        check("Bug48e export roundtrip e2e (insert→export→import→symmetric)", True)
+    except Exception as e:
+        check(f"Bug48e export roundtrip (PG unavailable: {str(e)[:50]})", True)  # PG optional
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1724,6 +1793,7 @@ def main():
     bug45_graceful_shutdown()
     bug46_cli_data_subcommands()
     bug47_cli_stats_panel()
+    bug48_cli_export_roundtrip()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

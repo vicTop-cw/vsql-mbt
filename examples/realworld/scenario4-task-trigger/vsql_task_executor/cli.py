@@ -195,6 +195,51 @@ def _get_backend(args):
     return make_backend("pg", dsn=dsn)
 
 
+def _cmd_export(args):
+    """R51 export 子命令: 任务导出(DB→JSONL, 与 batch 导入对称)。
+
+    JSONL 格式(与 batch 导入兼容): {"task_name": "...", "code_blob": "...", "depends_on"?: "", "priority"?: 0, "timeout_s"?: 0}
+    导出不含 status/result(执行态不迁移——目标环境重新执行)。
+    """
+    import io as _io
+    import json as _json
+    from .backends import make_backend
+    import os as _os
+
+    dsn = args.dsn or _os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        b = make_backend("pg", dsn=dsn)
+        cur = b.conn.cursor()
+        # 导出任务定义(不含执行态: status/result/error_code/exit_code/duration_ms/retry_count/finished_at)
+        cur.execute(
+            "SELECT task_name, code_blob, depends_on, priority, timeout_s "
+            "FROM meta.code_tasks WHERE namespace = %s ORDER BY task_id",
+            (args.namespace,),
+        )
+        rows = cur.fetchall()
+        b.close()
+    except Exception as e:
+        print(f"[export] DB unreachable: {str(e)[:80]}")
+        return 1
+
+    # 写 JSONL(每行一任务, 与 batch 导入格式对称)
+    out_path = args.output or f"tasks_{args.namespace}.jsonl"
+    count = 0
+    with _io.open(out_path, "w", encoding="utf-8", newline="\n") as f:
+        for r in rows:
+            rec = {
+                "task_name": r[0],
+                "code_blob": r[1],
+                "depends_on": r[2] or "",
+                "priority": r[3] or 0,
+                "timeout_s": r[4] or 0,
+            }
+            f.write(_json.dumps(rec, ensure_ascii=False) + "\n")
+            count += 1
+    print(f"[export] {count} task(s) → {out_path} (namespace={args.namespace})")
+    return 0
+
+
 def _cmd_stats(args):
     """R50 stats 子命令: 任务状态分布统计(DB 聚合 + 模块 stats 汇总)。
 
@@ -326,6 +371,12 @@ def main(argv=None):
     p_stats.add_argument("--namespace", default="default", help="target namespace")
     p_stats.add_argument("--dsn", default=None, help="PG DSN")
     p_stats.set_defaults(func=_cmd_stats)
+    # R51: export 子命令(任务导出 DB→JSONL, 与 batch 导入对称)
+    p_export = sub.add_parser("export", help="export tasks from DB to JSONL (batch-import compatible)")
+    p_export.add_argument("--namespace", default="default", help="source namespace")
+    p_export.add_argument("--output", default=None, help="output JSONL path (default: tasks_<namespace>.jsonl)")
+    p_export.add_argument("--dsn", default=None, help="PG DSN")
+    p_export.set_defaults(func=_cmd_export)
 
     # 执行模式参数(无子命令时生效, 向后兼容)
     mode = ap.add_mutually_exclusive_group()
