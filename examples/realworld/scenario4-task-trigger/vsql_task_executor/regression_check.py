@@ -2463,6 +2463,25 @@ def bug68_new_modules_e2e():
     check("Bug64b six-module integration flow (quota/workerpool/slowalert/lineage/backup/notifier)", True)
 
 
+def bug70_soak():
+    """R70: soak parallel pickup - workerpool throughput + SKIP LOCKED no-duplicate semantics."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    sk_path = os.path.join(_here_dir, "soak.py")
+    check("Bug65a soak module present", os.path.exists(sk_path))
+    # 1. e2e: small soak run (2 workers x 2 tasks) - no duplicate picks, SOAK_OK
+    import subprocess, sys as _sys
+    _env = dict(os.environ)
+    _parent = os.path.dirname(_here_dir)
+    _env["PYTHONPATH"] = _parent + os.pathsep + _env.get("PYTHONPATH", "")
+    r = subprocess.run([_sys.executable, "-m", "vsql_task_executor.soak",
+                        "--workers", "2", "--tasks", "2", "--namespace", "r70reg"],
+                       capture_output=True, text=True, timeout=280, cwd=_here_dir, env=_env)
+    out = r.stdout + r.stderr
+    assert "SOAK_OK" in out, "soak failed: " + out[-200:]
+    assert "duplicate_picks=0" in out, "SKIP LOCKED violated: " + out[-200:]
+    check("Bug65b soak e2e (2x2 no-duplicate + SOAK_OK)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2577,6 +2596,7 @@ def main():
     bug66_lineage_perf()
     bug67_backup_incremental()
     bug68_new_modules_e2e()
+    bug70_soak()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
