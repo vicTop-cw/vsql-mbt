@@ -1494,6 +1494,47 @@ def bug43_metrics_window():
     check("Bug43d metrics window e2e (full+window+narrow+mixed+corrupt)", True)
 
 
+def bug44_config_hot_reload():
+    """R46: config hot-reload — mtime detect + lazy reload + explicit reload + env dynamic (cache bug fix)."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    cf_path = os.path.join(_here_dir, "config.py")
+    cfs = io.open(cf_path, encoding="utf-8").read()
+    # 1. mtime tracking + _check_reload + reload methods
+    check("Bug44a hot-reload methods (mtime + check + reload)",
+          "_current_mtime" in cfs and "_check_reload" in cfs and "def reload" in cfs)
+    # 2. env not cached (R46 fix: dynamic source, check before cache)
+    _env_first = cfs.index("ENV_MAP.get(key)") < cfs.index("if key in self._cache")
+    check("Bug44b env checked before cache (dynamic source fix)", _env_first)
+    # 3. e2e: initial + lazy reload + explicit reload + env dynamic + fallback
+    import tempfile, time as _t, shutil
+    from vsql_task_executor.config import make_config
+    tmpdir = tempfile.mkdtemp(prefix="r46-reg-")
+    toml_path = os.path.join(tmpdir, "vsql.toml")
+    with io.open(toml_path, "w", encoding="utf-8") as f:
+        f.write("tenant_quota = 100" + chr(10))
+    cfg = make_config(config_path=toml_path)
+    assert cfg.get("tenant_quota") == 100
+    _t.sleep(0.05)
+    with io.open(toml_path, "w", encoding="utf-8") as f:
+        f.write("tenant_quota = 200" + chr(10))
+    assert cfg.get("tenant_quota") == 200  # lazy reload after file change
+    with io.open(toml_path, "w", encoding="utf-8") as f:
+        f.write("tenant_quota = 300" + chr(10))
+    snap = cfg.reload()  # explicit reload
+    assert snap["tenant_quota"] == 300
+    # env dynamic (R46 fix: set env after cache → immediate effect)
+    cfg.get("tenant_quota")  # cache TOML 300
+    os.environ["VSQL_TENANT_QUOTA"] = "999"
+    assert cfg.get("tenant_quota") == "999"  # env wins immediately (not cached)
+    del os.environ["VSQL_TENANT_QUOTA"]
+    assert cfg.get("tenant_quota") == 300  # fallback to TOML after env removed
+    # file deleted → default fallback
+    os.unlink(toml_path)
+    assert cfg.get("tenant_quota") == 100  # DEFAULTS fallback
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug44c config hot-reload e2e (initial+lazy+reload+env-dynamic+fallback)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1587,6 +1628,7 @@ def main():
     bug41_tags_filter()
     bug42_dead_letter_queue()
     bug43_metrics_window()
+    bug44_config_hot_reload()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

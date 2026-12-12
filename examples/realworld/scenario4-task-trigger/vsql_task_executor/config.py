@@ -97,6 +97,39 @@ class Config:
         self.config_path = config_path or os.environ.get(CONFIG_FILE_ENV, DEFAULT_CONFIG_FILE)
         self._toml_data = self._load_toml()
         self._cache = {}
+        # R46: mtime 追踪(热重载检测——文件变更自动失效缓存)
+        self._toml_mtime = self._current_mtime()
+
+    def _current_mtime(self):
+        """当前配置文件 mtime(不存在/不可读 → 0)。"""
+        try:
+            return os.path.getmtime(self.config_path)
+        except OSError:
+            return 0
+
+    def _check_reload(self):
+        """R46: mtime 变更检测——文件 mtime 变化时自动 reload(清缓存+重读 TOML)。
+
+        返回 True=发生了重载(调用方可据此打日志); False=无变化。
+        get()/get_int() 入口自动调用(惰性热重载, 无需显式 reload)。
+        """
+        cur_mtime = self._current_mtime()
+        if cur_mtime != self._toml_mtime:
+            self._toml_mtime = cur_mtime
+            self._toml_data = self._load_toml()
+            self._cache.clear()  # 缓存全失效(下次 get 重读三级优先)
+            return True
+        return False
+
+    def reload(self):
+        """R46: 显式热重载(强制清缓存+重读 TOML; SIGHUP 处理器/管理命令调用)。
+
+        返回重载后的配置快照(脱敏, 便于审计确认生效值)。
+        """
+        self._toml_mtime = self._current_mtime()
+        self._toml_data = self._load_toml()
+        self._cache.clear()
+        return self.snapshot()
 
     def _load_toml(self):
         """加载 TOML 配置文件(不存在/解析失败 → 空 dict 静默降级)。"""
@@ -128,15 +161,19 @@ class Config:
 
         类型保持: 环境变量一律 str(调用方自行 int() 转换, 与现有散落点一致);
         配置文件保 TOML 原生类型(int/str/bool)。
+        R46: 入口惰性热重载(mtime 变更自动失效缓存, 无需显式 reload)。
+        R46 修复: 环境变量不缓存(动态源——os.environ 运行时可变, 缓存会导致
+        后设置的环境变量被旧缓存遮蔽; 每次先查环境变量再查缓存)。
         """
-        if key in self._cache:
-            return self._cache[key]
-        # 1. 环境变量(最高优先, str 类型保持)
+        # R46: 惰性热重载检测(mtime 变更 → 清缓存, 下面重走三级优先)
+        self._check_reload()
+        # 1. 环境变量(最高优先, R46 修复: 不缓存——动态源每次现查)
         env_name = ENV_MAP.get(key)
         if env_name and env_name in os.environ:
-            val = os.environ[env_name]
-            self._cache[key] = val
-            return val
+            return os.environ[env_name]
+        # 缓存命中(TOML/默认值层——静态源, 可缓存)
+        if key in self._cache:
+            return self._cache[key]
         # 2. 配置文件(TOML 原生类型)
         toml_val = self._from_toml(key)
         if toml_val is not None:
