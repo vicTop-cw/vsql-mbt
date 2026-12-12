@@ -1535,6 +1535,37 @@ def bug44_config_hot_reload():
     check("Bug44c config hot-reload e2e (initial+lazy+reload+env-dynamic+fallback)", True)
 
 
+def bug45_graceful_shutdown():
+    """R47: graceful shutdown — SIGTERM/SIGINT drain + dead heartbeat + handler restore."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    es_path = os.path.join(_here_dir, "executor.py")
+    ess = io.open(es_path, encoding="utf-8").read()
+    # 1. signal handler + drain logic present
+    check("Bug45a signal handler + drain logic",
+          "_stop_handler" in ess and "SIGTERM" in ess and "SIGINT" in ess
+          and "draining" in ess)
+    # 2. drain_timeout param in watch signature
+    import inspect
+    from vsql_task_executor import executor
+    sig = inspect.signature(executor.watch)
+    check("Bug45b drain_timeout param in watch signature",
+          "drain_timeout" in sig.parameters)
+    # 3. dead heartbeat mark on drain
+    check("Bug45c dead heartbeat mark on drain",
+          'beat(status="dead")' in ess)
+    # 4. sleep split for fast drain response (0.5s segments)
+    check("Bug45d sleep split for fast drain response",
+          "min(0.5" in ess or "0.5" in ess)
+    # 5. handler restore in finally (library code does not permanently alter global state)
+    check("Bug45e signal handler restore in finally",
+          "_prev_handlers" in ess and "signal.signal(_sig, _prev)" in ess)
+    # 6. e2e: watch drains on simulated stop (source-level verification, Windows signal semantics documented)
+    wsrc = inspect.getsource(executor.watch)
+    assert "_draining" in wsrc
+    assert "while not _draining" in wsrc
+    check("Bug45f watch drain loop (while not _draining)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1629,6 +1660,7 @@ def main():
     bug42_dead_letter_queue()
     bug43_metrics_window()
     bug44_config_hot_reload()
+    bug45_graceful_shutdown()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

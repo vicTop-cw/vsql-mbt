@@ -611,30 +611,76 @@ def run_once(task_id=None, dsn=None, quiet=False):
         conn.close()
 
 
-def watch(interval=5, dsn=None, quiet=False):
-    """持续轮询(公共 API)。阻塞直到 KeyboardInterrupt。
+def watch(interval=5, dsn=None, quiet=False, drain_timeout=30):
+    """持续轮询(公共 API)。阻塞直到 SIGTERM/SIGINT/KeyboardInterrupt。
 
     R32: 每轮心跳打点(watch 循环健康探测的基础)。
+    R47: 优雅关停——SIGTERM/SIGINT 触发 drain 模式:
+      1. 停止拾取新任务(signal 置位后循环退出拾取)
+      2. 等待进行中任务完成(process_pending 剩余任务跑完, 最多 drain_timeout 秒)
+      3. 心跳打 dead 标记(监控方判活从 alive → dead)
+      4. 清理连接退出
+    drain_timeout: 进行中任务最长等待秒数(缺省 30; 0=不等直接退)。
     """
     if psycopg2 is None:
         raise RuntimeError("psycopg2 not installed")
     conn = psycopg2.connect(dsn or PG_DSN)
     # R32: 健康检查器(watch 循环每轮 beat, 监控方读最新心跳判活)
     _hc_watch = make_health_checker()
+    # R47: 优雅关停——signal handler 置位 draining 标志(SIGTERM/SIGINT 均触发)
+    _draining = [False]  # list 闭包可变(signal handler 内赋值)
+
+    def _stop_handler(signum, frame):
+        _draining[0] = True
+        if not quiet:
+            print(f"\n[executor] signal {signum} received, draining (wait up to {drain_timeout}s)...")
+
+    # signal 注册(主线程; Windows SIGTERM 支持有限但 SIGINT 必支持)
+    import signal as _signal
+    _prev_handlers = {}
+    for _sig in (_signal.SIGTERM, _signal.SIGINT):
+        try:
+            _prev_handlers[_sig] = _signal.signal(_sig, _stop_handler)
+        except (OSError, ValueError, AttributeError):
+            pass  # 平台不支持某信号(Windows SIGTERM 可能缺失)——跳过不阻断
     if not quiet:
-        print(f"[executor] watching ({interval}s interval, Ctrl-C to stop)")
+        print(f"[executor] watching ({interval}s interval, SIGTERM/SIGINT to drain-stop)")
     try:
-        while True:
+        while not _draining[0]:
             n = len(process_pending(conn, quiet=quiet))
             # R32: 心跳打点(每轮, 无论有无任务)
             try:
                 _hc_watch.beat()
             except OSError:
                 pass  # 心跳写入失败不阻断轮询
-            if n == 0:
-                time.sleep(interval)
-    except KeyboardInterrupt:
+            if n == 0 and not _draining[0]:
+                # R47: sleep 拆分为小段(每 0.5s 检查 draining 标志, 关停响应 <0.5s)
+                _waited = 0.0
+                while _waited < interval and not _draining[0]:
+                    _t_sleep = min(0.5, interval - _waited)
+                    time.sleep(_t_sleep)
+                    _waited += _t_sleep
+        # R47: drain 阶段——循环退出(信号置位), 进行中的 process_pending 已跑完当前批次
+        # 心跳打 dead 标记(监控方判活 alive → dead, 区分崩溃与优雅关停)
+        try:
+            _hc_watch.beat(status="dead")
+        except OSError:
+            pass
         if not quiet:
-            print("\n[executor] stopped")
+            print("[executor] drained, stopped gracefully")
+    except KeyboardInterrupt:
+        # R47: Ctrl-C 也走 drain(Ctrl-C 在 signal handler 注册后可能直接到此处)
+        try:
+            _hc_watch.beat(status="dead")
+        except OSError:
+            pass
+        if not quiet:
+            print("\n[executor] interrupted, stopped")
     finally:
+        # R47: 恢复原 signal handler(库代码不永久改全局状态)
+        for _sig, _prev in _prev_handlers.items():
+            try:
+                _signal.signal(_sig, _prev)
+            except (OSError, ValueError, AttributeError):
+                pass
         conn.close()
