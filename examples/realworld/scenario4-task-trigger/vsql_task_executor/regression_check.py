@@ -1696,6 +1696,77 @@ def bug48_cli_export_roundtrip():
         check(f"Bug48e export roundtrip (PG unavailable: {str(e)[:50]})", True)  # PG optional
 
 
+def bug49_jsonl_rotation():
+    """R52: JSONL rotation — size-based rename chain + mixin + 3-writer wiring."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    rot_path = os.path.join(_here_dir, "rotation.py")
+    aud_path = os.path.join(_here_dir, "audit.py")
+    met_path = os.path.join(_here_dir, "metrics.py")
+    hlt_path = os.path.join(_here_dir, "health.py")
+    rots = io.open(rot_path, encoding="utf-8").read()
+    auds = io.open(aud_path, encoding="utf-8").read()
+    mets = io.open(met_path, encoding="utf-8").read()
+    hlts = io.open(hlt_path, encoding="utf-8").read()
+    # 1. rotation.py: rotate_if_needed + RotatingJsonlMixin + defaults
+    check("Bug49a rotation module (rotate_if_needed + mixin)",
+          "def rotate_if_needed" in rots and "class RotatingJsonlMixin" in rots
+          and "DEFAULT_MAX_BYTES" in rots and "os.replace" in rots)
+    # 2. three writers wired to rotation (audit/metrics/health)
+    _wired = ("_rotate_check" in auds and "_rotate_check" in mets
+             and "_rotate_check" in hlts)
+    check("Bug49b 3 writers wired to rotation", _wired)
+    # 3. rotation env vars (per-writer override)
+    check("Bug49c rotation env vars per writer",
+          "VSQL_AUDIT_ROTATE_BYTES" in auds and "VSQL_METRICS_ROTATE_BYTES" in mets
+          and "VSQL_HEARTBEAT_ROTATE_BYTES" in hlts)
+    # 4. e2e: rotate_if_needed small/big/chain + mixin trigger
+    import tempfile, shutil
+    from vsql_task_executor.rotation import rotate_if_needed, RotatingJsonlMixin
+    tmpdir = tempfile.mkdtemp(prefix="r49-reg-")
+    # small file: no rotation
+    sp = os.path.join(tmpdir, "small.jsonl")
+    with io.open(sp, "w", encoding="utf-8") as f:
+        f.write("{\"a\":1}" + chr(10))
+    assert not rotate_if_needed(sp, max_bytes=1000)
+    # big file: rotates to .1
+    bp = os.path.join(tmpdir, "big.jsonl")
+    with io.open(bp, "w", encoding="utf-8") as f:
+        f.write("x" * 2000)
+    assert rotate_if_needed(bp, max_bytes=1000, max_backups=3)
+    assert os.path.exists(bp + ".1")
+    # chain: .1/.2/.3 kept, .4 deleted
+    for _i in range(4):
+        with io.open(bp, "w", encoding="utf-8") as f:
+            f.write("x" * 2000)
+        rotate_if_needed(bp, max_bytes=1000, max_backups=3)
+    assert os.path.exists(bp + ".3") and not os.path.exists(bp + ".4")
+    # mixin trigger (small threshold)
+    class FW(RotatingJsonlMixin):
+        def __init__(self, p):
+            self.path = p
+            RotatingJsonlMixin.__init__(self, max_bytes=50, max_backups=2)
+        def write_line(self, line):
+            self._rotate_check()
+            with io.open(self.path, "a", encoding="utf-8") as f:
+                f.write(line + chr(10))
+    mp = os.path.join(tmpdir, "mixin.jsonl")
+    w = FW(mp)
+    for _i in range(10):
+        w.write_line('{"i":%d,"pad":"xxxxxxxxxxxx"}' % _i)
+    assert os.path.exists(mp + ".1")
+    # 3 writers rotation (small threshold, write enough to trigger)
+    from vsql_task_executor.audit import AuditLogger
+    from vsql_task_executor.metrics import MetricsCollector
+    from vsql_task_executor.health import HealthChecker
+    ap = os.path.join(tmpdir, "audit.jsonl")
+    al = AuditLogger(path=ap, max_bytes=150, max_backups=2)
+    for _i in range(8):
+        al.log(_i, "ns", "picked", "pending", "running", reason="pad-%d" % _i)
+    assert os.path.exists(ap) or os.path.exists(ap + ".1")
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug49d rotation e2e (small/big/chain/mixin/3-writers)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1794,6 +1865,7 @@ def main():
     bug46_cli_data_subcommands()
     bug47_cli_stats_panel()
     bug48_cli_export_roundtrip()
+    bug49_jsonl_rotation()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

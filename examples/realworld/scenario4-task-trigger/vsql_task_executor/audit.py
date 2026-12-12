@@ -40,8 +40,18 @@ EVENTS = ("inserted", "picked", "done", "failed", "retried",
 class AuditLogger:
     """任务生命周期审计日志器(追加式 JSONL, 不可篡改)。"""
 
-    def __init__(self, path=None):
+    def __init__(self, path=None, max_bytes=None, max_backups=None):
         self.path = path or os.environ.get(AUDIT_FILE_ENV, DEFAULT_AUDIT_FILE)
+        # R52: 轮转参数(环境变量可覆盖; None=用 rotation 模块默认 10MB/5 backups)
+        self._rot_max_bytes = int(os.environ.get("VSQL_AUDIT_ROTATE_BYTES", max_bytes or 0)) or None
+        self._rot_max_backups = int(os.environ.get("VSQL_AUDIT_ROTATE_BACKUPS", max_backups or 0)) or None
+
+    def _rotate_check(self):
+        """R52: 写入前轮转检查(文件超阈值 → rename 链轮转, 防大文件 I/O 风暴)。"""
+        from .rotation import rotate_if_needed, DEFAULT_MAX_BYTES, DEFAULT_MAX_BACKUPS
+        mb = self._rot_max_bytes or DEFAULT_MAX_BYTES
+        bk = self._rot_max_backups or DEFAULT_MAX_BACKUPS
+        return rotate_if_needed(self.path, mb, bk)
 
     def log(self, task_id, namespace, event, from_status, to_status,
             reason="", extra=None):
@@ -67,6 +77,11 @@ class AuditLogger:
             "reason": reason,
             "extra": extra or {},
         }
+        # R52: 写入前轮转检查(超阈值 → 轮转, 新写入从空文件开始)
+        try:
+            self._rotate_check()
+        except Exception:
+            pass  # 轮转失败不阻断写入(与容错同构)
         with io.open(self.path, "a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
         return record

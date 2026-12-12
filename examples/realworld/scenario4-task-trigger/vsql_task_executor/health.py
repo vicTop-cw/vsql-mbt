@@ -40,14 +40,25 @@ STATUS_UNKNOWN = "unknown"
 class HealthChecker:
     """executor 健康检查器(心跳打点 + 存活/就绪探测)。"""
 
-    def __init__(self, heartbeat_path=None, executor_id=None):
+    def __init__(self, heartbeat_path=None, executor_id=None, max_bytes=None, max_backups=None):
         """
         heartbeat_path: 心跳文件路径(缺省读 VSQL_HEARTBEAT_FILE 环境变量)
         executor_id:    执行器实例标识(缺省 host:pid, 多实例区分)
+        R52: max_bytes/max_backups 轮转参数(缺省用 rotation 模块默认)
         """
         self.path = heartbeat_path or os.environ.get(HEARTBEAT_FILE_ENV, DEFAULT_HEARTBEAT_FILE)
         self.executor_id = executor_id or f"{socket.gethostname()}:{os.getpid()}"
         self.beat_count = 0
+        # R52: 轮转参数(环境变量可覆盖; None=用 rotation 模块默认)
+        self._rot_max_bytes = int(os.environ.get("VSQL_HEARTBEAT_ROTATE_BYTES", max_bytes or 0)) or None
+        self._rot_max_backups = int(os.environ.get("VSQL_HEARTBEAT_ROTATE_BACKUPS", max_backups or 0)) or None
+
+    def _rotate_check(self):
+        """R52: 写入前轮转检查(文件超阈值 → rename 链轮转, 防大文件 I/O 风暴)。"""
+        from .rotation import rotate_if_needed, DEFAULT_MAX_BYTES, DEFAULT_MAX_BACKUPS
+        mb = self._rot_max_bytes or DEFAULT_MAX_BYTES
+        bk = self._rot_max_backups or DEFAULT_MAX_BACKUPS
+        return rotate_if_needed(self.path, mb, bk)
 
     def beat(self, status=STATUS_ALIVE):
         """打一次心跳(追加一行 JSONL)。返回心跳记录。
@@ -65,6 +76,11 @@ class HealthChecker:
             "beat": self.beat_count,
             "status": status,
         }
+        # R52: 写入前轮转检查(超阈值 → 轮转, 新写入从空文件开始)
+        try:
+            self._rotate_check()
+        except Exception:
+            pass  # 轮转失败不阻断写入(与容错同构)
         with io.open(self.path, "a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
         self.beat_count += 1

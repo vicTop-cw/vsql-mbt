@@ -1,0 +1,101 @@
+"""vsql_task_executor.rotation: JSONL 日志轮转(R52).
+
+为 fist-mbt 依赖做准备: audit/metrics/health 三个 JSONL 写入器无限追加——
+长期运行文件膨胀(GB 级)→ 读取聚合全量扫描 I/O 风暴 + 磁盘占满。
+
+本模块提供 size-based 轮转:
+  - 写入前检查文件大小, 超 max_bytes 则轮转(当前文件 → .1, .1 → .2, ...)
+  - 保留最近 max_backups 个备份(更旧的自动删除)
+  - 轮转是原子的(rename, 不丢数据: 先写满再轮转, 新写入从空文件开始)
+
+用法(独立函数, 供各写入器调用):
+    from vsql_task_executor.rotation import rotate_if_needed
+    rotate_if_needed(self.path, max_bytes=10*1024*1024, max_backups=5)
+
+或 mixin(继承即用):
+    class RotatingAuditLogger(AuditLogger, RotatingJsonlMixin):
+        def __init__(self, path, max_bytes=..., max_backups=...):
+            RotatingJsonlMixin.__init__(self, max_bytes, max_backups)
+            AuditLogger.__init__(self, path)
+        # log() 内写文件前调 self._rotate_check()
+"""
+import os
+import io
+import glob
+
+DEFAULT_MAX_BYTES = 10 * 1024 * 1024  # 10MB(典型 JSONL 日志轮转阈值)
+DEFAULT_MAX_BACKUPS = 5               # 保留 5 个备份(5×10MB=50MB 上限)
+
+
+def rotate_if_needed(path, max_bytes=DEFAULT_MAX_BYTES, max_backups=DEFAULT_MAX_BACKUPS):
+    """size-based 轮转: 文件超 max_bytes 则轮转(rename 链)。
+
+    轮转语义:
+      - path → path.1(最新备份), path.1 → path.2, ...(最旧备份删除若超 max_backups)
+      - 轮转后 path 不存在(下次写入自动创建空文件)
+      - 文件不存在或未超阈值 → no-op(返回 False)
+
+    返回 True=发生了轮转; False=未轮转(文件小/不存在)。
+    """
+    if not os.path.exists(path):
+        return False
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return False
+    if size < max_bytes:
+        return False
+    # 轮转链: 从最旧备份开始逐级 rename(避免覆盖)
+    # path.N → path.N+1(N 从 max_backups-1 递减到 1), path → path.1
+    # 超龄备份(max_backups+1 及更旧)删除
+    oldest = path + "." + str(max_backups + 1)
+    if os.path.exists(oldest):
+        try:
+            os.unlink(oldest)  # 删除最旧备份(超保留数)
+        except OSError:
+            pass
+    for i in range(max_backups, 0, -1):
+        src = path if i == 1 else path + "." + str(i - 1)
+        dst = path + "." + str(i)
+        try:
+            if os.path.exists(src):
+                os.replace(src, dst)  # 原子 rename(不丢数据)
+        except OSError:
+            pass  # rename 失败(权限/占用)——跳过该级, 不阻断
+    return True
+
+
+class RotatingJsonlMixin:
+    """JSONL 写入器轮转 mixin(继承即用)。
+
+    子类在 __init__ 调 RotatingJsonlMixin.__init__(self, max_bytes, max_backups),
+    在写文件前调 self._rotate_check()。
+
+    属性:
+      _rot_max_bytes:   轮转阈值(字节, 缺省 10MB)
+      _rot_max_backups: 备份保留数(缺省 5)
+    """
+
+    def __init__(self, max_bytes=DEFAULT_MAX_BYTES, max_backups=DEFAULT_MAX_BACKUPS):
+        self._rot_max_bytes = max_bytes
+        self._rot_max_backups = max_backups
+
+    def _rotate_check(self, path=None):
+        """写文件前检查轮转(缺省用 self.path; 子类可覆盖传入其它路径)。"""
+        p = path or getattr(self, "path", None)
+        if p is None:
+            return False
+        return rotate_if_needed(p, self._rot_max_bytes, self._rot_max_backups)
+
+    def rotation_stats(self, path=None):
+        """轮转状态(当前大小/备份数/阈值——诊断用)。"""
+        p = path or getattr(self, "path", None)
+        if p is None or not os.path.exists(p):
+            return {"exists": False, "size": 0, "backups": 0, "max_bytes": self._rot_max_bytes}
+        try:
+            size = os.path.getsize(p)
+        except OSError:
+            size = 0
+        backups = len(glob.glob(p + ".*"))
+        return {"exists": True, "size": size, "backups": backups,
+                "max_bytes": self._rot_max_bytes, "will_rotate": size >= self._rot_max_bytes}

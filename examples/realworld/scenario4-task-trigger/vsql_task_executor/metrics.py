@@ -27,8 +27,18 @@ DEFAULT_METRICS_FILE = "vsql_tasks_metrics.jsonl"
 class MetricsCollector:
     """JSONL 指标收集器(追加式写入, 线程安全由单执行器模型保证)。"""
 
-    def __init__(self, path=None):
+    def __init__(self, path=None, max_bytes=None, max_backups=None):
         self.path = path or os.environ.get(METRICS_FILE_ENV, DEFAULT_METRICS_FILE)
+        # R52: 轮转参数(环境变量可覆盖; None=用 rotation 模块默认 10MB/5 backups)
+        self._rot_max_bytes = int(os.environ.get("VSQL_METRICS_ROTATE_BYTES", max_bytes or 0)) or None
+        self._rot_max_backups = int(os.environ.get("VSQL_METRICS_ROTATE_BACKUPS", max_backups or 0)) or None
+
+    def _rotate_check(self):
+        """R52: 写入前轮转检查(文件超阈值 → rename 链轮转, 防大文件 I/O 风暴)。"""
+        from .rotation import rotate_if_needed, DEFAULT_MAX_BYTES, DEFAULT_MAX_BACKUPS
+        mb = self._rot_max_bytes or DEFAULT_MAX_BYTES
+        bk = self._rot_max_backups or DEFAULT_MAX_BACKUPS
+        return rotate_if_needed(self.path, mb, bk)
 
     def emit(self, task_id, task_name, status, error_code, exit_code,
              duration_ms, target="js", task_type="moonbit"):
@@ -44,6 +54,11 @@ class MetricsCollector:
             "target": target,
             "task_type": task_type,
         }
+        # R52: 写入前轮转检查(超阈值 → 轮转, 新写入从空文件开始)
+        try:
+            self._rotate_check()
+        except Exception:
+            pass  # 轮转失败不阻断写入(与容错同构)
         with io.open(self.path, "a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
         return record
