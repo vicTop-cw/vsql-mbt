@@ -2446,6 +2446,23 @@ def bug67_backup_incremental():
         check("Bug63c incremental e2e (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug68_new_modules_e2e():
+    """R68: new-modules integration e2e - quota+workerpool+slowalert+lineage+backup single flow."""
+    import subprocess, sys as _sys
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    script = os.path.join(os.path.dirname(_here_dir), "e2e_new_modules.py")
+    check("Bug64a e2e_new_modules.py present", os.path.exists(script))
+    _env = dict(os.environ)
+    _parent = os.path.dirname(_here_dir)
+    _env["PYTHONPATH"] = _parent + os.pathsep + _env.get("PYTHONPATH", "")
+    r = subprocess.run([_sys.executable, script], capture_output=True, text=True,
+                      timeout=280, cwd=_here_dir, env=_env)
+    out = r.stdout + r.stderr
+    assert "E2E_NEW_MODULES_OK" in out, "new-modules e2e failed: " + out[-200:]
+    assert "FAIL=0" in out, "new-modules e2e had failures: " + out[-200:]
+    check("Bug64b six-module integration flow (quota/workerpool/slowalert/lineage/backup/notifier)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2559,6 +2576,7 @@ def main():
     bug65_cli_stderr()
     bug66_lineage_perf()
     bug67_backup_incremental()
+    bug68_new_modules_e2e()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
