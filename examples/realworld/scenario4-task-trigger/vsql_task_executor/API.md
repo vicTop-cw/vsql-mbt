@@ -207,19 +207,23 @@ vsql-executor --quiet                   # 抑制进度输出
 
 ## 版本与冻结面
 
-- 当前版本: `0.2.0`(`vsql_task_executor.__version__`)
-- **0.2.0 新增模块(R25-R35 十一链)**: backends(namespace 多租户+depends_on 依赖门控+priority 优先级+cancel_task+check_tenant_quota) / audit(8 事件生命周期) / notifier(webhook+callback) / health(心跳+liveness/readiness) / config(环境变量+TOML 双源) / bench(真实+合成基准) / chaos(6 故障注入)
-- **发布就绪(R24)**: pyproject.toml classifiers(8)+urls(3) 已完善; e2e 16/16 + 回归 109/109 全绿; 主项目门禁 337(js)+347(native) 全绿
-- **冻结面正式化(R36 扩展为八面)**: 以下八面为 fist-mbt 依赖契约, 变更需走 deprecation(至少一个 minor 版本过渡):
+- 当前版本: `0.3.0`(`vsql_task_executor.__version__`)
+- **0.3.0 新增能力(R37-R47 十一链)**: cli(health/bench/chaos/config 四运维子命令, R37) / batch_insert_tasks(批量插入+all-or-nothing 回滚, R38) / list_tasks(tag 过滤+分页, R39/R43) / distlock(PG advisory+SQLite 文件锁, R40) / timeout_s per-task 超时, R41) / ratelimit(token_bucket+sliding_window, R42) / tags 标签列+逗号边界过滤, R43) / dead 死信队列+dead 审计事件, R44) / metrics aggregate window_s 时间窗, R45) / config 热重载 mtime+env 动态修复, R46) / watch 优雅关停 SIGTERM drain, R47)
+- **发布就绪**: pyproject.toml classifiers+urls 已完善; 回归 151/151 全绿; 主项目门禁 337(js)+347(native) 全绿; e2e 16/16
+- **冻结面正式化(R48 扩展为十二面)**: 以下十二面为 fist-mbt 依赖契约, 变更需走 deprecation(至少一个 minor 版本过渡):
   1. `codec.compress/decompress/decompress_to_file` 签名与 blob 格式(v2 十字段)
   2. `TaskResult` 五元组(task_id/status/output/error_code/exit_code/duration_ms)
-  3. `StoreBackend` 接口(recover_stuck/pickup/mark_running/revert_pending/write_back/cancel_task/check_tenant_quota/insert_task/schema_sql)
-  4. `metrics.emit` JSONL 行格式(十字段)
-  5. `audit.log` 8 事件类型与 JSONL 行格式(R28)
+  3. `StoreBackend` 接口(recover_stuck/pickup/mark_running/revert_pending/write_back/cancel_task/check_tenant_quota/insert_task/batch_insert_tasks/list_tasks/schema_sql)
+  4. `metrics.emit` JSONL 行格式(十字段) + `aggregate(window_s)` 签名(R45)
+  5. `audit.log` 9 事件类型(含 dead, R44)与 JSONL 行格式
   6. `notifier.notify` 签名与 payload 十字段(R31)
-  7. `health.beat/liveness/readiness` 签名与状态常量(R32)
-  8. `config.get/get_int` 签名与 ENV_MAP 8 键映射(R33)
-- 非冻结(内部实现): `_run_isolated`/`_rmtree_force`/`compile_and_run`/`_deps_satisfied` 等下划线前缀函数
+  7. `health.beat/liveness/readiness` 签名与状态常量(R32, 含 dead 状态)
+  8. `config.get/get_int/reload` 签名与 ENV_MAP 8 键映射(R33, R46 热重载)
+  9. `distlock.try_acquire/acquire/release` 签名与 make_dist_lock 工厂(R40)
+  10. `ratelimit.try_acquire/acquire` 签名与 make_rate_limiter 工厂(R42)
+  11. `executor.process_pending/run_once/watch` 签名(watch 含 drain_timeout, R47)
+  12. `cli.main` 子命令体系(health/bench/chaos/config, R37)
+- 非冻结(内部实现): `_run_isolated`/`_rmtree_force`/`compile_and_run`/`compile_vsql`/`_deps_satisfied`/`_norm_exit_code`/`_paginate_result`/`_check_reload` 等下划线前缀函数
 
 ## 测试
 
