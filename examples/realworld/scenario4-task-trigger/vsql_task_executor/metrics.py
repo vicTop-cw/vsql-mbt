@@ -48,8 +48,13 @@ class MetricsCollector:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
         return record
 
-    def aggregate(self):
-        """聚合统计(看板消费): 计数/错误码分布/耗时分位数/分组。"""
+    def aggregate(self, window_s=None):
+        """聚合统计(看板消费): 计数/错误码分布/耗时分位数/分组。
+
+        R45: window_s 时间窗滑动统计(秒, None=全量)。
+        仅统计 ts 在 [now - window_s, now] 窗口内的记录——
+        看板实时刷新消费(近 1 小时错误率/耗时分位数)。
+        """
         if not os.path.exists(self.path):
             return {"total": 0, "done": 0, "failed": 0, "error_codes": {},
                     "duration_p50": None, "duration_p95": None, "duration_max": None,
@@ -63,6 +68,19 @@ class MetricsCollector:
                         records.append(json.loads(line))
                     except json.JSONDecodeError:
                         pass  # 容错: 跳过损坏行
+        # R45: 时间窗过滤(ts 在 [now - window_s, now] 内)
+        if window_s is not None:
+            cutoff = time.time() - float(window_s)
+            filtered = []
+            for r in records:
+                ts_str = r.get("ts", "")
+                try:
+                    ts = time.mktime(time.strptime(ts_str, "%Y-%m-%dT%H:%M:%S"))
+                except (ValueError, TypeError):
+                    continue  # ts 不可解析的记录不入窗(容错)
+                if ts >= cutoff:
+                    filtered.append(r)
+            records = filtered
         total = len(records)
         done = sum(1 for r in records if r.get("status") == "done")
         failed = sum(1 for r in records if r.get("status") == "failed")
@@ -77,7 +95,7 @@ class MetricsCollector:
             idx = min(int(len(durations) * p), len(durations) - 1)
             return durations[idx]
 
-        return {
+        result = {
             "total": total,
             "done": done,
             "failed": failed,
@@ -88,6 +106,10 @@ class MetricsCollector:
             "by_task_type": dict(by_type),
             "by_target": dict(by_target),
         }
+        # R45: 窗口元数据(看板显示窗口长度)
+        if window_s is not None:
+            result["window_s"] = float(window_s)
+        return result
 
     def tail(self, n=10):
         """末尾 n 条记录(看板实时刷新消费)。"""

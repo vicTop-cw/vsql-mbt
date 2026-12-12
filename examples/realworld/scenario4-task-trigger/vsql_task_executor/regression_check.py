@@ -1450,6 +1450,50 @@ def bug42_dead_letter_queue():
     shutil.rmtree(os.path.dirname(audit_path), ignore_errors=True)
 
 
+def bug43_metrics_window():
+    """R45: metrics time-window aggregation — window_s param + ts filter + corrupt tolerance."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    mt_path = os.path.join(_here_dir, "metrics.py")
+    mts = io.open(mt_path, encoding="utf-8").read()
+    # 1. aggregate signature has window_s param
+    check("Bug43a aggregate has window_s param",
+          "def aggregate(self, window_s=None)" in mts)
+    # 2. ts filter logic present (cutoff + strptime)
+    _check = "time.time() - float(window_s)" in mts and "strptime" in mts
+    check("Bug43b ts filter logic (cutoff + strptime)", _check)
+    # 3. window_s metadata in result when window active
+    check("Bug43c window_s metadata in result",
+          'result["window_s"] = float(window_s)' in mts)
+    # 4. e2e: full + window + narrow + mixed + corrupt
+    import tempfile, json, time as _t, shutil
+    from vsql_task_executor.metrics import MetricsCollector
+    mf = os.path.join(tempfile.mkdtemp(prefix="r45-reg-"), "metrics.jsonl")
+    mc = MetricsCollector(path=mf)
+    mc.emit(1, "t1", "done", "none", 0, 100)
+    mc.emit(2, "t2", "done", "none", 0, 200)
+    mc.emit(3, "t3", "failed", "build_fail", 1, 50)
+    agg_all = mc.aggregate()
+    assert agg_all["total"] == 3 and "window_s" not in agg_all
+    agg_win = mc.aggregate(window_s=60)
+    assert agg_win["total"] == 3 and agg_win["window_s"] == 60.0
+    _t.sleep(0.01)
+    agg_narrow = mc.aggregate(window_s=0.001)
+    assert agg_narrow["total"] == 0
+    with io.open(mf, "a", encoding="utf-8") as f:
+        old_ts = _t.strftime("%Y-%m-%dT%H:%M:%S", _t.localtime(_t.time() - 120))
+        f.write(json.dumps({"ts": old_ts, "task_id": 99, "task_name": "old",
+            "status": "done", "error_code": "none", "exit_code": 0, "duration_ms": 5,
+            "target": "js", "task_type": "moonbit"}) + chr(10))
+    agg_mixed = mc.aggregate(window_s=60)
+    assert agg_mixed["total"] == 3
+    with io.open(mf, "a", encoding="utf-8") as f:
+        f.write("{corrupt" + chr(10))
+    agg_corrupt = mc.aggregate(window_s=60)
+    assert agg_corrupt["total"] == 3
+    shutil.rmtree(os.path.dirname(mf), ignore_errors=True)
+    check("Bug43d metrics window e2e (full+window+narrow+mixed+corrupt)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1542,6 +1586,7 @@ def main():
     bug40_rate_limiter()
     bug41_tags_filter()
     bug42_dead_letter_queue()
+    bug43_metrics_window()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
