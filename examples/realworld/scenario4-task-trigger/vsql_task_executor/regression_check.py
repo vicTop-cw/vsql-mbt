@@ -1990,6 +1990,51 @@ def bug53_quota_dynamic():
     check("Bug53d quota e2e (builtin/toml/runtime/clear/env/reload/snapshot/corrupt)", True)
 
 
+def bug54_slow_task_alert():
+    """R57: slow-task alert - threshold check + per-ns cooldown + notifier slow event + executor wiring."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    sa_path = os.path.join(_here_dir, "slowalert.py")
+    nt_path = os.path.join(_here_dir, "notifier.py")
+    ex_path = os.path.join(_here_dir, "executor.py")
+    sas = io.open(sa_path, encoding="utf-8").read()
+    nts = io.open(nt_path, encoding="utf-8").read()
+    exs = io.open(ex_path, encoding="utf-8").read()
+    _sq = chr(39)
+    _dq = chr(34)
+    # 1. slowalert module: alerter class + threshold/cooldown + stats
+    check("Bug54a slowalert module API",
+          "class SlowTaskAlerter" in sas and "def check(" in sas
+          and "cooldown_s" in sas and "def stats(" in sas and "VSQL_SLOW_TASK_MS" in sas)
+    # 2. notifier whitelist includes slow event
+    check("Bug54b notifier slow event whitelisted",
+          _sq + "slow" + _sq in nts or _dq + "slow" + _dq in nts)
+    # 3. executor wired to alerter (check + notify slow, fault-tolerant)
+    check("Bug54c executor slow alert wiring",
+          "make_slow_alerter" in exs and "_slow_alerter.check" in exs
+          and (_dq + "slow" + _dq in exs or _sq + "slow" + _sq in exs))
+    # 4. e2e: under/over/cooldown/ns-isolation/notifier/env
+    from vsql_task_executor.slowalert import make_slow_alerter
+    from vsql_task_executor.notifier import make_notifier
+    al = make_slow_alerter(threshold_ms=5000)
+    assert al.check(1000, "ns1", 1, "fast") is None
+    p = al.check(8000, "ns1", 2, "slow-task")
+    assert p and p["slow"] and p["over_by_ms"] == 3000
+    assert al.check(9000, "ns1", 3, "again") is None  # cooldown
+    assert al.check(8000, "ns2", 4, "other") is not None  # ns isolation
+    st = al.stats()
+    assert st["checked"] == 4 and st["alerted"] == 2 and st["suppressed"] == 1
+    nt = make_notifier(events=("slow",))
+    got = []
+    nt.on_event(lambda payload: got.append(payload))
+    assert nt.notify("slow", 99, "ns3", "running", "done", extra={"duration_ms": 70000})
+    assert got[0]["event"] == "slow"
+    os.environ["VSQL_SLOW_TASK_MS"] = "100"
+    al2 = make_slow_alerter()
+    assert al2.threshold_ms == 100
+    del os.environ["VSQL_SLOW_TASK_MS"]
+    check("Bug54d slow alert e2e (under/over/cooldown/ns/notifier/env)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2093,6 +2138,7 @@ def main():
     bug51_dead_letter_replay()
     bug52_task_lineage()
     bug53_quota_dynamic()
+    bug54_slow_task_alert()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

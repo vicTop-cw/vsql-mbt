@@ -298,6 +298,9 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
     _al = make_audit_logger()
     # R31: 事件通知器(webhook+callback, webhook 经 VSQL_WEBHOOK_URL 配置; 无配置时仅 callback 通道)
     _nt = make_notifier()
+    # R57: 慢任务告警器(duration 超阈检测, 阈值经 VSQL_SLOW_TASK_MS 配置; 冷却防风暴)
+    from .slowalert import make_slow_alerter
+    _slow_alerter = make_slow_alerter()
     # R32: 健康检查器(心跳打点, 路径经 VSQL_HEARTBEAT_FILE 配置; watch 循环每轮 beat)
     _hc = make_health_checker()
     cur = conn.cursor()
@@ -493,6 +496,19 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
                            extra={"exit_code": exit_code, "duration_ms": duration_ms})
             except Exception:
                 pass  # 通知失败不阻断主链
+            # R57: 慢任务告警——duration 超阈且不在冷却窗 → 发布 "slow" 通知(容错不阻断)
+            try:
+                _slow_payload = _slow_alerter.check(duration_ms, namespace, tid, tname)
+                if _slow_payload:
+                    _nt.notify("slow", tid, namespace, "running", status,
+                               reason=f"slow task: {_slow_payload['duration_ms']}ms "
+                                      f"> threshold {_slow_payload['threshold_ms']}ms",
+                               extra=_slow_payload)
+                    if not quiet:
+                        print(f"[executor] slow task alert: task {tid} ({tname}) took "
+                              f"{_slow_payload['duration_ms']}ms (threshold {_slow_payload['threshold_ms']}ms)")
+            except Exception:
+                pass  # 告警链路异常不阻断任务主链
             # R17: 重试判定——瞬时错误(timeout/executor_error)且 retry_count < MAX 时回退 pending 自动重试
             if status == "failed" and error_code in RETRYABLE_ERRORS:
                 cur.execute("SELECT retry_count FROM meta.code_tasks WHERE task_id = %s", (tid,))

@@ -31,8 +31,9 @@ WEBHOOK_URL_ENV = "VSQL_WEBHOOK_URL"
 NOTIFY_TIMEOUT_S = 5  # webhook 超时(秒, 防挂起)
 
 # 通知事件类型(与 audit.EVENTS 对齐)
+# R57: 新增 "slow"——慢任务告警(duration 超阈, 慢任务专项通知)
 NOTIFY_EVENTS = ("inserted", "picked", "done", "failed", "retried",
-                 "reverted", "stuck_recovered", "canceled")
+                 "reverted", "stuck_recovered", "canceled", "slow")
 
 
 class Notifier:
