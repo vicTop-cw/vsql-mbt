@@ -195,6 +195,87 @@ def _get_backend(args):
     return make_backend("pg", dsn=dsn)
 
 
+def _cmd_stats(args):
+    """R50 stats 子命令: 任务状态分布统计(DB 聚合 + 模块 stats 汇总)。
+
+    输出: 各状态计数(pending/running/done/failed/dead/canceled) + 错误码分布 + 耗时分位 + 模块 stats。
+    """
+    from .backends import make_backend
+    import os as _os
+    from .metrics import MetricsCollector
+    from .audit import AuditLogger
+    from .health import make_health_checker
+
+    # 1. DB 任务状态分布(按 status 分组计数)
+    dsn = args.dsn or _os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        b = make_backend("pg", dsn=dsn)
+        cur = b.conn.cursor()
+        cur.execute(
+            "SELECT status, COUNT(*) FROM meta.code_tasks WHERE namespace = %s GROUP BY status ORDER BY status",
+            (args.namespace,),
+        )
+        status_rows = cur.fetchall()
+        status_map = {r[0]: r[1] for r in status_rows}
+        total_tasks = sum(status_map.values())
+        # 错误码分布(failed/dead 任务的 error_code 计数)
+        cur.execute(
+            "SELECT error_code, COUNT(*) FROM meta.code_tasks "
+            "WHERE namespace = %s AND status IN ('failed', 'dead') AND error_code IS NOT NULL "
+            "GROUP BY error_code ORDER BY COUNT(*) DESC",
+            (args.namespace,),
+        )
+        ec_rows = cur.fetchall()
+        ec_map = {r[0]: r[1] for r in ec_rows}
+        # 耗时分位(done 任务的 duration_ms)
+        cur.execute(
+            "SELECT duration_ms FROM meta.code_tasks "
+            "WHERE namespace = %s AND status = 'done' AND duration_ms IS NOT NULL "
+            "ORDER BY duration_ms",
+            (args.namespace,),
+        )
+        durations = [r[0] for r in cur.fetchall()]
+        b.close()
+    except Exception as e:
+        print(f"[stats] DB unreachable: {str(e)[:80]}")
+        status_map = {}
+        ec_map = {}
+        durations = []
+        total_tasks = 0
+
+    # 2. 输出面板
+    print(f"=== Task Stats (namespace={args.namespace}) ===")
+    print(f"  total tasks: {total_tasks}")
+    for st in ("pending", "running", "done", "failed", "dead", "canceled"):
+        cnt = status_map.get(st, 0)
+        bar = "#" * min(cnt, 40)
+        print(f"  {st:>10}: {cnt:>5}  {bar}")
+    if ec_map:
+        print(f"  error codes (failed/dead):")
+        for ec, cnt in sorted(ec_map.items(), key=lambda x: -x[1])[:8]:
+            print(f"    {ec:>20}: {cnt}")
+    if durations:
+        n = len(durations)
+        p50 = durations[min(int(n * 0.5), n - 1)]
+        p95 = durations[min(int(n * 0.95), n - 1)]
+        print(f"  duration (done tasks): p50={p50}ms p95={p95}ms max={durations[-1]}ms (n={n})")
+
+    # 3. 模块 stats 汇总(health/metrics/audit)
+    print(f"--- Module stats ---")
+    hc = make_health_checker()
+    h_st, _ = hc.liveness()
+    print(f"  health: liveness={h_st} beats={hc.stats()['beat_count']}")
+    mc = MetricsCollector()
+    agg = mc.aggregate(window_s=3600)
+    print(f"  metrics(1h): total={agg['total']} done={agg['done']} failed={agg['failed']}")
+    al = AuditLogger()
+    ev = al.aggregate_events()
+    if ev:
+        top3 = sorted(ev.items(), key=lambda x: -x[1])[:3]
+        print(f"  audit events: {dict(top3)}")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="vsql-executor",
                                 description="vsql task-table trigger dynamic compile executor")
@@ -240,6 +321,11 @@ def main(argv=None):
     p_tags.add_argument("--namespace", default="default", help="target namespace")
     p_tags.add_argument("--dsn", default=None, help="PG DSN")
     p_tags.set_defaults(func=_cmd_tags)
+    # R50: stats 子命令(任务状态分布统计面板)
+    p_stats = sub.add_parser("stats", help="task status distribution + module stats panel")
+    p_stats.add_argument("--namespace", default="default", help="target namespace")
+    p_stats.add_argument("--dsn", default=None, help="PG DSN")
+    p_stats.set_defaults(func=_cmd_stats)
 
     # 执行模式参数(无子命令时生效, 向后兼容)
     mode = ap.add_mutually_exclusive_group()

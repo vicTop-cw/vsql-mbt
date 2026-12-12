@@ -1594,6 +1594,39 @@ def bug46_cli_data_subcommands():
     check("Bug46d CLI --help 7 subcommands (R37+R49)", True)
 
 
+def bug47_cli_stats_panel():
+    """R50: CLI stats subcommand — status distribution + error codes + duration + module stats."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    cp_path = os.path.join(_here_dir, "cli.py")
+    cps = io.open(cp_path, encoding="utf-8").read()
+    # 1. _cmd_stats handler present
+    check("Bug47a _cmd_stats handler present", "def _cmd_stats" in cps)
+    # 2. stats subcommand registered
+    check("Bug47b argparse registers stats",
+          cps.count('sub.add_parser("stats"') >= 1)
+    # 3. status distribution SQL (GROUP BY status)
+    check("Bug47c status distribution SQL", "GROUP BY status" in cps)
+    # 4. error code distribution + duration percentile
+    check("Bug47d error codes + duration percentile",
+          "error_code IS NOT NULL" in cps and "duration_ms" in cps and "p50" in cps)
+    # 5. module stats aggregation (health/metrics/audit)
+    check("Bug47e module stats aggregation",
+          "make_health_checker" in cps and "MetricsCollector" in cps and "AuditLogger" in cps)
+    # 6. e2e: CLI stats --help + real run (status panel output)
+    import subprocess, sys as _sys
+    _env = dict(os.environ)
+    _parent = os.path.dirname(_here_dir)
+    _env["PYTHONPATH"] = _parent + os.pathsep + _env.get("PYTHONPATH", "")
+    r = subprocess.run([_sys.executable, "-m", "vsql_task_executor.cli", "stats", "--help"],
+                      capture_output=True, text=True, timeout=30, cwd=_here_dir, env=_env)
+    assert r.returncode == 0 and "--namespace" in r.stdout
+    # real run (DB may be unreachable — handler degrades gracefully)
+    r2 = subprocess.run([_sys.executable, "-m", "vsql_task_executor.cli", "stats", "--namespace", "default"],
+                      capture_output=True, text=True, timeout=30, cwd=_here_dir, env=_env)
+    assert "Task Stats" in r2.stdout or "DB unreachable" in r2.stdout
+    check("Bug47f CLI stats e2e (--help + real run graceful)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1690,6 +1723,7 @@ def main():
     bug44_config_hot_reload()
     bug45_graceful_shutdown()
     bug46_cli_data_subcommands()
+    bug47_cli_stats_panel()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
