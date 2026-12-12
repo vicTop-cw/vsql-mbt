@@ -1566,6 +1566,34 @@ def bug45_graceful_shutdown():
     check("Bug45f watch drain loop (while not _draining)", True)
 
 
+def bug46_cli_data_subcommands():
+    """R49: CLI data subcommands — batch/list/tags handlers + argparse registration."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    cp_path = os.path.join(_here_dir, "cli.py")
+    cps = io.open(cp_path, encoding="utf-8").read()
+    # 1. three handlers present
+    check("Bug46a batch/list/tags handlers present",
+          "def _cmd_batch" in cps and "def _cmd_list" in cps and "def _cmd_tags" in cps)
+    # 2. argparse registration (3 sub.add_parser for data commands)
+    check("Bug46b argparse registers batch/list/tags",
+          cps.count('sub.add_parser("batch"') >= 1
+          and cps.count('sub.add_parser("list"') >= 1
+          and cps.count('sub.add_parser("tags"') >= 1)
+    # 3. _get_backend helper present
+    check("Bug46c _get_backend helper", "def _get_backend" in cps)
+    # 4. e2e: CLI --help shows 7 subcommands
+    import subprocess, sys as _sys
+    _env = dict(os.environ)
+    _parent = os.path.dirname(_here_dir)
+    _env["PYTHONPATH"] = _parent + os.pathsep + _env.get("PYTHONPATH", "")
+    r = subprocess.run([_sys.executable, "-m", "vsql_task_executor.cli", "--help"],
+                      capture_output=True, text=True, timeout=30, cwd=_here_dir, env=_env)
+    assert r.returncode == 0
+    for cmd in ("health", "bench", "chaos", "config", "batch", "list", "tags"):
+        assert cmd in r.stdout, f"missing subcommand: {cmd}"
+    check("Bug46d CLI --help 7 subcommands (R37+R49)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1661,6 +1689,7 @@ def main():
     bug43_metrics_window()
     bug44_config_hot_reload()
     bug45_graceful_shutdown()
+    bug46_cli_data_subcommands()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
