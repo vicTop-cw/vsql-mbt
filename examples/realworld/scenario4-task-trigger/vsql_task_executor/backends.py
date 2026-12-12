@@ -111,6 +111,9 @@ class StoreBackend:
     def check_tenant_quota(self, namespace, max_pending=100):
         raise NotImplementedError
 
+    def replay_dead(self, namespace="default", task_id=None, reset_retry=True):
+        raise NotImplementedError
+
     def insert_task(self, task_name, code_blob, namespace="default", depends_on="", priority=0, timeout_s=0, tags=""):
         raise NotImplementedError
 
@@ -369,6 +372,31 @@ class SqliteBackend(StoreBackend):
         count = cur.fetchone()[0]
         return count <= max_pending, count
 
+    def replay_dead(self, namespace="default", task_id=None, reset_retry=True):
+        """R54: 死信重放——dead 任务回退 pending(人工干预重跑)。
+
+        task_id: 指定单任务重放(None=该 namespace 全部 dead 任务);
+        reset_retry: True 时重置 retry_count=0(给重放任务完整重试预算);
+        返回重放的任务数。仅 dead → pending(终态守卫: 其它状态不受影响)。
+        """
+        if task_id is not None:
+            cur = self.conn.execute(
+                "UPDATE code_tasks SET status = 'pending', "
+                + ("retry_count = 0, " if reset_retry else "")
+                + "result = NULL, error_code = NULL WHERE task_id = ? AND namespace = ? AND status = 'dead'",
+                (task_id, namespace),
+            )
+        else:
+            cur = self.conn.execute(
+                "UPDATE code_tasks SET status = 'pending', "
+                + ("retry_count = 0, " if reset_retry else "")
+                + "result = NULL, error_code = NULL WHERE namespace = ? AND status = 'dead'",
+                (namespace,),
+            )
+        n = cur.rowcount
+        self.conn.commit()
+        return n
+
     def close(self):
         self.conn.close()
 
@@ -615,6 +643,32 @@ class PgBackend(StoreBackend):
         )
         count = cur.fetchone()[0]
         return count <= max_pending, count
+
+    def replay_dead(self, namespace="default", task_id=None, reset_retry=True):
+        """R54: 死信重放——dead 任务回退 pending(人工干预重跑)。
+
+        task_id: 指定单任务重放(None=该 namespace 全部 dead 任务);
+        reset_retry: True 时重置 retry_count=0(给重放任务完整重试预算);
+        返回重放的任务数。仅 dead → pending(终态守卫: 其它状态不受影响)。
+        """
+        cur = self.conn.cursor()
+        if task_id is not None:
+            cur.execute(
+                "UPDATE meta.code_tasks SET status = 'pending', "
+                + ("retry_count = 0, " if reset_retry else "")
+                + "result = NULL, error_code = NULL WHERE task_id = %s AND namespace = %s AND status = 'dead'",
+                (task_id, namespace),
+            )
+        else:
+            cur.execute(
+                "UPDATE meta.code_tasks SET status = 'pending', "
+                + ("retry_count = 0, " if reset_retry else "")
+                + "result = NULL, error_code = NULL WHERE namespace = %s AND status = 'dead'",
+                (namespace,),
+            )
+        n = cur.rowcount
+        self.conn.commit()
+        return n
 
     def close(self):
         self.conn.close()

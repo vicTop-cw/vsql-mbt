@@ -1815,6 +1815,58 @@ def bug50_metrics_cardinality():
     check("Bug50e cardinality e2e (truncate/preserve/whitelist/top-N/switch)", True)
 
 
+def bug51_dead_letter_replay():
+    """R54: dead-letter replay — replay_dead 3 impls + CLI replay + terminal guard + retry reset."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backends.py")
+    cp_path = os.path.join(_here_dir, "cli.py")
+    bks = io.open(bk_path, encoding="utf-8").read()
+    cps = io.open(cp_path, encoding="utf-8").read()
+    # 1. replay_dead 3 impls (abstract + SQLite + PG)
+    check("Bug51a replay_dead in 3 impls",
+          bks.count("def replay_dead(self, namespace=") >= 3)
+    # 2. CLI replay handler + registration
+    check("Bug51b CLI replay handler + registration",
+          "def _cmd_replay" in cps and 'sub.add_parser("replay"' in cps)
+    # 3. terminal guard (only dead -> pending, other states untouched)
+    _guard = "status = 'dead'" in bks and "status = 'pending'" in bks
+    check("Bug51c terminal guard (dead-only replay)", _guard)
+    # 4. retry reset option (reset_retry param + --keep-retry CLI flag)
+    check("Bug51d retry reset option",
+          "reset_retry" in bks and "--keep-retry" in cps)
+    # 5. e2e: SQLite replay (dead->pending + retry reset + terminal guard)
+    import tempfile, shutil
+    from vsql_task_executor.backends import make_backend
+    db = os.path.join(tempfile.mkdtemp(prefix="r51-reg-"), "tasks.db")
+    b = make_backend("sqlite", db_path=db)
+    b.init_schema()
+    tid1 = b.insert_task("r51reg_dead_a", "blobA", namespace="r51reg")
+    tid2 = b.insert_task("r51reg_dead_b", "blobB", namespace="r51reg")
+    tid3 = b.insert_task("r51reg_alive", "blobC", namespace="r51reg")
+    b.conn.execute("UPDATE code_tasks SET status='dead', retry_count=3 WHERE task_id IN (?, ?)", (tid1, tid2))
+    b.conn.commit()
+    # replay all dead
+    n = b.replay_dead(namespace="r51reg")
+    assert n == 2, "replay all: %d" % n
+    rows = b.list_tasks(namespace="r51reg")
+    assert sum(1 for r in rows if r["status"] == "dead") == 0
+    assert sum(1 for r in rows if r["status"] == "pending") == 3
+    # single task replay
+    b.conn.execute("UPDATE code_tasks SET status='dead' WHERE task_id=?", (tid1,))
+    b.conn.commit()
+    n2 = b.replay_dead(namespace="r51reg", task_id=tid1)
+    assert n2 == 1
+    # terminal guard: done unaffected
+    tid4 = b.insert_task("r51reg_done", "blobD", namespace="r51reg")
+    b.write_back(tid4, "done", "x", "none", 0, 10)
+    n3 = b.replay_dead(namespace="r51reg")
+    rows4 = b.list_tasks(namespace="r51reg", name_like="done")
+    assert rows4[0]["status"] == "done"
+    b.close()
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+    check("Bug51e SQLite replay e2e (all/single/terminal-guard)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1915,6 +1967,7 @@ def main():
     bug48_cli_export_roundtrip()
     bug49_jsonl_rotation()
     bug50_metrics_cardinality()
+    bug51_dead_letter_replay()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

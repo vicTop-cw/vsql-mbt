@@ -240,6 +240,29 @@ def _cmd_export(args):
     return 0
 
 
+def _cmd_replay(args):
+    """R54 replay 子命令: 死信重放(dead→pending 人工干预重跑)。
+
+    --task-id: 指定单任务重放(缺省=该 namespace 全部 dead);
+    --keep-retry: 保留 retry_count(缺省重置为 0, 给完整重试预算)。
+    """
+    from .backends import make_backend
+    import os as _os
+    dsn = args.dsn or _os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        b = make_backend("pg", dsn=dsn)
+        n = b.replay_dead(namespace=args.namespace, task_id=args.task_id,
+                          reset_retry=not args.keep_retry)
+        b.close()
+    except Exception as e:
+        print(f"[replay] DB unreachable: {str(e)[:80]}")
+        return 1
+    scope = f"task {args.task_id}" if args.task_id else "all dead"
+    retry_note = "retry preserved" if args.keep_retry else "retry reset to 0"
+    print(f"[replay] {n} task(s) replayed: {scope} (namespace={args.namespace}, {retry_note})")
+    return 0
+
+
 def _cmd_stats(args):
     """R50 stats 子命令: 任务状态分布统计(DB 聚合 + 模块 stats 汇总)。
 
@@ -377,6 +400,13 @@ def main(argv=None):
     p_export.add_argument("--output", default=None, help="output JSONL path (default: tasks_<namespace>.jsonl)")
     p_export.add_argument("--dsn", default=None, help="PG DSN")
     p_export.set_defaults(func=_cmd_export)
+    # R54: replay 子命令(死信重放 dead→pending 人工干预)
+    p_replay = sub.add_parser("replay", help="replay dead tasks (dead→pending, manual intervention)")
+    p_replay.add_argument("--namespace", default="default", help="target namespace")
+    p_replay.add_argument("--task-id", type=int, default=None, help="replay single task (default: all dead in namespace)")
+    p_replay.add_argument("--keep-retry", action="store_true", help="preserve retry_count (default: reset to 0)")
+    p_replay.add_argument("--dsn", default=None, help="PG DSN")
+    p_replay.set_defaults(func=_cmd_replay)
 
     # 执行模式参数(无子命令时生效, 向后兼容)
     mode = ap.add_mutually_exclusive_group()
