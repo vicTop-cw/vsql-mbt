@@ -339,7 +339,7 @@ class SqliteBackend(StoreBackend):
     def write_back(self, tid, status, result, error_code, exit_code, duration_ms):
         self.conn.execute(
             "UPDATE code_tasks SET status = ?, result = ?, error_code = ?, "
-            "exit_code = ?, duration_ms = ? WHERE task_id = ?",
+            "exit_code = ?, duration_ms = ?, finished_at = CURRENT_TIMESTAMP WHERE task_id = ?",
             (status, result, error_code, exit_code, duration_ms, tid),
         )
         self.conn.commit()
@@ -609,7 +609,8 @@ class PgBackend(StoreBackend):
         cur = self.conn.cursor()
         cur.execute(
             "UPDATE meta.code_tasks SET status = %s, result = %s, "
-            "error_code = %s, exit_code = %s, duration_ms = %s WHERE task_id = %s",
+            "error_code = %s, exit_code = %s, duration_ms = %s, "
+            "finished_at = CURRENT_TIMESTAMP WHERE task_id = %s",
             (status, result, error_code, exit_code, duration_ms, tid),
         )
         self.conn.commit()

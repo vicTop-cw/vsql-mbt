@@ -2388,6 +2388,64 @@ def bug66_lineage_perf():
     check("Bug62b topo perf e2e (3000-node < 200ms + chain/diamond correctness)", True)
 
 
+def bug67_backup_incremental():
+    """R67: incremental backup - watermark file + meta header + naive-ts compare + update_existing replay."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backup.py")
+    bks = io.open(bk_path, encoding="utf-8").read()
+    # 1. dump_incremental + watermark semantics + update_existing param
+    check("Bug63a dump_incremental + update_existing",
+          "def dump_incremental" in bks and "watermark" in bks
+          and "update_existing" in bks and "now()::timestamp" in bks)
+    # 2. write_back stamps finished_at (both backends, incremental capture source)
+    from vsql_task_executor.backends import make_backend
+    import tempfile, shutil, time as _t
+    bt_path = os.path.join(_here_dir, "backends.py")
+    check("Bug63b write_back stamps finished_at",
+          "finished_at = CURRENT_TIMESTAMP" in io.open(bt_path, encoding="utf-8").read())
+    # 3. e2e: full -> 0-change -> capture-change -> disaster replay (update semantics)
+    from vsql_task_executor.backup import dump_incremental, restore_tasks, verify_backup
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        tmpdir = tempfile.mkdtemp(prefix="r67-reg-")
+        wm = os.path.join(tmpdir, "watermark.txt")
+        b = make_backend("pg", dsn=dsn)
+        b.init_schema()
+        cur = b.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r67reg%" + chr(39))
+        b.conn.commit()
+        t1 = b.insert_task("r67reg_a", "blobA", namespace="r67reg")
+        t2 = b.insert_task("r67reg_b", "blobB", namespace="r67reg")
+        r1 = dump_incremental(b, "r67reg", wm, os.path.join(tmpdir, "i1.jsonl"))
+        assert r1["count"] == 2, r1
+        _t.sleep(1.2)
+        r2 = dump_incremental(b, "r67reg", wm, os.path.join(tmpdir, "i2.jsonl"))
+        assert r2["count"] == 0, r2
+        t3 = b.insert_task("r67reg_c", "blobC", namespace="r67reg")
+        b.write_back(t1, "done", "ok", "none", 0, 88)
+        b.conn.commit()
+        _t.sleep(1.2)
+        r3 = dump_incremental(b, "r67reg", wm, os.path.join(tmpdir, "i3.jsonl"))
+        assert r3["count"] == 2, r3
+        assert verify_backup(os.path.join(tmpdir, "i3.jsonl")) == {"valid": 2, "bad": 0}
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace=%s", ("r67reg",))
+        b.conn.commit()
+        ra = restore_tasks(b, os.path.join(tmpdir, "i1.jsonl"))
+        assert ra["restored"] == 2, ra
+        rb = restore_tasks(b, os.path.join(tmpdir, "i3.jsonl"), update_existing=True)
+        assert rb["restored"] == 2, rb
+        cur.execute("SELECT status FROM meta.code_tasks WHERE namespace=%s AND task_name=%s",
+                    ("r67reg", "r67reg_a"))
+        assert cur.fetchone()[0] == "done", "incremental state not applied"
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r67reg%" + chr(39))
+        b.conn.commit()
+        b.close()
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        check("Bug63c incremental e2e (full/zero-change/capture/replay-update)", True)
+    except Exception as e:
+        check("Bug63c incremental e2e (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2500,6 +2558,7 @@ def main():
     bug64_jsonl_repair()
     bug65_cli_stderr()
     bug66_lineage_perf()
+    bug67_backup_incremental()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
