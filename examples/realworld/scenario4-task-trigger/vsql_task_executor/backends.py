@@ -113,6 +113,10 @@ class StoreBackend:
     def batch_insert_tasks(self, tasks, namespace="default"):
         raise NotImplementedError
 
+    def list_tasks(self, namespace="default", status=None, name_like=None,
+                   limit=100, offset=0):
+        raise NotImplementedError
+
     def schema_sql(self):
         raise NotImplementedError
 
@@ -262,6 +266,33 @@ class SqliteBackend(StoreBackend):
             self.conn.rollback()
             errors.append((-1, "*", "batch insert failed: " + str(e)[:100]))
         return inserted, errors
+
+    def list_tasks(self, namespace="default", status=None, name_like=None,
+                   limit=100, offset=0):
+        """R39: 任务查询——namespace/status/name_like 三过滤 + 分页。
+
+        返回 [{task_id, task_name, status, priority, depends_on, retry_count,
+               error_code, created_at, finished_at}, ...](dict 列表, 不含 code_blob 大字段)。
+        status: 精确匹配(None=全部); name_like: 子串匹配(None=不过滤);
+        limit/offset: 分页(缺省 100/0)。
+        """
+        where = ["namespace = ?"]
+        params = [namespace]
+        if status is not None:
+            where.append("status = ?")
+            params.append(status)
+        if name_like is not None:
+            where.append("task_name LIKE ?")
+            params.append("%" + name_like + "%")
+        sql = ("SELECT task_id, task_name, status, priority, depends_on, retry_count, "
+               "error_code, created_at, finished_at FROM code_tasks WHERE " +
+               " AND ".join(where) + " ORDER BY task_id LIMIT ? OFFSET ?")
+        params.extend([limit, offset])
+        cur = self.conn.execute(sql, params)
+        rows = cur.fetchall()
+        cols = ("task_id", "task_name", "status", "priority", "depends_on",
+                "retry_count", "error_code", "created_at", "finished_at")
+        return [dict(zip(cols, r)) for r in rows]
 
     def mark_running(self, tid):
         self.conn.execute("UPDATE code_tasks SET status = 'running' WHERE task_id = ?", (tid,))
@@ -466,6 +497,32 @@ class PgBackend(StoreBackend):
             self.conn.rollback()
             errors.append((-1, "*", "batch insert failed: " + str(e)[:100]))
         return inserted, errors
+
+    def list_tasks(self, namespace="default", status=None, name_like=None,
+                   limit=100, offset=0):
+        """R39: 任务查询——namespace/status/name_like 三过滤 + 分页(PG 版)。
+
+        返回 [{task_id, task_name, status, priority, depends_on, retry_count,
+               error_code, created_at, finished_at}, ...](dict 列表, 不含 code_blob 大字段)。
+        """
+        where = ["namespace = %s"]
+        params = [namespace]
+        if status is not None:
+            where.append("status = %s")
+            params.append(status)
+        if name_like is not None:
+            where.append("task_name LIKE %s")
+            params.append("%" + name_like + "%")
+        sql = ("SELECT task_id, task_name, status, priority, depends_on, retry_count, "
+               "error_code, created_at, finished_at FROM meta.code_tasks WHERE " +
+               " AND ".join(where) + " ORDER BY task_id LIMIT %s OFFSET %s")
+        params.extend([limit, offset])
+        cur = self.conn.cursor()
+        cur.execute(sql, params)
+        rows = cur.fetchall()
+        cols = ("task_id", "task_name", "status", "priority", "depends_on",
+                "retry_count", "error_code", "created_at", "finished_at")
+        return [dict(zip(cols, r)) for r in rows]
 
     def mark_running(self, tid):
         cur = self.conn.cursor()

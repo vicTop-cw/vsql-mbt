@@ -1123,6 +1123,48 @@ def bug36_batch_insert():
     check("Bug36c SQLite e2e batch (mixed tuples + trigger + priority + invalid + empty)", True)
 
 
+def bug37_list_tasks():
+    """R39: 任务查询——list_tasks 三实现 + 三过滤 + 分页 + dict 结构."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backends.py")
+    bks = io.open(bk_path, encoding="utf-8").read()
+    # 1. list_tasks 三实现(抽象+SQLite+PG)
+    check("Bug37a list_tasks in 3 impls",
+          bks.count("def list_tasks(self, namespace=") >= 3)
+    # 2. 三过滤参数(status/name_like/分页)
+    check("Bug37b list_tasks filter params",
+          "status=None" in bks and "name_like=None" in bks
+          and "limit=100" in bks and "offset=0" in bks)
+    # 3. SQLite 端到端(7 场景: ns/status/like/combo/分页/结构)
+    import tempfile
+    from vsql_task_executor.backends import make_backend
+    db = os.path.join(tempfile.mkdtemp(prefix="r39-reg-"), "tasks.db")
+    b = make_backend("sqlite", db_path=db)
+    b.init_schema()
+    b.insert_task("r39reg_alpha", "blobA", namespace="r39reg", priority=1)
+    b.insert_task("r39reg_beta", "blobB", namespace="r39reg", priority=5)
+    b.insert_task("r39reg_gamma", "blobC", namespace="r39reg")
+    b.insert_task("r39reg_alpha2", "blobD", namespace="r39regother")
+    rows = b.list_tasks(namespace="r39reg")
+    assert len(rows) == 3 and "r39reg_alpha2" not in [r["task_name"] for r in rows]
+    done_rows = b.list_tasks(namespace="r39reg", name_like="beta")
+    assert len(done_rows) == 1
+    b.write_back(done_rows[0]["task_id"], "done", "x", "none", 0, 10)
+    done2 = b.list_tasks(namespace="r39reg", status="done")
+    assert len(done2) == 1 and done2[0]["task_name"] == "r39reg_beta"
+    combo = b.list_tasks(namespace="r39reg", status="pending", name_like="gam")
+    assert len(combo) == 1 and combo[0]["task_name"] == "r39reg_gamma"
+    page1 = b.list_tasks(namespace="r39reg", limit=2, offset=0)
+    page2 = b.list_tasks(namespace="r39reg", limit=2, offset=2)
+    assert len(page1) == 2 and len(page2) == 1
+    assert "code_blob" not in page1[0]  # 大字段排除
+    assert set(page1[0].keys()) >= {"task_id", "task_name", "status", "priority", "depends_on", "retry_count"}
+    b.close()
+    import shutil
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+    check("Bug37c SQLite e2e list (ns+status+like+combo+paging+structure)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1209,6 +1251,7 @@ def main():
     bug34_chaos_suite()
     bug35_cli_subcommands()
     bug36_batch_insert()
+    bug37_list_tasks()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
