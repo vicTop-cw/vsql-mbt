@@ -1049,6 +1049,46 @@ def bug34_chaos_suite():
     check("Bug34c chaos suite e2e (6 faults injected+recovered + report + jsonl)", True)
 
 
+def bug35_cli_subcommands():
+    """R37: CLI 子命令体系——health/bench/chaos/config 四运维子命令 + 执行模式向后兼容."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    cp_path = os.path.join(_here_dir, "cli.py")
+    cps = io.open(cp_path, encoding="utf-8").read()
+    # 1. 四子命令处理器存在
+    check("Bug35a cli.py 4 subcommand handlers",
+          "def _cmd_health" in cps and "def _cmd_bench" in cps
+          and "def _cmd_chaos" in cps and "def _cmd_config" in cps)
+    # 2. 子命令注册(sub.add_parser 四处)
+    check("Bug35b sub.add_parser x4 registered",
+          cps.count("sub.add_parser") >= 4
+          and '"health"' in cps and '"bench"' in cps
+          and '"chaos"' in cps and '"config"' in cps)
+    # 3. 执行模式向后兼容(--once/--watch 无子命令时生效)
+    check("Bug35c exec mode backward compat (--once/--watch)",
+          "--once" in cps and "--watch" in cps
+          and "args.once" in cps and "args.watch" in cps)
+    # 4. CLI 真跑验证(--help 子命令列表; 子进程需 PYTHONPATH 指向包父目录)
+    import subprocess, sys as _sys
+    _parent = os.path.dirname(_here_dir)
+    _env = dict(os.environ)
+    _env["PYTHONPATH"] = _parent + os.pathsep + _env.get("PYTHONPATH", "")
+    r_help = subprocess.run([_sys.executable, "-m", "vsql_task_executor.cli", "--help"],
+                      capture_output=True, text=True, timeout=30, cwd=_here_dir, env=_env)
+    assert r_help.returncode == 0, f"cli --help should succeed: {r_help.stderr[:100]}"
+    assert "health" in r_help.stdout and "bench" in r_help.stdout
+    assert "chaos" in r_help.stdout and "config" in r_help.stdout
+    # handler 直调验证(绕过子进程 CWD 问题): health 探测输出结构
+    from vsql_task_executor.cli import _cmd_health, _cmd_config
+    import argparse
+    ns_health = argparse.Namespace()
+    rc_h = _cmd_health(ns_health)  # 无心跳 → dead → exit 1(语义正确)
+    assert rc_h in (0, 1), "health handler returns 0/1"
+    ns_config = argparse.Namespace(snapshot=False)
+    rc_c = _cmd_config(ns_config)
+    assert rc_c == 0, "config handler returns 0"
+    check("Bug35d CLI e2e (--help 4 subcommands + health/config handlers)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -1133,6 +1173,7 @@ def main():
     bug32_config_system()
     bug33_perf_baseline()
     bug34_chaos_suite()
+    bug35_cli_subcommands()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
