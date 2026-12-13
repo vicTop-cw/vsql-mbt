@@ -199,9 +199,13 @@ def _cmd_tags(args):
 
 
 def _get_backend(args):
-    """R49: 从 CLI args 构造 backend(--dsn 或环境变量 PG_DSN; sqlite 路径暂不支持 CLI)。"""
+    """R49: 从 CLI args 构造 backend(--dsn 或环境变量 PG_DSN)。
+    R109: sqlite 路径支持——args.db_path 或环境变量 VSQL_DB_PATH 优先于 PG。"""
     from .backends import make_backend
     import os as _os
+    db_path = getattr(args, "db_path", None) or _os.environ.get("VSQL_DB_PATH", "")
+    if db_path:
+        return make_backend("sqlite", db_path=db_path)
     dsn = args.dsn or _os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
     return make_backend("pg", dsn=dsn)
 
@@ -412,6 +416,7 @@ def main(argv=None):
     # health 子命令
     p_health = sub.add_parser("health", help="liveness/readiness probe")
     p_health.add_argument("--dsn", default=None, help="PG DSN (readiness DB probe)")
+    p_health.add_argument("--db-path", default=None, help="sqlite DB path (R109: sqlite readiness probe)")
     p_health.set_defaults(func=_cmd_health)
     # bench 子命令
     p_bench = sub.add_parser("bench", help="performance benchmark (real + synth)")

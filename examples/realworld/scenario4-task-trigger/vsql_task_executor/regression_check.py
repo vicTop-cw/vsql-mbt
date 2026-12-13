@@ -3444,6 +3444,30 @@ def bug106_cli_runtime_error():
     check("Bug96 CLI runtime error e2e (usage rc=2 + runtime rc=1 clean stderr)", True)
 
 
+def bug109_health_sqlite_probe():
+    """R109: health sqlite probe - --db-path/VSQL_DB_PATH no longer PG-only."""
+    import tempfile, shutil, io as _io, contextlib as _cl
+    from vsql_task_executor.cli import main
+    from vsql_task_executor.health import make_health_checker
+    tmpdir = tempfile.mkdtemp(prefix="r109-reg-")
+    db = os.path.join(tmpdir, "t.db")
+    hb = os.path.join(tmpdir, "hb.jsonl")
+    os.environ["VSQL_HEARTBEAT_FILE"] = hb
+    make_health_checker(heartbeat_path=hb, executor_id="r109reg").beat()
+    out, err = _io.StringIO(), _io.StringIO()
+    with _cl.redirect_stdout(out), _cl.redirect_stderr(err):
+        try:
+            rc = main(["health", "--db-path", db]) or 0
+        except SystemExit as e:
+            rc = e.code if isinstance(e.code, int) else 0
+    del os.environ["VSQL_HEARTBEAT_FILE"]
+    txt = out.getvalue()
+    assert "readiness: alive" in txt, "sqlite readiness broken: " + txt[:100]
+    assert rc == 0, "sqlite health rc: %s" % rc
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug97 health sqlite probe e2e (--db-path readiness alive)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3590,6 +3614,7 @@ def main():
     bug104_dead_replay_chain()
     bug105_bench_stability()
     bug106_cli_runtime_error()
+    bug109_health_sqlite_probe()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
