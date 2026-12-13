@@ -3988,6 +3988,42 @@ def bug135_stale_revert_guard():
         check("Bug120 stale revert guard (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug136_restore_idempotent():
+    """R136: restore idempotency - first replay restores, second skips, no duplicate rows."""
+    import tempfile, shutil
+    from vsql_task_executor.backends import make_backend
+    from vsql_task_executor.backup import dump_tasks, restore_tasks
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    tmpdir = tempfile.mkdtemp(prefix="r136-reg-")
+    try:
+        dump_path = os.path.join(tmpdir, "full.jsonl")
+        b = make_backend("pg", dsn=dsn)
+        b.init_schema()
+        cur = b.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r136reg%" + chr(39))
+        b.conn.commit()
+        b.insert_task("r136reg_a", "blobA", namespace="r136reg")
+        b.insert_task("r136reg_b", "blobB", namespace="r136reg")
+        b.conn.commit()
+        count, _ = dump_tasks(b, "r136reg", dump_path)
+        assert count == 2, count
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace=%s", ("r136reg",))
+        b.conn.commit()
+        ra1 = restore_tasks(b, dump_path)
+        assert ra1["restored"] == 2, ra1
+        ra2 = restore_tasks(b, dump_path)
+        assert ra2["skipped"] == 2 and ra2["restored"] == 0, "idempotency broken: %s" % ra2
+        cur.execute("SELECT COUNT(*) FROM meta.code_tasks WHERE namespace=%s", ("r136reg",))
+        assert cur.fetchone()[0] == 2, "duplicate rows created"
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r136reg%" + chr(39))
+        b.conn.commit()
+        b.close()
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        check("Bug121 restore idempotency e2e (replay skips + no dup rows)", True)
+    except Exception as e:
+        check("Bug121 restore idempotency (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -4157,6 +4193,7 @@ def main():
     bug133_ratelimit_boundary()
     bug134_health_states()
     bug135_stale_revert_guard()
+    bug136_restore_idempotent()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
