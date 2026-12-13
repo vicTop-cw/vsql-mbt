@@ -3886,6 +3886,46 @@ def bug129_codec_perf():
     check("Bug116 codec 2MB perf e2e (roundtrip + within budget)", True)
 
 
+def bug130_lineage_mixed():
+    """R130: lineage mixed - external deps tolerated, no false cycle, cycle not masked."""
+    from vsql_task_executor.lineage import build_lineage, detect_cycle, LineageError
+    tasks = [
+        {"task_id": 1, "task_name": "a", "status": "done", "depends_on": "99"},
+        {"task_id": 2, "task_name": "b", "status": "pending", "depends_on": "1"},
+        {"task_id": 3, "task_name": "c", "status": "pending", "depends_on": "1,2,98"},
+    ]
+    lg = build_lineage(tasks)
+    detect_cycle(lg)  # external deps must not false-positive as cycle
+    assert lg["edges"], "edges lost"
+    tasks_bad = tasks + [
+        {"task_id": 4, "task_name": "d", "status": "pending", "depends_on": "5"},
+        {"task_id": 5, "task_name": "e", "status": "pending", "depends_on": "4"},
+    ]
+    try:
+        detect_cycle(build_lineage(tasks_bad))
+        raise AssertionError("cycle masked by external deps")
+    except LineageError:
+        pass
+    check("Bug117 lineage mixed e2e (external tolerated + cycle not masked)", True)
+
+
+def bug133_ratelimit_boundary():
+    """R133: ratelimit boundary - token bucket exhaust/refill + sliding window reject/slide."""
+    import time as _t
+    from vsql_task_executor.ratelimit import TokenBucketRateLimiter, SlidingWindowRateLimiter
+    tb = TokenBucketRateLimiter(name="r133reg", capacity=3, refill_rate=0.1)
+    rs = [tb.try_acquire() for _ in range(4)]
+    assert rs[:3] == [True, True, True] and rs[3] is False, "token bucket boundary: %s" % rs
+    _t.sleep(11)
+    assert tb.try_acquire() is True, "refill broken"
+    sw = SlidingWindowRateLimiter(name="r133regw", max_requests=2, window_s=2)
+    a, b, c = sw.try_acquire(), sw.try_acquire(), sw.try_acquire()
+    assert (a, b, c) == (True, True, False), "sliding window boundary"
+    _t.sleep(2.1)
+    assert sw.try_acquire() is True, "window slide broken"
+    check("Bug118 ratelimit boundary e2e (bucket + sliding window)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -4051,6 +4091,8 @@ def main():
     bug127_all_surface()
     bug128_cli_batch_flag()
     bug129_codec_perf()
+    bug130_lineage_mixed()
+    bug133_ratelimit_boundary()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
