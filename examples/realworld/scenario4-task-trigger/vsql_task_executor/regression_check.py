@@ -3761,6 +3761,36 @@ def bug123_callback_isolation():
     check("Bug110 callback isolation e2e (bad callback + delivery + good cb fired)", True)
 
 
+def bug124_distlock_sqlite_recovery():
+    """R124: sqlite distlock recovery - dead pid stale-cleaned, live holder protected, overage cleaned."""
+    import tempfile, shutil, json as _json, time as _t
+    from vsql_task_executor.distlock import make_dist_lock
+    tmpdir = tempfile.mkdtemp(prefix="r124-reg-")
+    db = os.path.join(tmpdir, "t.db")
+    # 1. dead-pid lock -> stale cleanup + re-acquire
+    l = make_dist_lock("sqlite", db_path=db, lock_name="r124reg", executor_id="B")
+    with io.open(l.lock_path, "w", encoding="utf-8") as f:
+        _json.dump({"pid": 999999999, "executor_id": "dead", "ts": _t.time()}, f)
+    assert l.try_acquire() is True, "dead-pid recovery broken"
+    # 2. live holder (own pid) protected from wrongful takeover
+    l2 = make_dist_lock("sqlite", db_path=db, lock_name="r124reg2", executor_id="B")
+    l2.try_acquire()
+    with io.open(l2.lock_path, "w", encoding="utf-8") as f:
+        _json.dump({"pid": os.getpid(), "executor_id": "live", "ts": _t.time()}, f)
+    l3 = make_dist_lock("sqlite", db_path=db, lock_name="r124reg2", executor_id="C")
+    assert l3.try_acquire() is False, "live holder wrongly displaced"
+    # 3. overage lock (old ts but live pid = pid reuse) stale-cleaned
+    with io.open(l2.lock_path, "w", encoding="utf-8") as f:
+        _json.dump({"pid": os.getpid(), "executor_id": "reuse", "ts": _t.time() - 99999}, f)
+    l4 = make_dist_lock("sqlite", db_path=db, lock_name="r124reg2", executor_id="D")
+    assert l4.try_acquire() is True, "overage lock not cleaned"
+    l.release()
+    l2.release()
+    l4.release()
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug111 sqlite distlock recovery e2e (dead pid + live protection + overage)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3920,6 +3950,7 @@ def main():
     bug121_timeout_enforced()
     bug122_incr_same_second()
     bug123_callback_isolation()
+    bug124_distlock_sqlite_recovery()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
