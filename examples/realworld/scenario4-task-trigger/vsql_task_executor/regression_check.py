@@ -3612,6 +3612,22 @@ def bug114_lineage_cycle():
     check("Bug102 lineage cycle e2e (2/3-node + self-dep raise, acyclic silent)", True)
 
 
+def bug115_config_env_dynamic():
+    """R115: config env dynamic source - env read not cached, change immediate, removal falls back."""
+    from vsql_task_executor.config import make_config
+    os.environ["VSQL_HEARTBEAT_FILE"] = "/tmp/hb1.jsonl"
+    c1 = make_config()
+    v1 = c1.get("heartbeat_file")
+    assert v1 == "/tmp/hb1.jsonl", "env not read: %s" % v1
+    os.environ["VSQL_HEARTBEAT_FILE"] = "/tmp/hb2.jsonl"
+    v2 = c1.get("heartbeat_file")
+    assert v2 == "/tmp/hb2.jsonl", "env change not picked up (cached?): %s" % v2
+    del os.environ["VSQL_HEARTBEAT_FILE"]
+    v3 = c1.get("heartbeat_file")
+    assert v3 != "/tmp/hb2.jsonl", "env removal not reflected"
+    check("Bug103 config env dynamic e2e (read + immediate change + removal fallback)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3764,6 +3780,7 @@ def main():
     bug112_cancel_terminal()
     bug113_scan_repair_perline()
     bug114_lineage_cycle()
+    bug115_config_env_dynamic()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
