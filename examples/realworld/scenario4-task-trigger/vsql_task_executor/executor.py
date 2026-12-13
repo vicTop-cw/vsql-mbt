@@ -536,10 +536,15 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
                 _rc = _rc_row[0] if _rc_row else 0
                 if _rc < MAX_RETRY:
                     cur.execute(
-                        "UPDATE meta.code_tasks SET status = 'pending', retry_count = %s WHERE task_id = %s",
-                        (_rc + 1, tid),
+                        "UPDATE meta.code_tasks SET status = 'pending', retry_count = retry_count + 1 "
+                        "WHERE task_id = %s AND status = 'failed'",
+                        (tid,),
                     )
                     conn.commit()
+                    # R135: 守卫落空(status 已非 running——被取消/被恢复回收)则不回退不审计
+                    if cur.rowcount == 0:
+                        results.append(TaskResult(tid, "skipped", "stale worker: status changed", error_code, exit_code, duration_ms))
+                        continue
                     # R28: 审计打点——重试回退(failed → pending)
                     try:
                         _al.log(tid, namespace, "retried", "failed", "pending",
@@ -605,8 +610,9 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
             _rc = _rc_row[0] if _rc_row else 0
             if _rc < MAX_RETRY:
                 cur.execute(
-                    "UPDATE meta.code_tasks SET status = 'pending', retry_count = %s WHERE task_id = %s",
-                    (_rc + 1, tid),
+                    "UPDATE meta.code_tasks SET status = 'pending', retry_count = retry_count + 1 "
+                    "WHERE task_id = %s AND status = 'failed'",
+                    (tid,),
                 )
                 conn.commit()
                 if not quiet:

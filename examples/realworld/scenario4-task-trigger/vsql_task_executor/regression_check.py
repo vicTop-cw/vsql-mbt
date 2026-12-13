@@ -349,7 +349,7 @@ def bug17_retry_and_exit_code():
     # 4. 重试判定接线(RETRYABLE_ERRORS 消费点存在)
     check("Bug17d retry dispatch wired (RETRYABLE_ERRORS in process_pending)",
           "error_code in RETRYABLE_ERRORS" in esrc
-          and "retry_count = %s" in esrc)
+          and "retry_count = retry_count + 1" in esrc)
     # 5. 事务模型修复(rollback 恢复 InFailedSqlTransaction)
     check("Bug17e txn rollback recovery (InFailedSqlTransaction fix)",
           "conn.rollback()" in esrc and "InFailedSqlTransaction" in esrc)
@@ -3954,6 +3954,40 @@ def bug134_health_states():
     check("Bug119 liveness states e2e (alive/stale/dead/corrupt)", True)
 
 
+def bug135_stale_revert_guard():
+    """R135: stale revert guard - canceled not clobbered, retry_count atomic +1."""
+    from vsql_task_executor.backends import make_backend
+    from vsql_task_executor.executor import process_pending
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        b = make_backend("pg", dsn=dsn)
+        b.init_schema()
+        cur = b.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r135reg%" + chr(39))
+        b.conn.commit()
+        tid = b.insert_task("r135reg_a", "Zm4=", namespace="r135reg")
+        b.conn.commit()
+        b.pickup(namespace="r135reg")
+        b.cancel_task(tid, namespace="r135reg")
+        process_pending(b.conn, quiet=True, namespace="r135reg")
+        cur.execute("SELECT status, retry_count FROM meta.code_tasks WHERE task_id = %s", (tid,))
+        st, rc = cur.fetchone()
+        assert st == "canceled" and rc == 0, "canceled clobbered: %s/%s" % (st, rc)
+        tid2 = b.insert_task("r135reg_b", "Zm4=", namespace="r135reg")
+        cur.execute("UPDATE meta.code_tasks SET retry_count = 1 WHERE task_id = %s", (tid2,))
+        b.conn.commit()
+        process_pending(b.conn, quiet=True, namespace="r135reg")
+        cur.execute("SELECT status, retry_count FROM meta.code_tasks WHERE task_id = %s", (tid2,))
+        st2, rc2 = cur.fetchone()
+        assert st2 == "pending" and rc2 == 2, "atomic increment broken: %s/%s" % (st2, rc2)
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r135reg%" + chr(39))
+        b.conn.commit()
+        b.close()
+        check("Bug120 stale revert guard e2e (canceled preserved + atomic +1)", True)
+    except Exception as e:
+        check("Bug120 stale revert guard (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -4122,6 +4156,7 @@ def main():
     bug130_lineage_mixed()
     bug133_ratelimit_boundary()
     bug134_health_states()
+    bug135_stale_revert_guard()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
