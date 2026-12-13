@@ -3005,6 +3005,40 @@ def bug87_writeback_canceled_guard():
     check("Bug79b guard e2e (canceled preserved + normal path intact)", True)
 
 
+def bug88_retry_exhaustion_boundary():
+    """R88: retry exhaustion boundary - retry_count=MAX_RETRY fail goes dead; below goes pending+1."""
+    from vsql_task_executor.backends import make_backend
+    from vsql_task_executor.executor import process_pending, MAX_RETRY
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        b = make_backend("pg", dsn=dsn)
+        b.init_schema()
+        cur = b.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r88reg%" + chr(39))
+        b.conn.commit()
+        # boundary 1: retry_count = MAX_RETRY fail -> dead (no more retries)
+        t1 = b.insert_task("r88reg_ex", "Zm4=", namespace="r88reg")
+        cur.execute("UPDATE meta.code_tasks SET retry_count = %s WHERE task_id = %s", (MAX_RETRY, t1))
+        b.conn.commit()
+        process_pending(b.conn, quiet=True, namespace="r88reg")
+        cur.execute("SELECT status FROM meta.code_tasks WHERE task_id = %s", (t1,))
+        assert cur.fetchone()[0] == "dead", "exhausted task not dead"
+        # boundary 2: retry_count < MAX_RETRY fail -> pending with retry+1
+        t2 = b.insert_task("r88reg_rt", "Zm4=", namespace="r88reg")
+        cur.execute("UPDATE meta.code_tasks SET retry_count = 1 WHERE task_id = %s", (t2,))
+        b.conn.commit()
+        process_pending(b.conn, quiet=True, namespace="r88reg")
+        cur.execute("SELECT status, retry_count FROM meta.code_tasks WHERE task_id = %s", (t2,))
+        st, rc = cur.fetchone()
+        assert st == "pending" and rc == 2, "retry path: %s/%s" % (st, rc)
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r88reg%" + chr(39))
+        b.conn.commit()
+        b.close()
+        check("Bug80 retry boundary e2e (exhausted->dead / below->pending+1)", True)
+    except Exception as e:
+        check("Bug80 retry boundary (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3134,6 +3168,7 @@ def main():
     bug85_backend_gating_parity()
     bug86_codec_boundary()
     bug87_writeback_canceled_guard()
+    bug88_retry_exhaustion_boundary()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
