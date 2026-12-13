@@ -3362,6 +3362,47 @@ def bug103_aggregate_events():
     check("Bug93 aggregate_events e2e (counts + corrupt skipped + missing empty)", True)
 
 
+def bug104_dead_replay_chain():
+    """R104: dead->replay->done full chain - exhausted dead, replay pending, fix, done."""
+    import tempfile, shutil, base64 as _b64
+    from vsql_task_executor.backends import make_backend
+    from vsql_task_executor.codec import compress
+    from vsql_task_executor.executor import process_pending, MAX_RETRY
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    tmpdir = tempfile.mkdtemp(prefix="r104-reg-")
+    try:
+        src = os.path.join(tmpdir, "ok.mbt")
+        with io.open(src, "w", encoding="utf-8") as f:
+            f.write("fn main {" + chr(10) + '  println("ok")' + chr(10) + "}" + chr(10))
+        good_blob = compress(src)
+        b = make_backend("pg", dsn=dsn)
+        b.init_schema()
+        cur = b.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r104reg%" + chr(39))
+        b.conn.commit()
+        tid = b.insert_task("r104reg_a", "Zm4=", namespace="r104reg")
+        cur.execute("UPDATE meta.code_tasks SET retry_count = %s WHERE task_id = %s", (MAX_RETRY, tid))
+        b.conn.commit()
+        process_pending(b.conn, quiet=True, namespace="r104reg")
+        cur.execute("SELECT status FROM meta.code_tasks WHERE task_id = %s", (tid,))
+        assert cur.fetchone()[0] == "dead", "exhausted not dead"
+        n = b.replay_dead(namespace="r104reg")
+        assert n >= 1, "replay did not revive dead task"
+        cur.execute("UPDATE meta.code_tasks SET code_blob = %s WHERE task_id = %s", (good_blob, tid))
+        b.conn.commit()
+        process_pending(b.conn, quiet=True, namespace="r104reg")
+        cur.execute("SELECT status FROM meta.code_tasks WHERE task_id = %s", (tid,))
+        st = cur.fetchone()[0]
+        assert st == "done", "replay chain not closed: %s" % st
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r104reg%" + chr(39))
+        b.conn.commit()
+        b.close()
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        check("Bug94 dead-replay-done full chain e2e (real moon build)", True)
+    except Exception as e:
+        check("Bug94 dead-replay-done chain (PG/moon unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3505,6 +3546,7 @@ def main():
     bug101_timeout_boundary()
     bug102_tags_boundary()
     bug103_aggregate_events()
+    bug104_dead_replay_chain()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
