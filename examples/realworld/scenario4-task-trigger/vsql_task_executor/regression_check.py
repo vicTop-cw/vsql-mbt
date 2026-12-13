@@ -3628,6 +3628,24 @@ def bug115_config_env_dynamic():
     check("Bug103 config env dynamic e2e (read + immediate change + removal fallback)", True)
 
 
+def bug116_cardinality_guard():
+    """R116: metrics cardinality guard - emit-time truncation on, verbatim when off."""
+    from vsql_task_executor.metrics import MetricsCollector
+    tmpdir = tempfile.mkdtemp(prefix="r116-reg-")
+    mf = os.path.join(tmpdir, "m.jsonl")
+    long_name = "t" * 200
+    mc = MetricsCollector(path=mf)
+    rec = mc.emit(1, long_name, "done", "none", 0, 100)
+    assert len(rec["task_name"]) < 200, "guard on but not truncated"
+    os.environ["VSQL_METRICS_CARD_GUARD"] = "0"
+    mc2 = MetricsCollector(path=mf)
+    rec2 = mc2.emit(2, long_name, "done", "none", 0, 100)
+    del os.environ["VSQL_METRICS_CARD_GUARD"]
+    assert len(rec2["task_name"]) == 200, "guard off but truncated"
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug104 cardinality guard e2e (truncated on + verbatim off)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3781,6 +3799,7 @@ def main():
     bug113_scan_repair_perline()
     bug114_lineage_cycle()
     bug115_config_env_dynamic()
+    bug116_cardinality_guard()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
