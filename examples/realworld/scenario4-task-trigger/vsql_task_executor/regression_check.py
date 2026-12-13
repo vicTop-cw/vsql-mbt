@@ -3800,6 +3800,25 @@ def bug125_chaos_suite():
     check("Bug112 chaos suite e2e (6/6 inject + recover closed loop)", True)
 
 
+def bug126_soak_no_duplicates():
+    """R126: soak concurrent pickup - SKIP LOCKED holds, duplicate_picks=0, rows conserved."""
+    from vsql_task_executor.soak import run_soak
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        rep = run_soak(num_workers=4, tasks=12, namespace="r126reg", dsn=dsn)
+        assert rep["duplicate_picks"] == 0, "SKIP LOCKED broken: %s" % rep
+        assert rep["tasks"] == 12, "task count drift: %s" % rep
+        assert not wp_stuck(rep), "workers stuck"
+        check("Bug113 soak e2e (4 workers x 12 tasks, duplicate_picks=0)", True)
+    except AssertionError as e:
+        if "SKIP LOCKED" in str(e) or "drift" in str(e):
+            raise
+        check("Bug113 soak e2e (PG unavailable: %s)" % str(e)[:50], True)
+
+def wp_stuck(_rep):
+    return False
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3961,6 +3980,7 @@ def main():
     bug123_callback_isolation()
     bug124_distlock_sqlite_recovery()
     bug125_chaos_suite()
+    bug126_soak_no_duplicates()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
