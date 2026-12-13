@@ -3867,6 +3867,25 @@ def bug128_cli_batch_flag():
     check("Bug115 batch --file e2e (flag form + init_schema + bad-line tolerated + missing clean)", True)
 
 
+def bug129_codec_perf():
+    """R129: codec large-file perf - 2MB roundtrip within 5s budget, fidelity intact."""
+    import tempfile, shutil, time as _t
+    from vsql_task_executor.codec import compress, decompress
+    tmpdir = tempfile.mkdtemp(prefix="r129-reg-")
+    p = os.path.join(tmpdir, "big.mbt")
+    with io.open(p, "w", encoding="utf-8") as f:
+        f.write("fn helper_xx() {}" + chr(10) * 50000)
+    t0 = _t.perf_counter()
+    blob = compress(p)
+    t1 = _t.perf_counter()
+    meta = decompress(blob)
+    t2 = _t.perf_counter()
+    assert meta["src"] == io.open(p, encoding="utf-8").read(), "roundtrip mismatch"
+    assert (t1 - t0) < 5 and (t2 - t1) < 5, "perf regression: %.0fms/%.0fms" % ((t1 - t0) * 1000, (t2 - t1) * 1000)
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug116 codec 2MB perf e2e (roundtrip + within budget)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -4031,6 +4050,7 @@ def main():
     bug126_soak_no_duplicates()
     bug127_all_surface()
     bug128_cli_batch_flag()
+    bug129_codec_perf()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
