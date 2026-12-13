@@ -3689,6 +3689,26 @@ def bug118_workerpool_stop_drain():
         check("Bug107 workerpool stop drain (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug121_timeout_enforced():
+    """R121: timeout enforcement - _run_isolated kills direct child promptly (TimeoutExpired < 5s)."""
+    import sys as _sys, time as _t
+    import subprocess as _sub
+    from vsql_task_executor.executor import _run_isolated
+    t0 = _t.time()
+    try:
+        _run_isolated([_sys.executable, "-c", "import time; time.sleep(30)"], cwd=".", timeout=1)
+        raise AssertionError("timeout NOT raised")
+    except _sub.TimeoutExpired:
+        dt = _t.time() - t0
+        assert dt < 5, "timeout not enforced promptly: %.1fs" % dt
+    # timeout_s boundary ternary (0=default, >0 override) still wired
+    from vsql_task_executor import executor as _ex
+    import inspect as _inspect
+    _src = _inspect.getsource(_ex.compile_and_run)
+    assert "timeout_s if timeout_s > 0 else 120" in _src and "timeout_s if timeout_s > 0 else 30" in _src
+    check("Bug108 timeout enforcement e2e (child killed promptly + ternary wired)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3845,6 +3865,7 @@ def main():
     bug116_cardinality_guard()
     bug117_notify_events_filter()
     bug118_workerpool_stop_drain()
+    bug121_timeout_enforced()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
