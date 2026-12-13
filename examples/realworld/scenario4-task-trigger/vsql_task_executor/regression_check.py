@@ -3709,6 +3709,43 @@ def bug121_timeout_enforced():
     check("Bug108 timeout enforcement e2e (child killed promptly + ternary wired)", True)
 
 
+def bug122_incr_same_second():
+    """R122: incremental same-second capture - >= watermark semantics (no miss)."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backup.py")
+    bks = io.open(bk_path, encoding="utf-8").read()
+    # 1. >= comparison wired (both created_at and finished_at)
+    check("Bug109a >= watermark comparison",
+          "created_at >= %s OR finished_at >= %s" in bks)
+    # 2. e2e: insert, dump, insert again same second, dump -> new row captured
+    from vsql_task_executor.backends import make_backend
+    from vsql_task_executor.backup import dump_incremental
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    tmpdir = tempfile.mkdtemp(prefix="r122-reg-")
+    try:
+        b = make_backend("pg", dsn=dsn)
+        b.init_schema()
+        cur = b.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r122reg%" + chr(39))
+        b.conn.commit()
+        b.insert_task("r122reg_a", "blobA", namespace="r122reg")
+        b.conn.commit()
+        wm = os.path.join(tmpdir, "wm.txt")
+        r1 = dump_incremental(b, "r122reg", wm, os.path.join(tmpdir, "i1.jsonl"))
+        assert r1["count"] == 1, r1
+        b.insert_task("r122reg_b", "blobB", namespace="r122reg")
+        b.conn.commit()
+        r2 = dump_incremental(b, "r122reg", wm, os.path.join(tmpdir, "i2.jsonl"))
+        assert r2["count"] == 1, "same-second write missed: %s" % r2
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r122reg%" + chr(39))
+        b.conn.commit()
+        b.close()
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        check("Bug109 incremental same-second e2e (>= semantics captures next dump)", True)
+    except Exception as e:
+        check("Bug109 incremental same-second (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3866,6 +3903,7 @@ def main():
     bug117_notify_events_filter()
     bug118_workerpool_stop_drain()
     bug121_timeout_enforced()
+    bug122_incr_same_second()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

@@ -221,7 +221,7 @@ def dump_incremental(backend, namespace, watermark_path, output=None):
             "error_code, exit_code, duration_ms, depends_on, priority, timeout_s, "
             "retry_count, tags, created_at, finished_at "
             "FROM meta.code_tasks WHERE namespace = %s "
-            "AND (created_at > %s OR finished_at > %s) ORDER BY task_id",
+            "AND (created_at >= %s OR finished_at >= %s) ORDER BY task_id",
             (namespace, last, last),
         )
     else:
