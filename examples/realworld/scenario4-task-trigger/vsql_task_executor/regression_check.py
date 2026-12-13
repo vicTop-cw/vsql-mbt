@@ -3746,6 +3746,21 @@ def bug122_incr_same_second():
         check("Bug109 incremental same-second (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug123_callback_isolation():
+    """R123: notifier callback exception isolation - bad callback does not break delivery."""
+    from vsql_task_executor.notifier import make_notifier
+    nt = make_notifier()
+    fired = []
+    def bad_cb(ev, **kw):
+        raise RuntimeError("boom")
+    nt.on_event(bad_cb)
+    nt.on_event(lambda ev, **kw: fired.append(ev))
+    r = nt.notify("done", 1, "ns", "running", "done", extra={})
+    assert r is True, "delivery broken by bad callback: %s" % r
+    assert len(fired) == 1, "good callback skipped: %s" % fired
+    check("Bug110 callback isolation e2e (bad callback + delivery + good cb fired)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3904,6 +3919,7 @@ def main():
     bug118_workerpool_stop_drain()
     bug121_timeout_enforced()
     bug122_incr_same_second()
+    bug123_callback_isolation()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
