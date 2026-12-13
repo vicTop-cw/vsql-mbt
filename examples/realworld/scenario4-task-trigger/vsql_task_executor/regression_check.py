@@ -3926,6 +3926,34 @@ def bug133_ratelimit_boundary():
     check("Bug118 ratelimit boundary e2e (bucket + sliding window)", True)
 
 
+def bug134_health_states():
+    """R134: heartbeat liveness states - fresh alive, stale, missing dead, corrupt dead."""
+    import tempfile, shutil, json as _json, io as _io, time as _t
+    from vsql_task_executor.health import make_health_checker
+    tmpdir = tempfile.mkdtemp(prefix="r134-reg-")
+    hb = os.path.join(tmpdir, "hb.jsonl")
+    hc = make_health_checker(heartbeat_path=hb, executor_id="r134reg")
+    hc.beat()
+    s1, _ = hc.liveness()
+    assert s1 == "alive", "fresh beat not alive: %s" % s1
+    # stale: rewrite last beat ts to 120s ago
+    lines = _io.open(hb, encoding="utf-8").read().splitlines()
+    rec = _json.loads(lines[-1])
+    rec["ts"] = _t.strftime("%Y-%m-%dT%H:%M:%S", _t.localtime(_t.time() - 120))
+    lines[-1] = _json.dumps(rec)
+    _io.open(hb, "w", encoding="utf-8").write(chr(10).join(lines) + chr(10))
+    s2, _ = hc.liveness()
+    assert s2 == "stale", "stale not detected: %s" % s2
+    # missing -> dead; corrupt -> dead
+    s3, _ = make_health_checker(heartbeat_path=os.path.join(tmpdir, "nope.jsonl")).liveness()
+    assert s3 == "dead", "missing file not dead: %s" % s3
+    _io.open(hb, "w", encoding="utf-8").write("{corrupt" + chr(10))
+    s4, _ = hc.liveness()
+    assert s4 == "dead", "corrupt file not dead: %s" % s4
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug119 liveness states e2e (alive/stale/dead/corrupt)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -4093,6 +4121,7 @@ def main():
     bug129_codec_perf()
     bug130_lineage_mixed()
     bug133_ratelimit_boundary()
+    bug134_health_states()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
