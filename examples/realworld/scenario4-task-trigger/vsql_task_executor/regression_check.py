@@ -3791,6 +3791,15 @@ def bug124_distlock_sqlite_recovery():
     check("Bug111 sqlite distlock recovery e2e (dead pid + live protection + overage)", True)
 
 
+def bug125_chaos_suite():
+    """R125: chaos suite - 6 fault injections all inject + recover (closed loop)."""
+    from vsql_task_executor.chaos import run_chaos_suite
+    rep = run_chaos_suite()
+    assert len(rep.results) == 6, "suite incomplete: %s" % len(rep.results)
+    assert rep.all_passed(), "chaos suite has FAIL items: %s" % rep.format()
+    check("Bug112 chaos suite e2e (6/6 inject + recover closed loop)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3951,6 +3960,7 @@ def main():
     bug122_incr_same_second()
     bug123_callback_isolation()
     bug124_distlock_sqlite_recovery()
+    bug125_chaos_suite()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
