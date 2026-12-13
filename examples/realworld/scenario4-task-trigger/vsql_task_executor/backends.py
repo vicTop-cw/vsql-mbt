@@ -134,6 +134,9 @@ class SqliteBackend(StoreBackend):
     def __init__(self, db_path):
         self.conn = sqlite3.connect(db_path)
         self.conn.execute("PRAGMA journal_mode=WAL")
+        # R73: 显式 busy_timeout(毫秒)——不依赖 Python sqlite3 默认 5s 隐式行为;
+        # 多 worker 并发写时锁冲突等待 15s 后才报 database is locked
+        self.conn.execute("PRAGMA busy_timeout = 15000")
 
     def schema_sql(self):
         return SCHEMA_SQLITE

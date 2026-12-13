@@ -2500,6 +2500,48 @@ def bug71_lineage_external_dep():
     check("Bug66b mixed in-graph/external deps (order=[1, 2])", True)
 
 
+def bug73_sqlite_hardening():
+    """R73: SQLite WAL + explicit busy_timeout - multi-worker concurrent write hardening."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backends.py")
+    bks = io.open(bk_path, encoding="utf-8").read()
+    # 1. explicit pragmas in SqliteBackend (no reliance on implicit defaults)
+    check("Bug67a WAL + busy_timeout pragmas",
+          "PRAGMA journal_mode=WAL" in bks and "PRAGMA busy_timeout = 15000" in bks)
+    # 2. e2e: pragma values live + 4-thread concurrent writes zero errors
+    import tempfile, shutil, threading
+    from vsql_task_executor.backends import make_backend
+    db = os.path.join(tempfile.mkdtemp(prefix="r73-reg-"), "t.db")
+    b = make_backend("sqlite", db_path=db)
+    b.init_schema()
+    mode = b.conn.execute("PRAGMA journal_mode").fetchone()[0]
+    timeout = b.conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    assert mode == "wal" and timeout == 15000, (mode, timeout)
+    tid = b.insert_task("hot", "blob", namespace="r73reg")
+    b.close()
+    errors = []
+    def _r73_worker(n):
+        try:
+            w = make_backend("sqlite", db_path=db)
+            w.init_schema()
+            for i in range(40):
+                w.conn.execute("UPDATE code_tasks SET retry_count = retry_count + 1 WHERE task_id = ?", (tid,))
+                w.conn.execute("INSERT INTO code_tasks (task_name, code_blob, namespace) VALUES (?,?,?)",
+                               ("w%d_%d" % (n, i), "b", "r73reg"))
+                w.conn.commit()
+            w.close()
+        except Exception as e:
+            errors.append(str(e)[:60])
+    _r73_threads = [threading.Thread(target=_r73_worker, args=(t,)) for t in range(4)]
+    for t in _r73_threads:
+        t.start()
+    for t in _r73_threads:
+        t.join()
+    assert not errors, "concurrent write errors: %s" % errors[:3]
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+    check("Bug73b sqlite concurrent e2e (4x80 statements zero errors)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2616,6 +2658,7 @@ def main():
     bug68_new_modules_e2e()
     bug70_soak()
     bug71_lineage_external_dep()
+    bug73_sqlite_hardening()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
