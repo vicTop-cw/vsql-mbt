@@ -2974,6 +2974,37 @@ def bug86_codec_boundary():
     check("Bug78b codec boundary e2e (empty/oversized/non-UTF8/truncated/tamper)", True)
 
 
+def bug87_writeback_canceled_guard():
+    """R87: write_back canceled-guard - canceled preserved on write_back, normal path intact."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backends.py")
+    bks = io.open(bk_path, encoding="utf-8").read()
+    # 1. canceled guard in both backends write_back (status != canceled)
+    check("Bug79a write_back canceled guard (both backends)",
+          bks.count("status != 'canceled'") >= 2)
+    # 2. e2e: sqlite cancel -> write_back -> canceled preserved; pending -> done normal
+    import tempfile, shutil
+    from vsql_task_executor.backends import make_backend
+    db = os.path.join(tempfile.mkdtemp(prefix="r87-reg-"), "t.db")
+    b = make_backend("sqlite", db_path=db)
+    b.init_schema()
+    tid = b.insert_task("r87reg_a", "blob", namespace="r87reg")
+    b.conn.commit()
+    b.pickup(namespace="r87reg")
+    b.cancel_task(tid, namespace="r87reg")
+    b.write_back(tid, "done", "ok", "none", 0, 100)
+    st = [r for r in b.list_tasks(namespace="r87reg") if r["task_id"] == tid][0]["status"]
+    assert st == "canceled", "canceled overwritten: %s" % st
+    tid2 = b.insert_task("r87reg_b", "blob", namespace="r87reg")
+    b.conn.commit()
+    b.write_back(tid2, "done", "ok", "none", 0, 50)
+    st2 = [r for r in b.list_tasks(namespace="r87reg") if r["task_id"] == tid2][0]["status"]
+    assert st2 == "done", "normal write_back broken: %s" % st2
+    b.close()
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+    check("Bug79b guard e2e (canceled preserved + normal path intact)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3102,6 +3133,7 @@ def main():
     bug82_quota_audit()
     bug85_backend_gating_parity()
     bug86_codec_boundary()
+    bug87_writeback_canceled_guard()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
