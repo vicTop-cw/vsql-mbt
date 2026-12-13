@@ -4111,6 +4111,20 @@ def bug139_config_priority():
     check("Bug124 config priority e2e (TOML nested + env override + builtin + caller)", True)
 
 
+def bug140_templates_registry():
+    """R140: templates registry - validate_all passes, by-type listing, get_template works."""
+    from vsql_task_executor.templates import list_templates, get_template, templates_by_type, validate_all
+    ok, problems = validate_all()
+    assert ok, "template registry invalid: %s" % problems
+    names = list_templates()
+    assert len(names) >= 6, "template count regression: %s" % names
+    tt = templates_by_type("moonbit")
+    assert "moonbit-hello" in tt, "moonbit templates missing: %s" % tt
+    t = get_template(names[0])
+    assert t is not None, "get_template miss"
+    check("Bug125 templates registry e2e (validate + by-type + get)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -4284,6 +4298,7 @@ def main():
     bug137_tail_window_boundary()
     bug138_workerpool_stats()
     bug139_config_priority()
+    bug140_templates_registry()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
