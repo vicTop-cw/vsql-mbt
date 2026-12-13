@@ -3091,6 +3091,38 @@ def bug90_sandbox_rules():
     check("Bug82b 8 adversarial patterns all blocked", True)
 
 
+def bug91_quota_corrupt_recovery():
+    """R91: quota TOML corruption recovery - corrupt reload degrades, repaired reload recovers."""
+    import tempfile, shutil, time as _t
+    import vsql_task_executor.quota as qmod
+    from vsql_task_executor.quota import make_quota_manager
+    tmpdir = tempfile.mkdtemp(prefix="r91-reg-")
+    tp = os.path.join(tmpdir, "vsql.toml")
+    with io.open(tp, "w", encoding="utf-8") as f:
+        f.write("[quotas]" + chr(10) + "default = 100" + chr(10) + "tenant-x = 77" + chr(10))
+    os.environ["VSQL_QUOTA_CONFIG"] = tp
+    qmod._qcache.clear()
+    qm = make_quota_manager()
+    assert qm.get_quota("tenant-x") == 77
+    # corrupt: reload degrades without crash
+    with io.open(tp, "w", encoding="utf-8") as f:
+        f.write("not [valid")
+    qm.reload()
+    v = qm.get_quota("tenant-x")
+    assert v in (77, 100), "crash on corrupt reload"
+    # repaired: hot-reload recovers new values
+    with io.open(tp, "w", encoding="utf-8") as f:
+        f.write("[quotas]" + chr(10) + "default = 300" + chr(10) + "tenant-x = 900" + chr(10))
+    os.utime(tp, (_t.time() + 2, _t.time() + 2))
+    qm.reload()
+    assert qm.get_quota("tenant-x") == 900, "recovery failed"
+    assert qm.get_quota("tenant-new") == 300
+    del os.environ["VSQL_QUOTA_CONFIG"]
+    qmod._qcache.clear()
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug83 corrupt TOML recovery e2e (degrade + repair-recover)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3223,6 +3255,7 @@ def main():
     bug88_retry_exhaustion_boundary()
     bug89_stale_sweep()
     bug90_sandbox_rules()
+    bug91_quota_corrupt_recovery()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
