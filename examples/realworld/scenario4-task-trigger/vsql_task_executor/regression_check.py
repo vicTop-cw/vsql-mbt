@@ -4090,6 +4090,27 @@ def bug138_workerpool_stats():
         check("Bug138 workerpool stats (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug139_config_priority():
+    """R139: config three-level priority - TOML nested read, env overrides, defaults, caller fallback."""
+    import tempfile, shutil, io as _io
+    from vsql_task_executor.config import make_config
+    tmpdir = tempfile.mkdtemp(prefix="r139-reg-")
+    tp = os.path.join(tmpdir, "vsql.toml")
+    with _io.open(tp, "w", encoding="utf-8") as f:
+        f.write("[limits]" + chr(10) + "max_retry = 5" + chr(10) + 'heartbeat_file = "/tmp/toml-hb.jsonl"' + chr(10))
+    c = make_config(config_path=tp)
+    v1 = c.get("max_retry")
+    assert v1 == 5, "TOML nested not read: %s" % v1
+    os.environ["VSQL_HEARTBEAT_FILE"] = "/tmp/env-hb.jsonl"
+    v2 = c.get("heartbeat_file")
+    assert v2 == "/tmp/env-hb.jsonl", "env did not override TOML: %s" % v2
+    del os.environ["VSQL_HEARTBEAT_FILE"]
+    assert c.get("batch_limit") is not None, "builtin default missing"
+    assert c.get("nonexistent_key_xyz", "fallback") == "fallback", "caller default broken"
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug124 config priority e2e (TOML nested + env override + builtin + caller)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -4262,6 +4283,7 @@ def main():
     bug136_restore_idempotent()
     bug137_tail_window_boundary()
     bug138_workerpool_stats()
+    bug139_config_priority()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
