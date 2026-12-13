@@ -26,6 +26,9 @@ DENY_PATTERNS = [
     # 网络外联(moonbit 无原生网络库, 防 FFI 绕过与未来扩展)
     (r"\bimport\s*\{[^}]*\b(net|http|socket|tls)\b", "network import"),
     (r"\b(sys|os)\.(system|exec|popen|spawn)\b", "process spawn"),
+    # R90: Python 标准库越权(subprocess/网络客户端——moonbit 沙箱同样拒绝)
+    (r"\bsubprocess\b", "subprocess module"),
+    (r"\b(urllib|urllib2|requests|http\.client|ftplib|telnetlib|smtplib)\b", "network client"),
     # 文件系统越权(绝对路径写, 只允许 workdir 相对)
     (r"\b(write|open|create|remove|rename|mkdir)\s*\(\s*[\"'][A-Za-z]:[\\/]", "absolute path write (Windows)"),
     (r"\b(write|open|create|remove|rename|mkdir)\s*\(\s*[\"']/(?!tmp|var/tmp)", "absolute path write (Unix)"),

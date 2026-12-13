@@ -3062,6 +3062,35 @@ def bug89_stale_sweep():
     check("Bug81b sweep e2e (old removed + fresh kept)", True)
 
 
+def bug90_sandbox_rules():
+    """R90: sandbox subprocess/network deny - 8 adversarial patterns all blocked."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    sb_path = os.path.join(_here_dir, "sandbox.py")
+    sbs = io.open(sb_path, encoding="utf-8").read()
+    # 1. subprocess + network client deny patterns present
+    check("Bug82a subprocess/network deny patterns",
+          "subprocess module" in sbs and "network client" in sbs)
+    # 2. e2e: 8 adversarial patterns all raise SandboxViolation
+    from vsql_task_executor.sandbox import check_source, SandboxViolation
+    cases = [
+        ("os.system", "import os" + chr(10) + 'os.system("rm -rf /")'),
+        ("subprocess", "import subprocess" + chr(10) + 'subprocess.run("ls")'),
+        ("eval", 'eval("1+1")'),
+        ("exec", 'exec("x=1")'),
+        ("__import__", '__import__("os")'),
+        ("urllib", "import urllib.request" + chr(10) + 'urllib.request.urlopen("http://x")'),
+        ("requests", "import requests" + chr(10) + 'requests.get("http://x")'),
+        ("file write", 'open("/etc/passwd", "w")'),
+    ]
+    for name, src in cases:
+        try:
+            check_source(src)
+            raise AssertionError("miss: " + name)
+        except SandboxViolation:
+            pass
+    check("Bug82b 8 adversarial patterns all blocked", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3193,6 +3222,7 @@ def main():
     bug87_writeback_canceled_guard()
     bug88_retry_exhaustion_boundary()
     bug89_stale_sweep()
+    bug90_sandbox_rules()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
