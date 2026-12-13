@@ -207,7 +207,7 @@ vsql-executor --quiet                   # 抑制进度输出
 
 ## 版本与冻结面
 
-- 当前版本: `0.5.0`(`vsql_task_executor.__version__`)
+- 当前版本: `0.6.0`(`vsql_task_executor.__version__`)
 - **0.5.x 新增能力(R73-R82 十链)**: SQLite 显式 busy_timeout 15s 硬化(R73) / notifier 无参工厂共享单例 回调跨拾取保留(R74) / webhook 指数退避重试 3 次尝试瞬态自愈(R75) / health readiness DB 探针 CLI --dsn 接入+不可达 degraded(R76) / depends_on 拾取门控 NOT EXISTS 依赖未 done 跳过(R77) / backup 往返校验 sha256 checksum+count 对账 meta 头(R78) / metrics 窗口聚合尾部反向分块读取 8.9MB 1286ms→36ms(R79) / metrics+audit tail_page 分页消费 read_tail_lines 原语(R80) / workerpool per-worker 心跳 w{idx} 后缀+last_beat(R81) / quota_exceeded 审计事件 60s 节流(R82)
 - **0.5.0 新增能力(R61-R71 十一链)**: JSONL 并发安全追加 append_line_safe 进程级锁(实测无锁 8 线程×200 行丢 53 行+5 损坏, R61) / quota 工厂缓存单例 mtime 热重载+运行时覆盖跨拾取保留(R62) / 双后端 9 操作差分对拍(R63) / rotation.scan_and_repair JSONL 损坏行修复 首坏行窗口+空行噪声跳过(R64) / CLI 错误输出统一 stderr+rc=1(R65) / lineage 拓扑排序 heapq Kahn(3000 节点 33.7ms→3.8ms, R66) / backup 增量备份 服务器墙钟水位+meta 头行+update_existing 回放+write_back 回写 finished_at(R67) / e2e_new_modules 六模块整合流(R68) / soak 并行拾取压测 SKIP LOCKED 无重复(R70) / lineage 拓扑容忍外部依赖(R71)
 - **0.4.0 新增能力(R49-R59 十一链)**: cli batch/list/tags 数据运维子命令(R49) / cli stats 状态分布面板(R50) / cli export JSONL 导出(R51) / rotation JSONL 轮转 audit/metrics/health 三写入器接线(R52) / metrics cardinality 防护 高基数截断+top-N 聚合(R53) / backends.replay_dead 死信重放+cli replay(R54) / lineage 血缘 depends_on 解析+拓扑排序+环检测+mermaid/dot+cli lineage(R55) / quota per-tenant 动态配额 三级优先+TOML 热重载+executor 接线(R56) / slowalert 慢任务告警 超阈+冷却防风暴+notifier slow 事件(R57) / workerpool 多线程并行拾取 SKIP LOCKED 安全+优雅关停(R58) / backup 纯 Python JSONL 备份恢复+幂等+pending 触发器绕行(R59)

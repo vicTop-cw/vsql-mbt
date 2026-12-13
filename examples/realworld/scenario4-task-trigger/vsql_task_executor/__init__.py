@@ -19,5 +19,5 @@ from . import chaos  # noqa: F401
 from . import distlock  # noqa: F401
 from . import ratelimit  # noqa: F401
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 __all__ = ["codec", "executor", "templates", "audit", "notifier", "health", "config", "bench", "chaos", "distlock", "ratelimit", "rotation", "quota", "slowalert", "workerpool", "lineage", "backup", "soak", "__version__"]
