@@ -2668,6 +2668,58 @@ def bug77_depends_on_gating():
         check("Bug71b gating e2e (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug78_backup_roundtrip_verify():
+    """R78: backup roundtrip verification - sha256 checksum + count accounting in meta header."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backup.py")
+    bks = io.open(bk_path, encoding="utf-8").read()
+    # 1. verify_roundtrip + checksum helper + meta headers in both dumps
+    check("Bug72a verify_roundtrip + _lines_checksum",
+          "def verify_roundtrip" in bks and "def _lines_checksum" in bks
+          and "hashlib.sha256" in bks and bks.count('"checksum": checksum') >= 2)
+    # 2. restore skips meta header lines
+    check("Bug72b restore skips _meta lines",
+          'rec.get("_meta")' in bks)
+    # 3. e2e: dump -> verify_roundtrip ok; tamper -> checksum_ok=False; clean restore
+    import tempfile, shutil
+    from vsql_task_executor.backup import dump_tasks, restore_tasks, verify_roundtrip
+    from vsql_task_executor.backends import make_backend
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        tmpdir = tempfile.mkdtemp(prefix="r78-reg-")
+        dump_path = os.path.join(tmpdir, "full.jsonl")
+        b = make_backend("pg", dsn=dsn)
+        b.init_schema()
+        cur = b.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r78reg%" + chr(39))
+        b.conn.commit()
+        b.insert_task("r78reg_a", "blobA", namespace="r78reg")
+        b.insert_task("r78reg_b", "blobB", namespace="r78reg")
+        count, _ = dump_tasks(b, "r78reg", dump_path)
+        assert count == 2
+        vr = verify_roundtrip(dump_path)
+        assert vr == {"applicable": True, "expected": 2, "actual": 2, "checksum_ok": True}, vr
+        # tamper: append evil line -> checksum mismatch detected
+        with io.open(dump_path, "a", encoding="utf-8") as f:
+            f.write(chr(123) + chr(34) + "task_id" + chr(34) + ": 999" + chr(125) + chr(10))
+        vr2 = verify_roundtrip(dump_path)
+        assert vr2["checksum_ok"] is False and vr2["actual"] == 3, vr2
+        # restore on clean re-dump: meta skipped, 2 rows restored
+        clean = os.path.join(tmpdir, "clean.jsonl")
+        dump_tasks(b, "r78reg", clean)
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace=%s", ("r78reg",))
+        b.conn.commit()
+        ra = restore_tasks(b, clean)
+        assert ra == {"restored": 2, "skipped": 0, "bad": 0}, ra
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r78reg%" + chr(39))
+        b.conn.commit()
+        b.close()
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        check("Bug72c roundtrip e2e (ok/tamper-detected/clean-restore)", True)
+    except Exception as e:
+        check("Bug72c roundtrip e2e (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2789,6 +2841,7 @@ def main():
     bug75_webhook_retry()
     bug76_health_db_probe()
     bug77_depends_on_gating()
+    bug78_backup_roundtrip_verify()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

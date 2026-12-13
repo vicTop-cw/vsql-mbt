@@ -20,6 +20,7 @@ backup 导全列(含 status/result/审计字段, 用于灾备恢复原样回放)
 import io
 import json
 import os
+import hashlib
 
 # dump/restore 的全列(与 SCHEMA_PG meta.code_tasks 列序对齐)
 TASK_COLUMNS = ("task_id", "task_name", "code_blob", "namespace", "status",
@@ -27,11 +28,17 @@ TASK_COLUMNS = ("task_id", "task_name", "code_blob", "namespace", "status",
                 "depends_on", "priority", "timeout_s", "retry_count", "tags")
 
 
+def _lines_checksum(task_lines):
+    """R78: 任务行 sha256 校验和(hex)。task_lines 为不含换行的 JSON 字符串列表。"""
+    return hashlib.sha256("\n".join(task_lines).encode("utf-8")).hexdigest()
+
+
 def dump_tasks(backend, namespace, output=None):
     """备份: namespace 全部任务全列导出 → JSONL 文件。
 
     output: 输出路径(None=backup_<namespace>.jsonl)。
     返回 (count, path)。损坏/缺列字段以 None 容错序列化。
+    R78: 首行写 meta 头(count+checksum)——verify_roundtrip 往返校验用。
     """
     path = output or f"backup_{namespace}.jsonl"
     cur = backend.conn.cursor()
@@ -42,12 +49,17 @@ def dump_tasks(backend, namespace, output=None):
         "FROM meta.code_tasks WHERE namespace = %s ORDER BY task_id",
         (namespace,),
     )
-    count = 0
+    lines = []
+    for row in cur.fetchall():
+        rec = dict(zip(TASK_COLUMNS, row))
+        lines.append(json.dumps(rec, ensure_ascii=False, default=str))
+    checksum = _lines_checksum(lines)
     with io.open(path, "w", encoding="utf-8", newline="\n") as f:
-        for row in cur.fetchall():
-            rec = dict(zip(TASK_COLUMNS, row))
-            f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
-            count += 1
+        f.write(json.dumps({"_meta": True, "kind": "full", "count": len(lines),
+                            "checksum": checksum}) + "\n")
+        for line in lines:
+            f.write(line + "\n")
+    count = len(lines)
     return count, path
 
 
@@ -81,6 +93,8 @@ def restore_tasks(backend, input_path, namespace=None, update_existing=False):
                 except json.JSONDecodeError:
                     bad += 1  # 损坏行容错跳过
                     continue
+                if rec.get("_meta"):
+                    continue  # R78: meta 头行(count/checksum)不是任务行, restore 跳过
                 tid = rec.get("task_id")
                 if tid is None:
                     bad += 1
@@ -157,6 +171,30 @@ def verify_backup(dump_path):
     return {"valid": valid, "bad": bad}
 
 
+def verify_roundtrip(dump_path):
+    """R78 往返校验: meta 头声明的 count/checksum 与任务行实况对账。
+
+    无 meta 头(R78 前旧格式)→ {"applicable": False}；有 → 逐行重算 sha256 对比，
+    返回 {"applicable": True, "expected": N, "actual": M, "checksum_ok": bool}。
+    """
+    with io.open(dump_path, "r", encoding="utf-8") as f:
+        lines = [l.rstrip("\n") for l in f if l.strip()]
+    if not lines:
+        return {"applicable": False}
+    try:
+        meta = json.loads(lines[0])
+    except json.JSONDecodeError:
+        return {"applicable": False}
+    if not meta.get("_meta"):
+        return {"applicable": False}
+    task_lines = lines[1:]
+    checksum = _lines_checksum(task_lines)
+    return {"applicable": True,
+            "expected": meta.get("count", -1),
+            "actual": len(task_lines),
+            "checksum_ok": checksum == meta.get("checksum")}
+
+
 def dump_incremental(backend, namespace, watermark_path, output=None):
     """R67 增量备份: 仅导出水位之后变化(created_at/finished_at > 水位)的任务。
 
@@ -204,14 +242,19 @@ def dump_incremental(backend, namespace, watermark_path, output=None):
     new_watermark = str(cur.fetchone()[0])
     backend.conn.commit()
     path = output or f"backup_{namespace}_incr.jsonl"
-    count = 0
+    task_lines = []
+    for row in rows:
+        rec = dict(zip(TASK_COLUMNS, row))
+        task_lines.append(json.dumps(rec, ensure_ascii=False, default=str))
+    checksum = _lines_checksum(task_lines)
     with io.open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps({"_meta": True, "watermark": new_watermark,
-                            "namespace": namespace, "since": last}) + "\n")
-        for row in rows:
-            rec = dict(zip(TASK_COLUMNS, row))
-            f.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
-            count += 1
+                            "namespace": namespace, "since": last,
+                            "kind": "incremental", "count": len(task_lines),
+                            "checksum": checksum}) + "\n")
+        for line in task_lines:
+            f.write(line + "\n")
+    count = len(task_lines)
     # 3. 提交水位(备份文件写成功才推进)
     with io.open(watermark_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(str(new_watermark) + "\n")
