@@ -3646,6 +3646,24 @@ def bug116_cardinality_guard():
     check("Bug104 cardinality guard e2e (truncated on + verbatim off)", True)
 
 
+def bug117_notify_events_filter():
+    """R117: NOTIFY_EVENTS filter - whitelist semantics, callback dict payload, unknown raises."""
+    from vsql_task_executor.notifier import make_notifier, NOTIFY_EVENTS
+    assert "slow" in NOTIFY_EVENTS and "quota_exceeded" not in NOTIFY_EVENTS, "whitelist drift"
+    got = []
+    nt = make_notifier()
+    nt.on_event(lambda ev, **kw: got.append(ev))
+    r = nt.notify("done", 1, "ns", "running", "done", extra={})
+    assert r is True, "listed event must deliver: %s" % r
+    assert got and got[0]["event"] == "done", "callback payload not event dict: %s" % got
+    try:
+        nt.notify("nosuch_event", 2, "ns", "running", "done", extra={})
+        raise AssertionError("unknown event not rejected")
+    except ValueError:
+        pass
+    check("Bug105 NOTIFY_EVENTS filter e2e (whitelist + dict payload + strict validation)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3800,6 +3818,7 @@ def main():
     bug114_lineage_cycle()
     bug115_config_env_dynamic()
     bug116_cardinality_guard()
+    bug117_notify_events_filter()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
