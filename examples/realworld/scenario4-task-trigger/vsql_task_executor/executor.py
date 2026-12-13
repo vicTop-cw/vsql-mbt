@@ -42,6 +42,8 @@ RESULT_PAGE_SIZE = 4000       # R21: 结果分页大小(每页字符数, 大结�
 STUCK_RECOVERY_MINUTES = 10   # R2: running 悬挂回收阈值
 WORKDIR_MAX_AGE_MINUTES = 60  # R10: 泄漏清扫阈值
 MAX_RETRY = 3                 # R17: 瞬时错误最大重试次数
+# R82: 配额超限审计节流(namespace → 上次打点 epoch 秒; 60s 内不重复打点)
+_quota_audit_ts = {}
 RETRYABLE_ERRORS = {"timeout", "executor_error"}  # R17: 可重试错误码(瞬时: 超时/临时故障)
 # 不可重试: build_fail/run_fail/artifact_missing/cli_missing/disk_quota/budget(确定性错误, 重试必再失败)
 
@@ -330,8 +332,19 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
         (namespace,),
     )
     _tq_count = cur.fetchone()[0]
-    if _tq_count > _tenant_quota and not quiet:
-        print(f"[executor] namespace '{namespace}' quota exceeded: {_tq_count} > {_tenant_quota}, pickup skipped")
+    if _tq_count > _tenant_quota:
+        # R82: 配额超限审计打点(60s 节流——拾取循环每轮都会到这里, 防刷屏)
+        _now = time.time()
+        _last = _quota_audit_ts.get(namespace, 0)
+        if _now - _last >= 60:
+            _quota_audit_ts[namespace] = _now
+            try:
+                _al.log(None, namespace, "quota_exceeded", None, None,
+                        reason=f"{_tq_count} > quota {_tenant_quota}, pickup skipped")
+            except OSError:
+                pass
+        if not quiet:
+            print(f"[executor] namespace '{namespace}' quota exceeded: {_tq_count} > {_tenant_quota}, pickup skipped")
         cur.close()
         return []
     # R2: 原子拾取 + R5: 批量上限
