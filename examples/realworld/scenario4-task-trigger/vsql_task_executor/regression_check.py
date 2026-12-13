@@ -3039,6 +3039,29 @@ def bug88_retry_exhaustion_boundary():
         check("Bug80 retry boundary (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug89_stale_sweep():
+    """R89: stale workdir sweep - old removed, fresh kept, per-entry OSError tolerance."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    ex_path = os.path.join(_here_dir, "executor.py")
+    exs = io.open(ex_path, encoding="utf-8").read()
+    # 1. sweep helper with per-entry OSError tolerance
+    check("Bug81a sweep helper + per-entry tolerance",
+          "def _sweep_stale_workdirs" in exs and "vsql-sc4-" in exs
+          and exs.count("except OSError") >= 2)
+    # 2. e2e: old dir removed, fresh dir kept
+    import tempfile, shutil, time as _t
+    from vsql_task_executor.executor import _sweep_stale_workdirs
+    old1 = tempfile.mkdtemp(prefix="vsql-sc4-")
+    os.utime(old1, (_t.time() - 3600, _t.time() - 3600))
+    fresh = tempfile.mkdtemp(prefix="vsql-sc4-")
+    _sweep_stale_workdirs(max_age_minutes=60)
+    assert not os.path.exists(old1), "old dir not removed"
+    assert os.path.exists(fresh), "fresh dir removed by mistake"
+    shutil.rmtree(old1, ignore_errors=True)
+    shutil.rmtree(fresh, ignore_errors=True)
+    check("Bug81b sweep e2e (old removed + fresh kept)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3169,6 +3192,7 @@ def main():
     bug86_codec_boundary()
     bug87_writeback_canceled_guard()
     bug88_retry_exhaustion_boundary()
+    bug89_stale_sweep()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
