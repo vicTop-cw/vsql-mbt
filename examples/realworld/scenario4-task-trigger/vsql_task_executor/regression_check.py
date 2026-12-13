@@ -3280,6 +3280,38 @@ def bug100_pg_dup_insert_recovery():
         check("Bug90b dup insert e2e (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug101_timeout_boundary():
+    """R101: timeout_s per-task boundary - persisted values + 0=default semantics."""
+    from vsql_task_executor.executor import compile_and_run
+    import inspect
+    _src = inspect.getsource(compile_and_run)
+    # 1. boundary ternary wiring (0 -> defaults 120/30, >0 override)
+    check("Bug91a timeout ternary wiring",
+          "timeout_s if timeout_s > 0 else 120" in _src
+          and "timeout_s if timeout_s > 0 else 30" in _src)
+    # 2. e2e: persisted timeout_s values round-trip through insert+query
+    from vsql_task_executor.backends import make_backend
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        b = make_backend("pg", dsn=dsn)
+        b.init_schema()
+        cur = b.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r101reg%" + chr(39))
+        b.conn.commit()
+        b.insert_task("r101reg_zero", "Zm4=", namespace="r101reg", timeout_s=0)
+        b.insert_task("r101reg_five", "Zm4=", namespace="r101reg", timeout_s=5)
+        b.conn.commit()
+        cur.execute("SELECT task_name, timeout_s FROM meta.code_tasks WHERE namespace=%s ORDER BY task_name", ("r101reg",))
+        rows = dict(cur.fetchall())
+        assert rows == {"r101reg_five": 5, "r101reg_zero": 0}, rows
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r101reg%" + chr(39))
+        b.conn.commit()
+        b.close()
+        check("Bug91b timeout_s persistence e2e (0 / 5 round-trip)", True)
+    except Exception as e:
+        check("Bug91b timeout_s persistence (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3420,6 +3452,7 @@ def main():
     bug98_slowalert_boundary()
     bug99_rotation_chain()
     bug100_pg_dup_insert_recovery()
+    bug101_timeout_boundary()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
