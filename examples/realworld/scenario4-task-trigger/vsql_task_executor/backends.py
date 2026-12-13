@@ -528,11 +528,16 @@ class PgBackend(StoreBackend):
         R41: timeout_s per-task 超时(秒, 0=用全局缺省 build 120s/run 30s)。
         R43: tags 标签(逗号分隔, 空=无标签; 按标签过滤用)。"""
         cur = self.conn.cursor()
-        cur.execute(
-            "INSERT INTO meta.code_tasks (task_name, namespace, code_blob, depends_on, priority, timeout_s, tags) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING task_id",
-            (task_name, namespace, code_blob, depends_on, priority, timeout_s, tags),
-        )
+        try:
+            cur.execute(
+                "INSERT INTO meta.code_tasks (task_name, namespace, code_blob, depends_on, priority, timeout_s, tags) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING task_id",
+                (task_name, namespace, code_blob, depends_on, priority, timeout_s, tags),
+            )
+        except self._psycopg2.errors.UniqueViolation:
+            # R100: 唯一冲突→回滚, 不毒化事务(否则后续操作全部 InFailedSqlTransaction)
+            self.conn.rollback()
+            raise ValueError(f"duplicate task_name '{task_name}' in namespace '{namespace}'") from None
         tid = cur.fetchone()[0]
         self.conn.commit()
         return tid

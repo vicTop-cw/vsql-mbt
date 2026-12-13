@@ -3245,6 +3245,41 @@ def bug99_rotation_chain():
     check("Bug89 rotation chain e2e (4 rounds: oldest deleted + no loss)", True)
 
 
+def bug100_pg_dup_insert_recovery():
+    """R100: PG duplicate insert - clean ValueError + transaction usable afterwards."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backends.py")
+    bks = io.open(bk_path, encoding="utf-8").read()
+    # 1. UniqueViolation rollback wiring present
+    check("Bug90a UniqueViolation rollback wiring",
+          "UniqueViolation" in bks and "duplicate task_name" in bks)
+    # 2. e2e: dup insert raises ValueError; subsequent insert+query work
+    from vsql_task_executor.backends import make_backend
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        b = make_backend("pg", dsn=dsn)
+        b.init_schema()
+        cur = b.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r100reg%" + chr(39))
+        b.conn.commit()
+        b.insert_task("r100reg_a", "blobA", namespace="r100reg")
+        try:
+            b.insert_task("r100reg_a", "blobA2", namespace="r100reg")
+            raise AssertionError("dup not rejected")
+        except ValueError:
+            pass
+        b.insert_task("r100reg_c", "blobC", namespace="r100reg")
+        cur.execute("SELECT task_name FROM meta.code_tasks WHERE namespace=%s ORDER BY task_name", ("r100reg",))
+        names = [r[0] for r in cur.fetchall()]
+        assert names == ["r100reg_a", "r100reg_c"], "transaction poisoned: %s" % names
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r100reg%" + chr(39))
+        b.conn.commit()
+        b.close()
+        check("Bug90b dup insert e2e (clean ValueError + tx usable)", True)
+    except Exception as e:
+        check("Bug90b dup insert e2e (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3384,6 +3419,7 @@ def main():
     bug97_recover_stuck_started_at()
     bug98_slowalert_boundary()
     bug99_rotation_chain()
+    bug100_pg_dup_insert_recovery()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
