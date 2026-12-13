@@ -3208,6 +3208,22 @@ def bug97_recover_stuck_started_at():
     check("Bug87b started_at criterion e2e (fresh survives + stale recovered)", True)
 
 
+def bug98_slowalert_boundary():
+    """R98: slowalert threshold boundary - duration==threshold fires (>=), below silent, cooldown suppresses."""
+    from vsql_task_executor.slowalert import make_slow_alerter
+    sa = make_slow_alerter(threshold_ms=1000, cooldown_s=0)
+    r1 = sa.check(task_id=1, task_name="t", duration_ms=1000, namespace="r98reg")
+    assert r1 is not None and r1["slow"] is True, "== threshold must fire"
+    r2 = sa.check(task_id=2, task_name="t2", duration_ms=999, namespace="r98ns2")
+    assert r2 is None, "below threshold must be silent"
+    sa2 = make_slow_alerter(threshold_ms=100, cooldown_s=60)
+    f1 = sa2.check(task_id=3, task_name="a", duration_ms=200, namespace="r98reg")
+    f2 = sa2.check(task_id=4, task_name="b", duration_ms=200, namespace="r98reg")
+    assert f1 is not None, "first over-threshold must fire"
+    assert f2 is None, "second within cooldown must be suppressed"
+    check("Bug88 slowalert boundary (>= fire / below silent / cooldown suppress)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3345,6 +3361,7 @@ def main():
     bug93_metrics_percentile_edge()
     bug94_lineage_backslash_escape()
     bug97_recover_stuck_started_at()
+    bug98_slowalert_boundary()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
