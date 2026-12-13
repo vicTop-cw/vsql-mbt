@@ -207,7 +207,7 @@ vsql-executor --quiet                   # 抑制进度输出
 
 ## 版本与冻结面
 
-- 当前版本: `0.6.0`(`vsql_task_executor.__version__`)
+- 当前版本: `0.7.0`(`vsql_task_executor.__version__`)
 - **0.5.x 新增能力(R73-R82 十链)**: SQLite 显式 busy_timeout 15s 硬化(R73) / notifier 无参工厂共享单例 回调跨拾取保留(R74) / webhook 指数退避重试 3 次尝试瞬态自愈(R75) / health readiness DB 探针 CLI --dsn 接入+不可达 degraded(R76) / depends_on 拾取门控 NOT EXISTS 依赖未 done 跳过(R77) / backup 往返校验 sha256 checksum+count 对账 meta 头(R78) / metrics 窗口聚合尾部反向分块读取 8.9MB 1286ms→36ms(R79) / metrics+audit tail_page 分页消费 read_tail_lines 原语(R80) / workerpool per-worker 心跳 w{idx} 后缀+last_beat(R81) / quota_exceeded 审计事件 60s 节流(R82)
 - **0.6.x 新增能力(R85-R94 十链)**: 双后端 pickup 门控对拍 `_deps_satisfied` 各自实现(R85) / codec 边界加固 非 UTF-8/截断/篡改统一清洁 ValueError+zlib.error 包装(R86) / write_back canceled 守卫 双后端 status != canceled(R87) / retry 耗尽边界 dead 路径+回退路径实测固化(R88) / stale workdir 清扫 per-entry OSError 容错实测(R89) / sandbox subprocess+网络客户端 deny 规则 8 项对抗全拦截(R90) / quota TOML 损坏降级+修复热重载恢复实测(R91) / distlock 崩溃恢复 PG advisory 会话级重取(R92) / metrics 分位边界空文件/单条实测(R93) / lineage mermaid/dot 反斜杠转义 名称逐字保留(R94)
 - **0.5.0 新增能力(R61-R71 十一链)**: JSONL 并发安全追加 append_line_safe 进程级锁(实测无锁 8 线程×200 行丢 53 行+5 损坏, R61) / quota 工厂缓存单例 mtime 热重载+运行时覆盖跨拾取保留(R62) / 双后端 9 操作差分对拍(R63) / rotation.scan_and_repair JSONL 损坏行修复 首坏行窗口+空行噪声跳过(R64) / CLI 错误输出统一 stderr+rc=1(R65) / lineage 拓扑排序 heapq Kahn(3000 节点 33.7ms→3.8ms, R66) / backup 增量备份 服务器墙钟水位+meta 头行+update_existing 回放+write_back 回写 finished_at(R67) / e2e_new_modules 六模块整合流(R68) / soak 并行拾取压测 SKIP LOCKED 无重复(R70) / lineage 拓扑容忍外部依赖(R71)
