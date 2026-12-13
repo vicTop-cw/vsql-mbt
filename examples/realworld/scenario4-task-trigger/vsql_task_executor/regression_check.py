@@ -2564,6 +2564,40 @@ def bug74_notifier_singleton():
     check("Bug68b singleton e2e (identity/callback-persist/param-isolation)", True)
 
 
+def bug75_webhook_retry():
+    """R75: webhook backoff retry - 3 attempts exponential backoff, transient failure self-heal."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    nt_path = os.path.join(_here_dir, "notifier.py")
+    nts = io.open(nt_path, encoding="utf-8").read()
+    # 1. retry loop + backoff constant present
+    check("Bug69a webhook retry loop + constant",
+          "WEBHOOK_RETRIES" in nts and "for attempt in range(WEBHOOK_RETRIES)" in nts
+          and "0.5 * (2 ** attempt)" in nts)
+    # 2. e2e: local server 500,500,200 -> delivered on 3rd attempt; all-fail -> False no exception
+    import threading, time as _t
+    from http.server import HTTPServer, BaseHTTPRequestHandler
+    from vsql_task_executor.notifier import make_notifier
+    hits = {"n": 0}
+    class _H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            hits["n"] += 1
+            self.send_response(500 if hits["n"] < 3 else 200)
+            self.end_headers()
+        def log_message(self, *a):
+            pass
+    srv = HTTPServer(("127.0.0.1", 0), _H)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    nt = make_notifier(webhook_url="http://127.0.0.1:%d/hook" % port)
+    ok = nt.notify("done", 1, "ns", "running", "done", extra={})
+    assert ok and hits["n"] == 3, "retry: ok=%s hits=%s" % (ok, hits["n"])
+    nt2 = make_notifier(webhook_url="http://127.0.0.1:59999/hook")
+    ok2 = nt2.notify("done", 2, "ns", "running", "done", extra={})
+    assert ok2 is False, "all-fail must return False without exception"
+    srv.shutdown()
+    check("Bug69b retry e2e (transient self-heal + all-fail graceful)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2682,6 +2716,7 @@ def main():
     bug71_lineage_external_dep()
     bug73_sqlite_hardening()
     bug74_notifier_singleton()
+    bug75_webhook_retry()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

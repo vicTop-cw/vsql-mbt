@@ -29,6 +29,7 @@ import urllib.error
 
 WEBHOOK_URL_ENV = "VSQL_WEBHOOK_URL"
 NOTIFY_TIMEOUT_S = 5  # webhook 超时(秒, 防挂起)
+WEBHOOK_RETRIES = 3   # R75: webhook 重试次数(指数退避 0.5s/1s, 瞬时故障自愈)
 
 # 通知事件类型(与 audit.EVENTS 对齐)
 # R57: 新增 "slow"——慢任务告警(duration 超阈, 慢任务专项通知)
@@ -105,19 +106,27 @@ class Notifier:
         return delivered
 
     def _post_webhook(self, payload):
-        """POST JSON 到 webhook_url(urllib 标准库, 零依赖)。返回 True=2xx。"""
+        """POST JSON 到 webhook_url(urllib 标准库, 零依赖)。返回 True=2xx。
+
+        R75: 指数退避重试——最多 WEBHOOK_RETRIES 次尝试(间隔 0.5s/1s/2s...),
+        瞬时故障(网络抖动/对端重启)自动恢复; 全部失败返回 False(计数, 不抛)。
+        """
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        req = urllib.request.Request(
-            self.webhook_url,
-            data=body,
-            headers={"Content-Type": "application/json", "User-Agent": "vsql-task-executor/0.1"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=NOTIFY_TIMEOUT_S) as resp:
-                return 200 <= resp.status < 300
-        except (urllib.error.URLError, urllib.error.HTTPError, OSError, ValueError):
-            return False  # 网络/非 2xx/URL 非法 → 失败(不抛)
+        for attempt in range(WEBHOOK_RETRIES):
+            req = urllib.request.Request(
+                self.webhook_url,
+                data=body,
+                headers={"Content-Type": "application/json", "User-Agent": "vsql-task-executor/0.1"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=NOTIFY_TIMEOUT_S) as resp:
+                    return 200 <= resp.status < 300
+            except (urllib.error.URLError, urllib.error.HTTPError, OSError, ValueError):
+                # 网络/非 2xx/URL 非法 → 失败(不抛); 非末次尝试则退避后重试
+                if attempt < WEBHOOK_RETRIES - 1:
+                    time.sleep(0.5 * (2 ** attempt))
+        return False
 
     def stats(self):
         """投递统计(sent/failed/ callbacks/webhook 配置)。"""
