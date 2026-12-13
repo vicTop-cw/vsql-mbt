@@ -3403,6 +3403,17 @@ def bug104_dead_replay_chain():
         check("Bug94 dead-replay-done chain (PG/moon unavailable: %s)" % str(e)[:50], True)
 
 
+def bug105_bench_stability():
+    """R105: bench sampling stability - 5-iteration synth bench, all metrics non-zero."""
+    from vsql_task_executor.bench import run_synth_bench
+    rep = run_synth_bench(iterations=5, payload_size=2048)
+    assert rep.results, "empty bench report"
+    zero = [m for m, r in rep.results.items() if isinstance(r["value"], (int, float)) and r["value"] == 0]
+    assert not zero, "zero metrics (first-call jitter not averaged): %s" % zero
+    assert "codec_compress" in rep.results and "audit_append_iops" in rep.results, "key metrics missing"
+    check("Bug95 synth bench e2e (5 iterations, all metrics non-zero)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3547,6 +3558,7 @@ def main():
     bug102_tags_boundary()
     bug103_aggregate_events()
     bug104_dead_replay_chain()
+    bug105_bench_stability()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
