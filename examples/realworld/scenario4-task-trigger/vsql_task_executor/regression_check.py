@@ -4024,6 +4024,30 @@ def bug136_restore_idempotent():
         check("Bug121 restore idempotency (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug137_tail_window_boundary():
+    """R137: metrics tail window boundary - window covering file, chunk > file, narrow window."""
+    import tempfile, shutil, json as _json, time as _t
+    from vsql_task_executor.metrics import MetricsCollector
+    tmpdir = tempfile.mkdtemp(prefix="r137-reg-")
+    mf = os.path.join(tmpdir, "m.jsonl")
+    mc = MetricsCollector(path=mf)
+    now = _t.time()
+    for i in range(10):
+        ts = _t.strftime("%Y-%m-%dT%H:%M:%S", _t.localtime(now - i))
+        with io.open(mf, "a", encoding="utf-8") as f:
+            f.write(_json.dumps({"ts": ts, "task_id": i, "task_name": "t%d" % i, "status": "done",
+                                 "error_code": "none", "exit_code": 0, "duration_ms": 10,
+                                 "target": "js", "task_type": "m"}) + chr(10))
+    agg = mc.aggregate(window_s=3600)
+    assert agg["total"] == 10, "window covering file lost rows: %s" % agg["total"]
+    recs = mc._read_window_records(3600, chunk_size=1024 * 1024)
+    assert len(recs) == 10, "chunk > file crash/loss"
+    agg2 = mc.aggregate(window_s=0.001)
+    assert agg2["total"] == 0, "narrow window not empty"
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug122 tail window boundary e2e (covers + big chunk + narrow)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -4194,6 +4218,7 @@ def main():
     bug134_health_states()
     bug135_stale_revert_guard()
     bug136_restore_idempotent()
+    bug137_tail_window_boundary()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
