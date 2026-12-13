@@ -26,6 +26,7 @@ import io
 import gzip
 import json
 import base64
+import binascii
 import zlib
 import hashlib
 import argparse
@@ -48,7 +49,11 @@ def compress(path: str, target: str = "js", lang: str = "moonbit",
     执行器 compile_vsql 消费(emit-sql --dialect)。
     """
     with io.open(path, encoding="utf-8") as f:
-        src_bytes = f.read().encode("utf-8")
+        try:
+            src_bytes = f.read().encode("utf-8")
+        except UnicodeDecodeError as e:
+            # R86: 非 UTF-8 源码→清晰错误(裸 UnicodeDecodeError 难定位)
+            raise ValueError(f"source file is not valid UTF-8: {path} ({e})") from e
     meta = {
         "ver": FORMAT_VERSION,
         "algo": "gzip",
@@ -103,11 +108,20 @@ def _decompress_v1(b64: str) -> dict:
 
 
 def decompress(blob: str) -> dict:
-    """blob → 元数据 dict(自动判别 v2/v1, v2 带 CRC+SHA256 校验)。"""
+    """blob → 元数据 dict(自动判别 v2/v1, v2 带 CRC+SHA256 校验)。
+
+    R86: 库级异常(EOFError/BadGzipFile/binascii.Error)统一包装为
+    ValueError("blob corrupted: ...")——截断/损坏 blob 报清晰错误不崩。
+    """
     blob = blob.strip()
-    if blob.startswith(V2_PREFIX):
-        return _decompress_v2(blob[len(V2_PREFIX):])
-    return _decompress_v1(blob)
+    try:
+        if blob.startswith(V2_PREFIX):
+            return _decompress_v2(blob[len(V2_PREFIX):])
+        return _decompress_v1(blob)
+    except (ValueError, KeyError):
+        raise  # CRC/SHA256 校验错误已是清晰 ValueError, 原样抛出
+    except (EOFError, OSError, binascii.Error, zlib.error) as e:
+        raise ValueError(f"blob corrupted (truncated or not gzip/base64): {e}") from e
 
 
 def decompress_to_file(b64: str, out_path: str) -> dict:

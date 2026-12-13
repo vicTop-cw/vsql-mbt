@@ -2931,6 +2931,49 @@ def bug85_backend_gating_parity():
     check("Bug77b sqlite pickup gating e2e (unmet dep skipped)", True)
 
 
+def bug86_codec_boundary():
+    """R86: codec boundary hardening - clean errors on non-UTF8/truncated/CRC-tamper."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    cd_path = os.path.join(_here_dir, "codec.py")
+    cds = io.open(cd_path, encoding="utf-8").read()
+    # 1. clean-error wrapping present (UTF-8 guard + decompress wrap)
+    check("Bug78a codec clean-error wrapping",
+          "source file is not valid UTF-8" in cds
+          and "blob corrupted (truncated or not gzip/base64)" in cds
+          and "import binascii" in cds)
+    # 2. e2e: empty/oversized roundtrip OK; non-UTF8/truncated/tamper raise clean ValueError
+    import tempfile, shutil
+    from vsql_task_executor.codec import compress, decompress
+    tmpdir = tempfile.mkdtemp(prefix="r86-reg-")
+    src1 = os.path.join(tmpdir, "empty.mbt")
+    io.open(src1, "w", encoding="utf-8").close()
+    assert decompress(compress(src1))["src"] == ""
+    src2 = os.path.join(tmpdir, "big.mbt")
+    io.open(src2, "w", encoding="utf-8").write("fn main() {}" + chr(10) * 50000)
+    assert len(decompress(compress(src2))["src"]) > 0
+    src3 = os.path.join(tmpdir, "bin.mbt")
+    with io.open(src3, "wb") as f:
+        f.write(bytes([0xFF, 0xFE, 0, 98]))
+    try:
+        compress(src3)
+        raised = False
+    except ValueError:
+        raised = True
+    assert raised, "non-UTF8 must raise clean ValueError"
+    blob = compress(src2)
+    for bad in (blob[:len(blob) // 2], blob[:20] + "X" + blob[21:]):
+        try:
+            decompress(bad)
+            raised = False
+        except ValueError:
+            raised = True
+        except EOFError:
+            raised = False  # raw leak = fail
+        assert raised, "truncated/tamper must raise clean ValueError"
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug78b codec boundary e2e (empty/oversized/non-UTF8/truncated/tamper)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3058,6 +3101,7 @@ def main():
     bug81_workerpool_heartbeat()
     bug82_quota_audit()
     bug85_backend_gating_parity()
+    bug86_codec_boundary()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
