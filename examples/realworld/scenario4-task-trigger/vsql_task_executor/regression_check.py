@@ -3142,6 +3142,42 @@ def bug92_distlock_crash_recovery():
         check("Bug84 distlock crash recovery (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug93_metrics_percentile_edge():
+    """R93: metrics percentile edge - empty file None, single record, two records in-bounds."""
+    import tempfile, shutil
+    from vsql_task_executor.metrics import MetricsCollector
+    tmpdir = tempfile.mkdtemp(prefix="r93-reg-")
+    mc0 = MetricsCollector(path=os.path.join(tmpdir, "nope.jsonl"))
+    a0 = mc0.aggregate()
+    assert a0["duration_p50"] is None and a0["duration_p95"] is None and a0["total"] == 0
+    mf = os.path.join(tmpdir, "one.jsonl")
+    mc1 = MetricsCollector(path=mf)
+    mc1.emit(1, "t", "done", "none", 0, 123)
+    a1 = mc1.aggregate()
+    assert a1["duration_p50"] == 123 and a1["duration_p95"] == 123 and a1["duration_max"] == 123
+    mc1.emit(2, "t2", "done", "none", 0, 456)
+    a2 = mc1.aggregate()
+    assert a2["duration_p50"] in (123, 456) and a2["duration_max"] == 456
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug85 metrics percentile edge (empty/single/two)", True)
+
+def bug94_lineage_backslash_escape():
+    """R94: lineage backslash escape - names verbatim, mermaid/dot labels escaped."""
+    from vsql_task_executor.lineage import build_lineage, to_mermaid, to_dot
+    bs = chr(92)
+    tasks = [
+        {"task_id": 1, "task_name": 'has "quotes' + '"', "status": "done", "depends_on": ""},
+        {"task_id": 2, "task_name": "has " + bs + "backslash", "status": "pending", "depends_on": "1"},
+    ]
+    lg = build_lineage(tasks)
+    assert bs in lg["nodes"][2]["name"], "name not verbatim"
+    mm = to_mermaid(lg)
+    assert bs + bs + "backslash" in mm, "mermaid backslash not escaped"
+    dt = to_dot(lg)
+    assert bs + bs + "backslash" in dt, "dot backslash not escaped"
+    check("Bug86 lineage backslash escape (mermaid+dot)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3276,6 +3312,8 @@ def main():
     bug90_sandbox_rules()
     bug91_quota_corrupt_recovery()
     bug92_distlock_crash_recovery()
+    bug93_metrics_percentile_edge()
+    bug94_lineage_backslash_escape()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

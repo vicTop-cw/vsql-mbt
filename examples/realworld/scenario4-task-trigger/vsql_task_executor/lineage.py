@@ -136,7 +136,7 @@ def to_mermaid(lineage, order=None):
         n = nodes[tid]
         # mermaid 节点 ID 安全化(非字母数字 → 下划线)
         nid = "t" + str(tid)
-        label = n["name"].replace('"', "'").replace("[", "(").replace("]", ")")
+        label = n["name"].replace("\\", "\\\\").replace('"', "'").replace("[", "(").replace("]", ")")
         lines.append(f'    {nid}["{label}\\n[{n["status"]}]"]')
     # 边(依赖 → 被依赖)
     for frm, to in lineage["edges"]:
@@ -154,7 +154,7 @@ def to_dot(lineage, order=None):
     for tid in order:
         n = nodes[tid]
         nid = "t" + str(tid)
-        label = n["name"].replace('"', "'")
+        label = n["name"].replace("\\", "\\\\").replace('"', "'")
         lines.append(f'    {nid} [label="{label}\\n[{n["status"]}]"];')
     for frm, to in lineage["edges"]:
         if frm in nodes and to in nodes:
