@@ -3224,6 +3224,27 @@ def bug98_slowalert_boundary():
     check("Bug88 slowalert boundary (>= fire / below silent / cooldown suppress)", True)
 
 
+def bug99_rotation_chain():
+    """R99: rotation multi-round chain - oldest deleted, .1/.2 kept, path reset, no data loss."""
+    import tempfile, shutil
+    from vsql_task_executor.rotation import append_line_safe, rotate_if_needed
+    tmpdir = tempfile.mkdtemp(prefix="r99-reg-")
+    mf = os.path.join(tmpdir, "audit.jsonl")
+    line = "x" * 100
+    for _round in range(4):
+        for _i in range(12):
+            append_line_safe(mf, line)
+        rotate_if_needed(mf, max_bytes=1000, max_backups=2)
+    exists = {n: os.path.exists(mf + ("" if n == 0 else "." + str(n))) for n in range(0, 4)}
+    assert not exists[3], "max_backups+1 backup should be deleted"
+    assert not exists[0], "path should not exist right after rotation"
+    assert exists[1] and exists[2], "chain .1/.2 missing"
+    total = sum(sum(1 for _ in open(mf + "." + str(i))) for i in (1, 2))
+    assert total >= 12, "data loss: only %d lines" % total
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug89 rotation chain e2e (4 rounds: oldest deleted + no loss)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3362,6 +3383,7 @@ def main():
     bug94_lineage_backslash_escape()
     bug97_recover_stuck_started_at()
     bug98_slowalert_boundary()
+    bug99_rotation_chain()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
