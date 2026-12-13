@@ -3575,6 +3575,43 @@ def bug113_scan_repair_perline():
     check("Bug101 scan_and_repair e2e (per-line drop + good kept + tail covered)", True)
 
 
+def bug114_lineage_cycle():
+    """R114: lineage cycle detection - 2/3-node cycles + self-dependency raise; acyclic silent."""
+    from vsql_task_executor.lineage import build_lineage, detect_cycle, LineageError
+    tasks2 = [
+        {"task_id": 1, "task_name": "a", "status": "pending", "depends_on": "2"},
+        {"task_id": 2, "task_name": "b", "status": "pending", "depends_on": "1"},
+    ]
+    try:
+        detect_cycle(build_lineage(tasks2))
+        raise AssertionError("2-node cycle not detected")
+    except LineageError:
+        pass
+    tasks3 = [
+        {"task_id": 1, "task_name": "a", "status": "pending", "depends_on": "3"},
+        {"task_id": 2, "task_name": "b", "status": "pending", "depends_on": "1"},
+        {"task_id": 3, "task_name": "c", "status": "pending", "depends_on": "2"},
+    ]
+    try:
+        detect_cycle(build_lineage(tasks3))
+        raise AssertionError("3-node cycle not detected")
+    except LineageError:
+        pass
+    tasks_self = [{"task_id": 1, "task_name": "a", "status": "pending", "depends_on": "1"}]
+    try:
+        detect_cycle(build_lineage(tasks_self))
+        raise AssertionError("self-dependency not detected")
+    except LineageError:
+        pass
+    tasks_ok = [
+        {"task_id": 1, "task_name": "a", "status": "done", "depends_on": ""},
+        {"task_id": 2, "task_name": "b", "status": "pending", "depends_on": "1"},
+        {"task_id": 3, "task_name": "c", "status": "pending", "depends_on": "1,2"},
+    ]
+    detect_cycle(build_lineage(tasks_ok))
+    check("Bug102 lineage cycle e2e (2/3-node + self-dep raise, acyclic silent)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3726,6 +3763,7 @@ def main():
     bug111_quota_override_retention()
     bug112_cancel_terminal()
     bug113_scan_repair_perline()
+    bug114_lineage_cycle()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
