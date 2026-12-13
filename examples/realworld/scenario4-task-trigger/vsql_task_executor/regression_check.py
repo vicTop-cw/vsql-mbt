@@ -3341,6 +3341,27 @@ def bug102_tags_boundary():
         check("Bug92 tags boundary (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug103_aggregate_events():
+    """R103: audit aggregate_events accuracy - counts, corrupt skipped, missing file empty."""
+    import tempfile, shutil, io as _io, json as _json
+    from vsql_task_executor.audit import AuditLogger
+    tmpdir = tempfile.mkdtemp(prefix="r103-reg-")
+    af = os.path.join(tmpdir, "audit.jsonl")
+    al = AuditLogger(path=af)
+    for _i in range(3):
+        al.log(1, "ns", "picked", "pending", "running")
+    al.log(1, "ns", "done", "running", "done")
+    al.log(2, "ns", "failed", "running", "failed")
+    with _io.open(af, "a", encoding="utf-8") as f:
+        f.write("{corrupt" + chr(10))
+    agg = AuditLogger(path=af).aggregate_events()
+    assert agg == {"picked": 3, "done": 1, "failed": 1}, agg
+    agg2 = AuditLogger(path=os.path.join(tmpdir, "nope.jsonl")).aggregate_events()
+    assert agg2 == {}, "missing file must be empty dict"
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug93 aggregate_events e2e (counts + corrupt skipped + missing empty)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3483,6 +3504,7 @@ def main():
     bug100_pg_dup_insert_recovery()
     bug101_timeout_boundary()
     bug102_tags_boundary()
+    bug103_aggregate_events()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
