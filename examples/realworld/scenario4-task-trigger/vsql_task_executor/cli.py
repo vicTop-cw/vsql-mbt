@@ -488,7 +488,14 @@ def main(argv=None):
 
     # 子命令路由(R37)
     if hasattr(args, "func"):
-        return args.func(args)
+        try:
+            return args.func(args)
+        except SystemExit:
+            raise
+        except Exception as e:
+            # R106: 运行时错误统一 stderr + rc=1(R65 契约)——不裸抛库级 traceback
+            print(f"error: {e}", file=sys.stderr)
+            return 1
 
     # 执行模式(向后兼容: 无子命令时 --once/--watch)
     if not args.once and not args.watch:

@@ -3414,6 +3414,36 @@ def bug105_bench_stability():
     check("Bug95 synth bench e2e (5 iterations, all metrics non-zero)", True)
 
 
+def bug106_cli_runtime_error():
+    """R106: CLI runtime error unification - dispatch catches, clean stderr rc=1; usage rc=2."""
+    import io as _io, contextlib as _cl
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    cli_path = os.path.join(_here_dir, "cli.py")
+    cls = io.open(cli_path, encoding="utf-8").read()
+    # 1. dispatch-level catch present (R65 contract honored for runtime errors)
+    check("Bug96a dispatch runtime catch wiring",
+          "return args.func(args)" in cls and "error: {e}" in cls)
+    # 2. e2e: usage err rc=2 stderr; runtime err rc=1 clean stderr (no traceback)
+    from vsql_task_executor.cli import main
+    out, err = _io.StringIO(), _io.StringIO()
+    with _cl.redirect_stdout(out), _cl.redirect_stderr(err):
+        try:
+            rc = main(["nosuchcmd"]) or 0
+        except SystemExit as e:
+            rc = e.code if isinstance(e.code, int) else 0
+    assert rc == 2 and not out.getvalue().strip() and err.getvalue().strip(), "usage convention broken"
+    out2, err2 = _io.StringIO(), _io.StringIO()
+    with _cl.redirect_stdout(out2), _cl.redirect_stderr(err2):
+        try:
+            rc2 = main(["list", "--dsn", "host=127.0.0.1 port=5999 dbname=x user=x password=x"]) or 0
+        except SystemExit as e:
+            rc2 = e.code if isinstance(e.code, int) else 0
+    assert rc2 == 1, "runtime error must be rc=1"
+    assert not out2.getvalue().strip(), "runtime error must not pollute stdout"
+    assert "Traceback" not in err2.getvalue(), "runtime error leaked raw traceback"
+    check("Bug96 CLI runtime error e2e (usage rc=2 + runtime rc=1 clean stderr)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3559,6 +3589,7 @@ def main():
     bug103_aggregate_events()
     bug104_dead_replay_chain()
     bug105_bench_stability()
+    bug106_cli_runtime_error()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
