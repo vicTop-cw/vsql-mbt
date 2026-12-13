@@ -3468,6 +3468,29 @@ def bug109_health_sqlite_probe():
     check("Bug97 health sqlite probe e2e (--db-path readiness alive)", True)
 
 
+def bug110_codec_v1_compat():
+    """R110: codec v1 compatibility - legacy blob decompress ver=1, discrimination, clean error."""
+    import base64 as _b64, gzip as _gzip, tempfile, shutil
+    from vsql_task_executor.codec import compress, decompress
+    src = ("fn main {" + chr(10) + '  println("legacy")' + chr(10) + "}" + chr(10)).encode()
+    v1_blob = _b64.b64encode(_gzip.compress(src)).decode()
+    meta = decompress(v1_blob)
+    assert meta["ver"] == 1 and meta["src"] == src.decode(), "v1 round-trip broken"
+    tmpdir = tempfile.mkdtemp(prefix="r110-reg-")
+    p = os.path.join(tmpdir, "x.mbt")
+    with io.open(p, "w", encoding="utf-8") as f:
+        f.write("fn main {}")
+    assert decompress(compress(p))["ver"] == 2, "v2 discrimination broken"
+    try:
+        decompress(v1_blob[:len(v1_blob) // 2])
+        raised = False
+    except ValueError:
+        raised = True
+    assert raised, "truncated v1 must raise clean ValueError"
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug98 codec v1 compat e2e (ver=1 round-trip + discrimination + clean error)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3615,6 +3638,7 @@ def main():
     bug105_bench_stability()
     bug106_cli_runtime_error()
     bug109_health_sqlite_probe()
+    bug110_codec_v1_compat()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
