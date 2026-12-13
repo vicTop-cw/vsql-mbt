@@ -130,6 +130,19 @@ class Notifier:
         }
 
 
+_shared_notifier = None
+
+
 def make_notifier(webhook_url=None, events=None, namespace=None):
-    """工厂: make_notifier() 或 make_notifier(webhook_url="http://...")。"""
+    """工厂: make_notifier() 或 make_notifier(webhook_url="http://...")。
+
+    R74: 无参调用返回模块级共享单例——executor 每次拾取都 make_notifier()，
+    若每次新建实例，on_event 注册的回调在下一轮拾取即丢失(正确性缺陷)。
+    带参调用(webhook_url/events/namespace 任一)仍返回独立实例(订阅隔离)。
+    """
+    global _shared_notifier
+    if webhook_url is None and events is None and namespace is None:
+        if _shared_notifier is None:
+            _shared_notifier = Notifier()
+        return _shared_notifier
     return Notifier(webhook_url=webhook_url, events=events, namespace=namespace)

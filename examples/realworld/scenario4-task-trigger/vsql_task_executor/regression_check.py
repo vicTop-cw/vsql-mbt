@@ -2542,6 +2542,28 @@ def bug73_sqlite_hardening():
     check("Bug73b sqlite concurrent e2e (4x80 statements zero errors)", True)
 
 
+def bug74_notifier_singleton():
+    """R74: notifier shared singleton - no-arg factory returns cached instance (callbacks persist)."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    nt_path = os.path.join(_here_dir, "notifier.py")
+    nts = io.open(nt_path, encoding="utf-8").read()
+    # 1. shared singleton in factory (no-arg path)
+    check("Bug68a make_notifier shared singleton",
+          "_shared_notifier" in nts and "_shared_notifier is None" in nts)
+    # 2. e2e: identity + callback persistence + parameterized isolation
+    from vsql_task_executor.notifier import make_notifier
+    nt1 = make_notifier()
+    nt2 = make_notifier()
+    assert nt1 is nt2, "no-arg factory must return shared instance"
+    got = []
+    nt1.on_event(lambda payload: got.append(payload))
+    delivered = nt2.notify("slow", 1, "ns", "running", "done", extra={})
+    assert delivered and len(got) == 1, "callback lost across instances"
+    nt_custom = make_notifier(events=("done",))
+    assert nt_custom is not nt1, "parameterized call must return fresh instance"
+    check("Bug68b singleton e2e (identity/callback-persist/param-isolation)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2659,6 +2681,7 @@ def main():
     bug70_soak()
     bug71_lineage_external_dep()
     bug73_sqlite_hardening()
+    bug74_notifier_singleton()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
