@@ -61,7 +61,7 @@ vsql-executor lineage [--fmt mermaid|dot]  # 依赖链可视化
 ## 验证
 
 ```sh
-python vsql_task_executor/regression_check.py   # 回归 279 断言（Bug1-Bug107 全固化）
+python vsql_task_executor/regression_check.py   # 回归 290 断言（Bug1-Bug117 全固化）
 python e2e_integration.py                       # 16 场景集成（真实编译负载，较慢）
 python e2e_new_modules.py                       # 六新模块整合流（0.4.x）
 ```
