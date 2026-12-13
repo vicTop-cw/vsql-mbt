@@ -3491,6 +3491,29 @@ def bug110_codec_v1_compat():
     check("Bug98 codec v1 compat e2e (ver=1 round-trip + discrimination + clean error)", True)
 
 
+def bug111_quota_override_retention():
+    """R111: quota runtime override - set_quota retained across factory calls (shared singleton)."""
+    import tempfile, shutil
+    import vsql_task_executor.quota as qmod
+    from vsql_task_executor.quota import make_quota_manager
+    tmpdir = tempfile.mkdtemp(prefix="r111-reg-")
+    tp = os.path.join(tmpdir, "vsql.toml")
+    with io.open(tp, "w", encoding="utf-8") as f:
+        f.write("[quotas]" + chr(10) + "default = 10" + chr(10) + "r111reg = 3" + chr(10))
+    os.environ["VSQL_QUOTA_CONFIG"] = tp
+    qmod._qcache.clear()
+    qm1 = make_quota_manager()
+    assert qm1.get_quota("r111reg") == 3
+    qm1.set_quota("r111reg", 50)
+    assert qm1.get_quota("r111reg") == 50, "runtime override not applied"
+    qm2 = make_quota_manager()
+    assert qm2.get_quota("r111reg") == 50, "override lost across factory calls"
+    del os.environ["VSQL_QUOTA_CONFIG"]
+    qmod._qcache.clear()
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug99 quota override retention e2e (apply + shared singleton retain)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3639,6 +3662,7 @@ def main():
     bug106_cli_runtime_error()
     bug109_health_sqlite_probe()
     bug110_codec_v1_compat()
+    bug111_quota_override_retention()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
