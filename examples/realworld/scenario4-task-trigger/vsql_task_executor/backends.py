@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS code_tasks (
   timeout_s INTEGER NOT NULL DEFAULT 0,
   tags TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  started_at TIMESTAMP,
   finished_at TIMESTAMP,
   UNIQUE(namespace, task_name)
 );
@@ -64,6 +65,7 @@ CREATE TABLE IF NOT EXISTS meta.code_tasks (
   timeout_s INT NOT NULL DEFAULT 0,
   tags TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  started_at TIMESTAMP,
   finished_at TIMESTAMP,
   UNIQUE(namespace, task_name)
 );
@@ -148,6 +150,11 @@ class SqliteBackend(StoreBackend):
             self.conn.execute("ALTER TABLE code_tasks ADD COLUMN namespace VARCHAR(64) NOT NULL DEFAULT 'default'")
         except sqlite3.OperationalError:
             pass  # 列已存在
+        # R97: started_at 列迁移(悬挂回收判据从 created_at 修正为拾取时间)
+        try:
+            self.conn.execute("ALTER TABLE code_tasks ADD COLUMN started_at TIMESTAMP")
+        except sqlite3.OperationalError:
+            pass
         # R26/R27: depends_on + priority 列迁移(旧表幂等加列)
         try:
             self.conn.execute("ALTER TABLE code_tasks ADD COLUMN depends_on TEXT NOT NULL DEFAULT ''")
@@ -185,7 +192,7 @@ class SqliteBackend(StoreBackend):
         cur = self.conn.execute(
             "UPDATE code_tasks SET status = 'pending' "
             "WHERE status = 'running' AND namespace = ? "
-            "AND created_at < datetime('now', ?)",
+            "AND COALESCE(started_at, created_at) < datetime('now', ?)",
             (namespace, f"-{minutes} minutes"),
         )
         self.conn.commit()
@@ -220,7 +227,8 @@ class SqliteBackend(StoreBackend):
                 if self._deps_satisfied(r[0], namespace):
                     rows.append(r)
         for tid, _name, _blob in rows:
-            self.conn.execute("UPDATE code_tasks SET status = 'running' WHERE task_id = ?", (tid,))
+            # R97: started_at 打点(悬挂回收判据)
+            self.conn.execute("UPDATE code_tasks SET status = 'running', started_at = CURRENT_TIMESTAMP WHERE task_id = ?", (tid,))
         self.conn.commit()
         return rows
 
@@ -430,6 +438,7 @@ class PgBackend(StoreBackend):
             "ALTER TABLE meta.code_tasks ADD COLUMN priority INT NOT NULL DEFAULT 0",
             "ALTER TABLE meta.code_tasks ADD COLUMN timeout_s INT NOT NULL DEFAULT 0",
             "ALTER TABLE meta.code_tasks ADD COLUMN tags TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE meta.code_tasks ADD COLUMN started_at TIMESTAMP",
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_code_tasks_ns_name ON meta.code_tasks(namespace, task_name)",
             "CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_status ON meta.code_tasks(namespace, status)",
             "CREATE INDEX IF NOT EXISTS idx_code_tasks_ns_prio ON meta.code_tasks(namespace, priority, task_id)",
@@ -447,7 +456,7 @@ class PgBackend(StoreBackend):
         cur.execute(
             "UPDATE meta.code_tasks SET status = 'pending' "
             "WHERE status = 'running' AND namespace = %s "
-            f"AND created_at < CURRENT_TIMESTAMP - INTERVAL '{int(minutes)} minutes'",
+            f"AND COALESCE(started_at, created_at) < CURRENT_TIMESTAMP - INTERVAL '{int(minutes)} minutes'",
             (namespace,),
         )
         n = cur.rowcount
@@ -485,7 +494,8 @@ class PgBackend(StoreBackend):
                 if self._deps_satisfied(r[0], namespace):
                     rows.append(r)
         for tid, _name, _blob in rows:
-            cur.execute("UPDATE meta.code_tasks SET status = 'running' WHERE task_id = %s", (tid,))
+            # R97: started_at 打点(悬挂回收判据)
+            cur.execute("UPDATE meta.code_tasks SET status = 'running', started_at = CURRENT_TIMESTAMP WHERE task_id = %s", (tid,))
         self.conn.commit()
         return rows
 

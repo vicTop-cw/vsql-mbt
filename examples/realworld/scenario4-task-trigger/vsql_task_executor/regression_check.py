@@ -3178,6 +3178,36 @@ def bug94_lineage_backslash_escape():
     check("Bug86 lineage backslash escape (mermaid+dot)", True)
 
 
+def bug97_recover_stuck_started_at():
+    """R97: recover_stuck criterion fix - fresh pickup survives, stale started_at recovered."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backends.py")
+    bks = io.open(bk_path, encoding="utf-8").read()
+    # 1. started_at column + COALESCE criterion + pickup stamping
+    check("Bug87a started_at criterion wiring",
+          "COALESCE(started_at, created_at)" in bks and bks.count("started_at = CURRENT_TIMESTAMP") >= 2)
+    # 2. e2e: sqlite - fresh pickup not reverted; stale started_at recovered
+    import tempfile, shutil
+    from vsql_task_executor.backends import make_backend
+    db = os.path.join(tempfile.mkdtemp(prefix="r97-reg-"), "t.db")
+    b = make_backend("sqlite", db_path=db)
+    b.init_schema()
+    tid = b.insert_task("r97reg_a", "blob", namespace="r97reg")
+    b.conn.commit()
+    b.pickup(namespace="r97reg")
+    b.recover_stuck(10, namespace="r97reg")
+    st = [r for r in b.list_tasks(namespace="r97reg") if r["task_id"] == tid][0]["status"]
+    assert st == "running", "fresh pickup wrongly reverted: %s" % st
+    b.conn.execute("UPDATE code_tasks SET started_at = datetime(" + chr(39) + "now" + chr(39) + ", " + chr(39) + "-11 minutes" + chr(39) + ") WHERE task_id = ?", (tid,))
+    b.conn.commit()
+    b.recover_stuck(10, namespace="r97reg")
+    st2 = [r for r in b.list_tasks(namespace="r97reg") if r["task_id"] == tid][0]["status"]
+    assert st2 == "pending", "stale task not recovered: %s" % st2
+    b.close()
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+    check("Bug87b started_at criterion e2e (fresh survives + stale recovered)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3314,6 +3344,7 @@ def main():
     bug92_distlock_crash_recovery()
     bug93_metrics_percentile_edge()
     bug94_lineage_backslash_escape()
+    bug97_recover_stuck_started_at()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
