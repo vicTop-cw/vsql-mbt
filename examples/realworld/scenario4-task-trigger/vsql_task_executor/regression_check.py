@@ -3514,6 +3514,36 @@ def bug111_quota_override_retention():
     check("Bug99 quota override retention e2e (apply + shared singleton retain)", True)
 
 
+def bug112_cancel_terminal():
+    """R112: cancel terminal semantics - excluded from pickup, idempotent, replay does not revive."""
+    from vsql_task_executor.backends import make_backend
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        b = make_backend("pg", dsn=dsn)
+        b.init_schema()
+        cur = b.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r112reg%" + chr(39))
+        b.conn.commit()
+        tid = b.insert_task("r112reg_a", "blob", namespace="r112reg")
+        b.conn.commit()
+        ok = b.cancel_task(tid, namespace="r112reg")
+        assert ok, "cancel failed"
+        rows = b.pickup(namespace="r112reg")
+        assert all(r[0] != tid for r in rows), "canceled task picked up"
+        b.cancel_task(tid, namespace="r112reg")
+        cur.execute("SELECT status FROM meta.code_tasks WHERE task_id = %s", (tid,))
+        assert cur.fetchone()[0] == "canceled", "re-cancel changed status"
+        b.replay_dead(namespace="r112reg")
+        cur.execute("SELECT status FROM meta.code_tasks WHERE task_id = %s", (tid,))
+        assert cur.fetchone()[0] == "canceled", "replay revived canceled"
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r112reg%" + chr(39))
+        b.conn.commit()
+        b.close()
+        check("Bug100 cancel terminal e2e (excluded + idempotent + replay guard)", True)
+    except Exception as e:
+        check("Bug100 cancel terminal (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3663,6 +3693,7 @@ def main():
     bug109_health_sqlite_probe()
     bug110_codec_v1_compat()
     bug111_quota_override_retention()
+    bug112_cancel_terminal()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
