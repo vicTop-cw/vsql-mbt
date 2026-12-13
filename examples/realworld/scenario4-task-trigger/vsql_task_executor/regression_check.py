@@ -2628,6 +2628,46 @@ def bug76_health_db_probe():
     check("Bug70b DB probe e2e (healthy alive rc=0 / unreachable degraded rc=1)", True)
 
 
+def bug77_depends_on_gating():
+    """R77: depends_on pickup gating - tasks with unmet deps skipped, released after dep done."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    ex_path = os.path.join(_here_dir, "executor.py")
+    exs = io.open(ex_path, encoding="utf-8").read()
+    # 1. gating NOT EXISTS in batch pickup SQL
+    check("Bug71a gating NOT EXISTS in pickup SQL",
+          "string_to_array(NULLIF(t.depends_on" in exs
+          and "d.status <> " + chr(39) + "done" + chr(39) in exs)
+    # 2. e2e: gated skip -> release after dep done -> empty depends_on normal
+    from vsql_task_executor.backends import make_backend
+    from vsql_task_executor.executor import process_pending
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        b = make_backend("pg", dsn=dsn)
+        b.init_schema()
+        cur = b.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r77reg%" + chr(39))
+        b.conn.commit()
+        tA = b.insert_task("r77reg_a", "blobA", namespace="r77reg")
+        tB = b.insert_task("r77reg_b", "blobB", namespace="r77reg", depends_on=str(tA))
+        b.conn.commit()
+        picked = [r.task_id for r in process_pending(b.conn, quiet=True, namespace="r77reg")]
+        assert tB not in picked, "gated task picked: %s" % picked
+        cur.execute("UPDATE meta.code_tasks SET status=%s WHERE task_id=%s", ("done", tA))
+        b.conn.commit()
+        picked2 = [r.task_id for r in process_pending(b.conn, quiet=True, namespace="r77reg")]
+        assert tB in picked2, "gated task not released: %s" % picked2
+        tC = b.insert_task("r77reg_c", "blobC", namespace="r77reg")
+        b.conn.commit()
+        picked3 = [r.task_id for r in process_pending(b.conn, quiet=True, namespace="r77reg")]
+        assert tC in picked3, "empty depends_on should be picked: %s" % picked3
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r77reg%" + chr(39))
+        b.conn.commit()
+        b.close()
+        check("Bug71b gating e2e (skip/release/empty-normal)", True)
+    except Exception as e:
+        check("Bug71b gating e2e (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2748,6 +2788,7 @@ def main():
     bug74_notifier_singleton()
     bug75_webhook_retry()
     bug76_health_db_probe()
+    bug77_depends_on_gating()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 

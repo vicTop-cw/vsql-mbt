@@ -358,9 +358,16 @@ def process_pending(conn, task_id=None, quiet=False, namespace="default"):
             except Exception:
                 pass  # 通知失败不阻断主链
     else:
+        # R77: 依赖门控——depends_on 引用未 done 任务的任务不拾取(应用层过滤;
+        # 空串→NULL→无阻塞行; 外部依赖(任务不在本表)由 NOT EXISTS 自然放行)
         cur.execute(
-            "SELECT task_id, task_name, code_blob, timeout_s FROM meta.code_tasks "
-            f"WHERE status = 'pending' ORDER BY task_id LIMIT {BATCH_LIMIT} "
+            "SELECT task_id, task_name, code_blob, timeout_s FROM meta.code_tasks t "
+            "WHERE t.status = 'pending' "
+            "AND NOT EXISTS ("
+            "  SELECT 1 FROM meta.code_tasks d"
+            "  WHERE d.task_id = ANY(string_to_array(NULLIF(t.depends_on, ''), ',')::bigint[])"
+            "    AND d.status <> 'done') "
+            f"ORDER BY t.task_id LIMIT {BATCH_LIMIT} "
             "FOR UPDATE SKIP LOCKED"
         )
         rows = cur.fetchall()
