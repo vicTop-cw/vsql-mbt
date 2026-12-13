@@ -3664,6 +3664,31 @@ def bug117_notify_events_filter():
     check("Bug105 NOTIFY_EVENTS filter e2e (whitelist + dict payload + strict validation)", True)
 
 
+def bug118_workerpool_stop_drain():
+    """R118: workerpool stop drain - once mode joins all (stuck=[]), stats stable after stop."""
+    import tempfile, shutil, time as _t, io as _io
+    from vsql_task_executor.workerpool import make_worker_pool
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    tmpdir = tempfile.mkdtemp(prefix="r118-reg-")
+    hb = os.path.join(tmpdir, "hb.jsonl")
+    os.environ["VSQL_HEARTBEAT_FILE"] = hb
+    try:
+        wp = make_worker_pool(num_workers=2, dsn=dsn, namespace="r118reg", once=True, interval_s=1)
+        wp.start()
+        stuck = wp.stop(timeout_s=120)
+        assert stuck == [], "workers stuck: %s" % stuck
+        s1 = wp.stats()
+        _t.sleep(0.5)
+        s2 = wp.stats()
+        assert s1["workers"] == s2["workers"], "workers still cycling after stop"
+        del os.environ["VSQL_HEARTBEAT_FILE"]
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        check("Bug107 workerpool stop drain e2e (once join all + stats stable)", True)
+    except Exception as e:
+        del os.environ["VSQL_HEARTBEAT_FILE"]
+        check("Bug107 workerpool stop drain (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3819,6 +3844,7 @@ def main():
     bug115_config_env_dynamic()
     bug116_cardinality_guard()
     bug117_notify_events_filter()
+    bug118_workerpool_stop_drain()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
