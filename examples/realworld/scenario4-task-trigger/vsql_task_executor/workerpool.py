@@ -47,6 +47,9 @@ class WorkerPool:
         self.namespace = namespace
         self.interval_s = interval_s
         self.once = once
+        # R81: 池标识(每 worker 心跳 executor_id 前缀: host:pid)
+        import socket
+        self.pool_id = f"{socket.gethostname()}:{os.getpid()}"
         self._stop = threading.Event()
         self._threads = []
         # 每 worker 统计: {idx: {"cycles": N, "picked": M}}
@@ -54,9 +57,13 @@ class WorkerPool:
         self._stats_lock = threading.Lock()
 
     def _worker(self, idx):
-        """工作线程主循环: 独立连接 + process_pending 拾取(SKIP LOCKED 并发安全)。"""
+        """工作线程主循环: 独立连接 + process_pending 拾取(SKIP LOCKED 并发安全)。
+
+        R81: 每 worker 独立心跳上报(executor_id 带 w{idx} 后缀, 多实例可区分)。
+        """
         from .backends import make_backend
         from .executor import process_pending
+        from .health import make_health_checker
         try:
             b = make_backend("pg", dsn=self.dsn)
         except Exception as e:
@@ -64,6 +71,8 @@ class WorkerPool:
             with self._stats_lock:
                 self._stats[idx]["error"] = "connect: " + str(e)[:80]
             return
+        # R81: per-worker 心跳器(executor_id 后缀 w{idx}; 共享心跳文件经 R61 锁安全)
+        hc = make_health_checker(executor_id=f"{self.pool_id}:w{idx}")
         try:
             # R58: once 模式保证至少执行一轮(stop 竞态不吞首拾取);
             # loop 模式每轮间检查 stop(drain 语义: 完成当前轮再退)
@@ -78,6 +87,13 @@ class WorkerPool:
                 with self._stats_lock:
                     self._stats[idx]["cycles"] += 1
                     self._stats[idx]["picked"] += len(n) if isinstance(n, (list, tuple)) else 0
+                # R81: 每轮心跳打点(存活上报; 失败不阻断)
+                try:
+                    hc.beat()
+                    with self._stats_lock:
+                        self._stats[idx]["last_beat"] = time.time()
+                except Exception:
+                    pass
                 if self.once or self._stop.is_set():
                     break
                 # 可中断 sleep(interval_s)

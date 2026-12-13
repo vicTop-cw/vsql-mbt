@@ -2807,6 +2807,41 @@ def bug80_tail_page():
     check("Bug74b tail_page e2e (order/paging/last/filter/missing)", True)
 
 
+def bug81_workerpool_heartbeat():
+    """R81: per-worker heartbeat - executor_id w{idx} suffix + last_beat in stats."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    wp_path = os.path.join(_here_dir, "workerpool.py")
+    wps = io.open(wp_path, encoding="utf-8").read()
+    # 1. per-worker heartbeat wiring (pool_id + hc.beat + last_beat stats)
+    check("Bug75a per-worker heartbeat wiring",
+          "pool_id" in wps and "make_health_checker" in wps
+          and ":w" in wps and "last_beat" in wps)
+    # 2. e2e: 2-worker once-mode run beats to dedicated heartbeat file (w0/w1 suffixes)
+    import tempfile, shutil, json as _json, io as _io, time as _t
+    from vsql_task_executor.workerpool import make_worker_pool
+    tmpdir = tempfile.mkdtemp(prefix="r81-reg-")
+    hb = os.path.join(tmpdir, "hb.jsonl")
+    os.environ["VSQL_HEARTBEAT_FILE"] = hb
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    wp = make_worker_pool(num_workers=2, dsn=dsn, namespace="r81reg", once=True, interval_s=1)
+    wp.start()
+    alive = wp.stop(timeout_s=180)
+    assert not alive, "workers stuck"
+    del os.environ["VSQL_HEARTBEAT_FILE"]
+    _t.sleep(0.3)
+    beats = []
+    if os.path.exists(hb):
+        with _io.open(hb, encoding="utf-8") as f:
+            beats = [_json.loads(l) for l in f if l.strip()]
+    w0 = [b for b in beats if ":w0" in b.get("executor_id", "")]
+    w1 = [b for b in beats if ":w1" in b.get("executor_id", "")]
+    assert len(w0) >= 1 and len(w1) >= 1, "per-worker heartbeat missing"
+    st = wp.stats()
+    assert any("last_beat" in w for w in st["workers"].values()), st["workers"]
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug75b heartbeat e2e (w0/w1 executor_id + last_beat stats)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2931,6 +2966,7 @@ def main():
     bug78_backup_roundtrip_verify()
     bug79_metrics_window_perf()
     bug80_tail_page()
+    bug81_workerpool_heartbeat()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
