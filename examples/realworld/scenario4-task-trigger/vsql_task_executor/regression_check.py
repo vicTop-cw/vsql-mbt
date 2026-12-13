@@ -2906,6 +2906,31 @@ def bug82_quota_audit():
         check("Bug76b quota audit e2e (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug85_backend_gating_parity():
+    """R85: backend pickup gating parity - both backends skip unmet deps at pickup level."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    bk_path = os.path.join(_here_dir, "backends.py")
+    bks = io.open(bk_path, encoding="utf-8").read()
+    # 1. both backends define _deps_satisfied (2 definitions)
+    check("Bug77a _deps_satisfied defined per backend",
+          bks.count("def _deps_satisfied") == 2)
+    # 2. e2e: sqlite pickup gating (insert A, B depends on A -> pickup returns only A)
+    import tempfile, shutil
+    from vsql_task_executor.backends import make_backend
+    db = os.path.join(tempfile.mkdtemp(prefix="r85-reg-"), "t.db")
+    b = make_backend("sqlite", db_path=db)
+    b.init_schema()
+    tA = b.insert_task("r85reg_a", "blobA", namespace="r85reg")
+    tB = b.insert_task("r85reg_b", "blobB", namespace="r85reg", depends_on=str(tA))
+    b.conn.commit()
+    rows = b.pickup(namespace="r85reg")
+    picked = [r[0] for r in rows]
+    assert tA in picked and tB not in picked, "sqlite gating broken: %s" % picked
+    b.close()
+    shutil.rmtree(os.path.dirname(db), ignore_errors=True)
+    check("Bug77b sqlite pickup gating e2e (unmet dep skipped)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3032,6 +3057,7 @@ def main():
     bug80_tail_page()
     bug81_workerpool_heartbeat()
     bug82_quota_audit()
+    bug85_backend_gating_parity()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
