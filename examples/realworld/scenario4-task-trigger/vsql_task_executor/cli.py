@@ -23,7 +23,11 @@ from . import executor
 
 
 def _cmd_health(args):
-    """health 子命令: liveness/readiness 探测(无后端依赖)。"""
+    """health 子命令: liveness/readiness 探测。
+
+    R76: readiness 接入 DB 探针——构造 backend 传入 readiness(执行 SELECT 1);
+    DB 不可达 → degraded(rc=1), 不崩(liveness 仍独立有效)。
+    """
     from .health import make_health_checker
     hc = make_health_checker()
     status, detail = hc.liveness()
@@ -31,12 +35,19 @@ def _cmd_health(args):
     print(f"  detail: {detail.get('reason', '')}")
     if "age_s" in detail:
         print(f"  age: {detail['age_s']:.0f}s")
-    r_status, r_detail = hc.readiness()
+    # R76: DB 探针——构造 backend 传入 readiness; 连接失败降级 degraded
+    try:
+        backend = _get_backend(args)
+        r_status, r_detail = hc.readiness(backend=backend)
+        backend.close()
+    except Exception as e:
+        r_status, r_detail = "degraded", {"liveness": "alive",
+                                          "backend": f"unreachable: {str(e)[:80]}"}
     print(f"readiness: {r_status}")
     print(f"  backend: {r_detail.get('backend', 'not-checked')}")
     st = hc.stats()
     print(f"executor_id: {st['executor_id']}  beats: {st['beat_count']}")
-    return 0 if status == "alive" else 1
+    return 0 if (status == "alive" and r_status == "alive") else 1
 
 
 def _cmd_bench(args):
@@ -400,6 +411,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="command")
     # health 子命令
     p_health = sub.add_parser("health", help="liveness/readiness probe")
+    p_health.add_argument("--dsn", default=None, help="PG DSN (readiness DB probe)")
     p_health.set_defaults(func=_cmd_health)
     # bench 子命令
     p_bench = sub.add_parser("bench", help="performance benchmark (real + synth)")

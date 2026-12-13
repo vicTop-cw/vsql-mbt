@@ -2598,6 +2598,36 @@ def bug75_webhook_retry():
     check("Bug69b retry e2e (transient self-heal + all-fail graceful)", True)
 
 
+def bug76_health_db_probe():
+    """R76: health readiness DB probe - backend wired via CLI --dsn + degraded on unreachable."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    cp_path = os.path.join(_here_dir, "cli.py")
+    cps = io.open(cp_path, encoding="utf-8").read()
+    # 1. CLI health wires backend into readiness (_get_backend + readiness(backend=))
+    check("Bug70a health wires DB probe",
+          "readiness(backend=backend)" in cps and "_get_backend(args)" in cps
+          and 'p_health.add_argument("--dsn"' in cps)
+    # 2. e2e: 专用心跳文件(隔离前序测试污染) + fresh beat + healthy PG -> alive rc=0;
+    #    unreachable DSN -> degraded rc=1
+    import subprocess, sys as _sys
+    import tempfile
+    from vsql_task_executor.health import make_health_checker
+    _hb = os.path.join(tempfile.mkdtemp(prefix="r76-reg-"), "hb.jsonl")
+    _env = dict(os.environ)
+    _parent = os.path.dirname(_here_dir)
+    _env["PYTHONPATH"] = _parent + os.pathsep + _env.get("PYTHONPATH", "")
+    _env["VSQL_HEARTBEAT_FILE"] = _hb  # 子进程与 beat 同源(前序测试可能污染默认路径)
+    make_health_checker(heartbeat_path=_hb).beat()
+    r = subprocess.run([_sys.executable, "-m", "vsql_task_executor.cli", "health"],
+                      capture_output=True, text=True, timeout=60, cwd=_here_dir, env=_env)
+    assert r.returncode == 0 and "readiness: alive" in r.stdout, r.stdout[-200:]
+    r2 = subprocess.run([_sys.executable, "-m", "vsql_task_executor.cli", "health",
+                         "--dsn", "host=127.0.0.1 port=59999 dbname=nope user=x password=y"],
+                        capture_output=True, text=True, timeout=60, cwd=_here_dir, env=_env)
+    assert r2.returncode == 1 and "readiness: degraded" in r2.stdout, r2.stdout[-200:]
+    check("Bug70b DB probe e2e (healthy alive rc=0 / unreachable degraded rc=1)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2717,6 +2747,7 @@ def main():
     bug73_sqlite_hardening()
     bug74_notifier_singleton()
     bug75_webhook_retry()
+    bug76_health_db_probe()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
