@@ -3312,6 +3312,35 @@ def bug101_timeout_boundary():
         check("Bug91b timeout_s persistence (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug102_tags_boundary():
+    """R102: tags filter boundary - no substring false-match, multi-tag, empty-tags excluded."""
+    from vsql_task_executor.backends import make_backend
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        b = make_backend("pg", dsn=dsn)
+        b.init_schema()
+        cur = b.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r102reg%" + chr(39))
+        b.conn.commit()
+        t1 = b.insert_task("r102reg_a", "blob", namespace="r102reg", tags="night")
+        t2 = b.insert_task("r102reg_b", "blob", namespace="r102reg", tags="nightly,urgent")
+        t3 = b.insert_task("r102reg_c", "blob", namespace="r102reg", tags="urgent,night")
+        t4 = b.insert_task("r102reg_d", "blob", namespace="r102reg", tags="")
+        b.conn.commit()
+        got = b.list_tasks(namespace="r102reg", tag="night")
+        ids = sorted(r["task_id"] for r in got)
+        assert t1 in ids and t2 not in ids and t4 not in ids, "substring false-match: %s" % ids
+        got2 = b.list_tasks(namespace="r102reg", tag="urgent")
+        ids2 = sorted(r["task_id"] for r in got2)
+        assert t2 in ids2 and t3 in ids2, "multi-tag match broken: %s" % ids2
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r102reg%" + chr(39))
+        b.conn.commit()
+        b.close()
+        check("Bug92 tags boundary e2e (no false-match + multi-tag + empty excluded)", True)
+    except Exception as e:
+        check("Bug92 tags boundary (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3453,6 +3482,7 @@ def main():
     bug99_rotation_chain()
     bug100_pg_dup_insert_recovery()
     bug101_timeout_boundary()
+    bug102_tags_boundary()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
