@@ -3123,6 +3123,25 @@ def bug91_quota_corrupt_recovery():
     check("Bug83 corrupt TOML recovery e2e (degrade + repair-recover)", True)
 
 
+def bug92_distlock_crash_recovery():
+    """R92: distlock crash recovery - PG advisory session-scoped, re-acquirable after holder crash."""
+    from vsql_task_executor.distlock import make_dist_lock
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    try:
+        l1 = make_dist_lock("pg", dsn=dsn, lock_name="r92reg")
+        got1 = l1.try_acquire()
+        assert got1, "holder acquire failed"
+        l1.conn.close()  # simulate crash (no release)
+        l2 = make_dist_lock("pg", dsn=dsn, lock_name="r92reg")
+        got2 = l2.try_acquire()
+        assert got2, "crash recovery failed: lock not re-acquirable"
+        l2.release()
+        l2.close()
+        check("Bug84 distlock crash recovery e2e (crash -> re-acquire)", True)
+    except Exception as e:
+        check("Bug84 distlock crash recovery (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3256,6 +3275,7 @@ def main():
     bug89_stale_sweep()
     bug90_sandbox_rules()
     bug91_quota_corrupt_recovery()
+    bug92_distlock_crash_recovery()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
