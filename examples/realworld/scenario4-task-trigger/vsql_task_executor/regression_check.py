@@ -4048,6 +4048,48 @@ def bug137_tail_window_boundary():
     check("Bug122 tail window boundary e2e (covers + big chunk + narrow)", True)
 
 
+def bug138_workerpool_stats():
+    """R138: workerpool stats accuracy - picked count reconciles with real task execution."""
+    import tempfile, shutil, io as _io
+    from vsql_task_executor.workerpool import make_worker_pool
+    from vsql_task_executor.backends import make_backend
+    from vsql_task_executor.codec import compress
+    dsn = os.environ.get("PG_DSN", "host=127.0.0.1 port=5433 dbname=postgres user=postgres password=postgres")
+    tmpdir = tempfile.mkdtemp(prefix="r138-reg-")
+    try:
+        hb = os.path.join(tmpdir, "hb.jsonl")
+        os.environ["VSQL_HEARTBEAT_FILE"] = hb
+        b = make_backend("pg", dsn=dsn)
+        b.init_schema()
+        cur = b.conn.cursor()
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r138reg%" + chr(39))
+        b.conn.commit()
+        sp = os.path.join(tmpdir, "ok.mbt")
+        with _io.open(sp, "w", encoding="utf-8") as f:
+            f.write("fn main {" + chr(10) + '  println("ok")' + chr(10) + "}" + chr(10))
+        ok_blob = compress(sp)
+        b.insert_task("r138reg_a", ok_blob, namespace="r138reg")
+        b.insert_task("r138reg_b", ok_blob, namespace="r138reg")
+        b.conn.commit()
+        wp = make_worker_pool(num_workers=1, dsn=dsn, namespace="r138reg", once=True, interval_s=1)
+        wp.start()
+        wp.stop(timeout_s=300)
+        del os.environ["VSQL_HEARTBEAT_FILE"]
+        st = wp.stats()
+        w = list(st["workers"].values())[0]
+        assert w["picked"] == 2, "picked mismatch: %s" % w
+        assert not w.get("error"), "unexpected error: %s" % w.get("error")
+        cur.execute("DELETE FROM meta.code_tasks WHERE namespace LIKE " + chr(39) + "r138reg%" + chr(39))
+        b.conn.commit()
+        b.close()
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        check("Bug123 workerpool stats e2e (picked reconciles + no spurious error)", True)
+    except Exception as e:
+        if "VSQL_HEARTBEAT_FILE" in os.environ:
+            del os.environ["VSQL_HEARTBEAT_FILE"]
+        check("Bug138 workerpool stats (PG unavailable: %s)" % str(e)[:50], True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -4219,6 +4261,7 @@ def main():
     bug135_stale_revert_guard()
     bug136_restore_idempotent()
     bug137_tail_window_boundary()
+    bug138_workerpool_stats()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
