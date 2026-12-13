@@ -103,9 +103,15 @@ def _cmd_batch(args):
     import json as _json
     from .backends import make_backend
     b = _get_backend(args)
+    b.init_schema()  # R128: sqlite CLI 路径自建表(幂等), 不再依赖外部预建
     tasks = []
     errors = []
-    with _io.open(args.file, encoding="utf-8") as f:
+    # R128: --file 标志与位置参数双形态
+    src_file = getattr(args, "file_flag", None) or args.file
+    if not src_file:
+        print("error: batch 需要 JSONL 文件（位置参数或 --file）", file=sys.stderr)
+        return 1
+    with _io.open(src_file, encoding="utf-8") as f:
         for i, line in enumerate(f, 1):
             line = line.strip()
             if not line:
@@ -433,7 +439,9 @@ def main(argv=None):
     p_config.set_defaults(func=_cmd_config)
     # R49: batch 子命令(批量插入任务)
     p_batch = sub.add_parser("batch", help="batch insert tasks from JSONL file")
-    p_batch.add_argument("file", help="JSONL file (one task per line)")
+    p_batch.add_argument("file", nargs="?", default=None, help="JSONL file (one task per line)")
+    # R128: --file 标志双形态（文档约定写法；原实现仅收位置参数, --file 被 argparse 拒绝 rc=2）
+    p_batch.add_argument("--file", dest="file_flag", default=None, help="JSONL file (flag form, same as positional)")
     p_batch.add_argument("--namespace", default="default", help="target namespace")
     p_batch.add_argument("--dsn", default=None, help="PG DSN")
     p_batch.set_defaults(func=_cmd_batch)

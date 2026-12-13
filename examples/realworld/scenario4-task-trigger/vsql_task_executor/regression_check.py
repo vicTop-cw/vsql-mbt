@@ -3829,6 +3829,44 @@ def bug127_all_surface():
     check("Bug114 __all__ surface e2e (19 entries importable + version synced)", True)
 
 
+def bug128_cli_batch_flag():
+    """R128: CLI batch --file dual-form + sqlite init_schema + missing file clean error."""
+    import tempfile, shutil, json as _json, base64 as _b64, io as _io, contextlib as _cl
+    from vsql_task_executor.cli import main
+    tmpdir = tempfile.mkdtemp(prefix="r128-reg-")
+    db = os.path.join(tmpdir, "t.db")
+    jl = os.path.join(tmpdir, "tasks.jsonl")
+    blob = _b64.b64encode(b"x").decode()
+    with _io.open(jl, "w", encoding="utf-8") as f:
+        f.write(_json.dumps({"task_name": "r128reg_a", "code_blob": blob}) + chr(10))
+        f.write("{bad" + chr(10))
+        f.write(_json.dumps({"task_name": "r128reg_c", "code_blob": blob}) + chr(10))
+    os.environ["VSQL_DB_PATH"] = db
+    out, err = _io.StringIO(), _io.StringIO()
+    with _cl.redirect_stdout(out), _cl.redirect_stderr(err):
+        try:
+            rc = main(["batch", "--file", jl, "--namespace", "r128reg"]) or 0
+        except SystemExit as e:
+            rc = e.code if isinstance(e.code, int) else 0
+    assert rc == 0, "batch --file flag broken: rc=%s %s" % (rc, err.getvalue()[:80])
+    from vsql_task_executor.backends import make_backend
+    b = make_backend("sqlite", db_path=db)
+    cur = b.conn.execute("SELECT task_name FROM code_tasks WHERE namespace=?", ("r128reg",))
+    names = sorted(r[0] for r in cur.fetchall())
+    assert names == ["r128reg_a", "r128reg_c"], "rows wrong: %s" % names
+    out2, err2 = _io.StringIO(), _io.StringIO()
+    with _cl.redirect_stdout(out2), _cl.redirect_stderr(err2):
+        try:
+            rc2 = main(["batch", "--file", os.path.join(tmpdir, "nope.jsonl"), "--namespace", "r128reg"]) or 0
+        except SystemExit as e:
+            rc2 = e.code if isinstance(e.code, int) else 0
+    assert rc2 == 1 and "Traceback" not in err2.getvalue(), "missing file not clean: rc=%s" % rc2
+    b.close()
+    del os.environ["VSQL_DB_PATH"]
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug115 batch --file e2e (flag form + init_schema + bad-line tolerated + missing clean)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3992,6 +4030,7 @@ def main():
     bug125_chaos_suite()
     bug126_soak_no_duplicates()
     bug127_all_surface()
+    bug128_cli_batch_flag()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
