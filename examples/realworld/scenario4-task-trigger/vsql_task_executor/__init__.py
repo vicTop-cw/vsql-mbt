@@ -18,6 +18,14 @@ from . import bench  # noqa: F401
 from . import chaos  # noqa: F401
 from . import distlock  # noqa: F401
 from . import ratelimit  # noqa: F401
+# R127 修复: __all__ 声明了以下模块但此前从未导入(声明≠可用)
+from . import rotation  # noqa: F401
+from . import quota  # noqa: F401
+from . import slowalert  # noqa: F401
+from . import workerpool  # noqa: F401
+from . import lineage  # noqa: F401
+from . import backup  # noqa: F401
+from . import soak  # noqa: F401
 
 __version__ = "0.9.0"
 __all__ = ["codec", "executor", "templates", "audit", "notifier", "health", "config", "bench", "chaos", "distlock", "ratelimit", "rotation", "quota", "slowalert", "workerpool", "lineage", "backup", "soak", "__version__"]

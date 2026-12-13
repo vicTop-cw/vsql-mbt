@@ -3819,6 +3819,16 @@ def wp_stuck(_rep):
     return False
 
 
+def bug127_all_surface():
+    """R127: __all__ surface - every declared name importable, version synced with pyproject."""
+    import vsql_task_executor as _pkg
+    missing = [n for n in _pkg.__all__ if not hasattr(_pkg, n)]
+    assert not missing, "__all__ declared but not importable: %s" % missing
+    pp = io.open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "pyproject.toml"), encoding="utf-8").read()
+    assert 'version = "' + _pkg.__version__ + '"' in pp, "version drift: %s" % _pkg.__version__
+    check("Bug114 __all__ surface e2e (19 entries importable + version synced)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3981,6 +3991,7 @@ def main():
     bug124_distlock_sqlite_recovery()
     bug125_chaos_suite()
     bug126_soak_no_duplicates()
+    bug127_all_surface()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
