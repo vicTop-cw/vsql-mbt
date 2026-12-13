@@ -43,6 +43,26 @@ def append_line_safe(path, line):
             f.write(line + "\n")
 
 
+def read_tail_lines(path, max_bytes=262144):
+    """R80: 尾部读取原语——返回 (lines, reached_start)。
+
+    lines: 文件末尾 max_bytes 内的完整行列表(不含换行, 已去空行, 文件顺序);
+    reached_start: True 表示尾部窗口已覆盖到文件头(没有更早数据)。
+    跨块边界的残缺首行自动丢弃(仅当未到文件头)。
+    """
+    if not os.path.exists(path):
+        return [], True
+    size = os.path.getsize(path)
+    start = max(0, size - max_bytes)
+    with io.open(path, "rb") as f:
+        f.seek(start)
+        data = f.read(size - start)
+    lines = data.decode("utf-8", errors="replace").split("\n")
+    if start > 0:
+        lines = lines[1:]  # 首元素是跨界残缺行, 丢弃
+    return [l for l in lines if l.strip()], start == 0
+
+
 def scan_and_repair(path, validator=None):
     """R64: JSONL 损坏行扫描修复——截断保留干净前缀, 原子重写。
 

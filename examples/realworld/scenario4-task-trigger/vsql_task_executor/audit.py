@@ -109,6 +109,33 @@ class AuditLogger:
         out.reverse()
         return out
 
+    def tail_page(self, page=1, page_size=50, namespace=None, task_id=None, max_bytes=262144):
+        """R80: 分页消费末尾记录(尾部反向读取, 不全文件扫描)。
+
+        page 从 1 起(1=最新记录); namespace/task_id 过滤在解析时应用。
+        返回 {"items": [...], "page": N, "page_size": S, "has_more": bool}。
+        has_more=True 表示可能还有更早分页(尾部窗口未覆盖文件头时恒 True)。
+        """
+        from .rotation import read_tail_lines
+        if page < 1:
+            page = 1
+        lines, reached_start = read_tail_lines(self.path, max_bytes)
+        parsed = []
+        for line in reversed(lines):
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # 损坏行跳过(容错)
+            if namespace is not None and rec.get("namespace") != namespace:
+                continue
+            if task_id is not None and rec.get("task_id") != task_id:
+                continue
+            parsed.append(rec)
+        start = (page - 1) * page_size
+        items = parsed[start:start + page_size]
+        has_more = (page * page_size < len(parsed)) or not reached_start
+        return {"items": items, "page": page, "page_size": page_size, "has_more": has_more}
+
     def history(self, task_id, namespace=None):
         """单任务完整生命周期历史(时间序)。"""
         return self.tail(n=10000, namespace=namespace, task_id=task_id)

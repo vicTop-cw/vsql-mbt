@@ -2765,6 +2765,48 @@ def bug79_metrics_window_perf():
     check("Bug73b window perf e2e (2500 lines < 500ms + full-scan semantics)", True)
 
 
+def bug80_tail_page():
+    """R80: tail pagination - reverse tail read + page slice + has_more + namespace filter."""
+    _here_dir = os.path.dirname(os.path.abspath(__file__))
+    rt_path = os.path.join(_here_dir, "rotation.py")
+    mt_path = os.path.join(_here_dir, "metrics.py")
+    au_path = os.path.join(_here_dir, "audit.py")
+    rts = io.open(rt_path, encoding="utf-8").read()
+    mts = io.open(mt_path, encoding="utf-8").read()
+    aus = io.open(au_path, encoding="utf-8").read()
+    # 1. tail primitives: read_tail_lines + tail_page on both consumers
+    check("Bug74a read_tail_lines + 2 tail_page APIs",
+          "def read_tail_lines" in rts and "def tail_page" in mts and "def tail_page" in aus)
+    # 2. e2e: page order (newest first) + paging + last page + filter + missing file
+    import tempfile, shutil
+    from vsql_task_executor.metrics import MetricsCollector
+    from vsql_task_executor.audit import AuditLogger
+    tmpdir = tempfile.mkdtemp(prefix="r80-reg-")
+    mf = os.path.join(tmpdir, "metrics.jsonl")
+    mc = MetricsCollector(path=mf)
+    for tid in range(1, 11):
+        mc.emit(tid, "t%d" % tid, "done", "none", 0, tid * 10)
+    p1 = mc.tail_page(page=1, page_size=3)
+    assert [x["task_id"] for x in p1["items"]] == [10, 9, 8] and p1["has_more"] is True
+    p2 = mc.tail_page(page=2, page_size=3)
+    assert [x["task_id"] for x in p2["items"]] == [7, 6, 5]
+    p4 = mc.tail_page(page=4, page_size=3)
+    assert [x["task_id"] for x in p4["items"]] == [1] and p4["has_more"] is False
+    p5 = mc.tail_page(page=5, page_size=3)
+    assert p5["items"] == [] and p5["has_more"] is False
+    af = os.path.join(tmpdir, "audit.jsonl")
+    al = AuditLogger(path=af)
+    for i in range(1, 8):
+        al.log(i, "nsA" if i % 2 else "nsB", "picked", "pending", "running", reason="r%d" % i)
+    ap = AuditLogger(path=af)
+    pg = ap.tail_page(page=1, page_size=10, namespace="nsA")
+    assert all(x["namespace"] == "nsA" for x in pg["items"]) and len(pg["items"]) == 4
+    p_empty = MetricsCollector(path=os.path.join(tmpdir, "nope.jsonl")).tail_page()
+    assert p_empty["items"] == [] and p_empty["has_more"] is False
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug74b tail_page e2e (order/paging/last/filter/missing)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -2888,6 +2930,7 @@ def main():
     bug77_depends_on_gating()
     bug78_backup_roundtrip_verify()
     bug79_metrics_window_perf()
+    bug80_tail_page()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
