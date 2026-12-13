@@ -4125,6 +4125,27 @@ def bug140_templates_registry():
     check("Bug125 templates registry e2e (validate + by-type + get)", True)
 
 
+def bug141_fingerprint_dedup():
+    """R141: codec fingerprint dedup - same content same fp, different content different fp, whitespace-sensitive."""
+    import tempfile, shutil
+    from vsql_task_executor.codec import fingerprint
+    tmpdir = tempfile.mkdtemp(prefix="r141-reg-")
+    a = os.path.join(tmpdir, "a.mbt")
+    b = os.path.join(tmpdir, "b.mbt")
+    c = os.path.join(tmpdir, "c.mbt")
+    d = os.path.join(tmpdir, "d.mbt")
+    for p, s in ((a, 'fn main { println("x") }'), (b, 'fn main { println("x") }'),
+                 (c, 'fn main { println("y") }'), (d, 'fn main { println("x") }\n')):
+        with io.open(p, "w", encoding="utf-8") as f:
+            f.write(s)
+    f1, f2, f3, f4 = fingerprint(a), fingerprint(b), fingerprint(c), fingerprint(d)
+    assert f1 == f2, "same content different fingerprint"
+    assert f1 != f3, "different content same fingerprint"
+    assert f1 != f4, "whitespace not significant (dedup semantics drift)"
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug126 fingerprint dedup e2e (same/different/whitespace-sensitive)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -4299,6 +4320,7 @@ def main():
     bug138_workerpool_stats()
     bug139_config_priority()
     bug140_templates_registry()
+    bug141_fingerprint_dedup()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
