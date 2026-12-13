@@ -64,14 +64,15 @@ def read_tail_lines(path, max_bytes=262144):
 
 
 def scan_and_repair(path, validator=None):
-    """R64: JSONL 损坏行扫描修复——截断保留干净前缀, 原子重写。
+    """R64: JSONL 损坏行扫描修复——原子重写, 只丢坏行。
 
     用途: 进程崩溃/断电可致 JSONL 尾部出现半行(rotation 轮转瞬间/缓冲未刷)，
     aggregate/tail 等消费端虽容错跳过，但坏行会永久残留并逐轮累积。
     语义:
-      - 逐行 validator(line)->bool(缺省=JSON 可解析); 首个坏行起全部丢弃
-        (JSONL 追加语义: 坏行之后的行不可信——可能同属崩溃窗口)
-      - 干净前缀原子重写(os.replace 临时文件), 返回统计
+      - 逐行 validator(line)->bool(缺省=JSON 可解析); 坏行单独丢弃
+        (R113 修正: 原首坏行起全部丢弃会误丢中部损坏后的好数据;
+         尾部半行本身 JSON 不可解析, 逐行丢弃同样覆盖崩溃场景)
+      - 干净行原子重写(os.replace 临时文件), 返回统计
     返回 {"total": N, "valid": M, "dropped": K}(文件不存在返回全 0)。
     """
     import json as _json
@@ -89,16 +90,13 @@ def scan_and_repair(path, validator=None):
     total = len(lines)
     valid_lines = []
     dropped = 0
-    broken = False
     for line in lines:
         if not line.strip():
             continue  # 空行=无害噪声, 跳过不计数
-        if not broken and validator(line):
+        if validator(line):
             valid_lines.append(line)
         else:
-            if not broken:
-                broken = True  # 首个坏行起全部丢弃(尾部半行语义)
-            dropped += 1
+            dropped += 1  # R113: 只丢坏行本身
     if dropped:
         tmp = path + ".repair"
         with io.open(tmp, "w", encoding="utf-8", newline="\n") as f:

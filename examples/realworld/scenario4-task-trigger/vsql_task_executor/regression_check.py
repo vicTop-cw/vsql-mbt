@@ -2310,10 +2310,11 @@ def bug64_jsonl_repair():
         f.write("{\"a\":1}" + chr(10) + "{\"a\":2}" + chr(10) + "{\"a\":3")
     assert scan_and_repair(p) == {"total": 3, "valid": 2, "dropped": 1}
     assert io.open(p, encoding="utf-8").read() == "{\"a\":1}" + chr(10) + "{\"a\":2}" + chr(10)
-    # mid-file corruption: stops at first bad line (tail-window semantics)
+    # mid-file corruption: only the bad line dropped, good lines kept (R113 per-line drop)
     with io.open(p, "w", encoding="utf-8") as f:
         f.write("{\"a\":1}" + chr(10) + "not-json" + chr(10) + "{\"a\":3}" + chr(10))
-    assert scan_and_repair(p) == {"total": 3, "valid": 1, "dropped": 2}
+    assert scan_and_repair(p) == {"total": 3, "valid": 2, "dropped": 1}
+    assert io.open(p, encoding="utf-8").read() == "{\"a\":1}" + chr(10) + "{\"a\":3}" + chr(10)
     # blank line: harmless noise, skipped not dropped
     with io.open(p, "w", encoding="utf-8") as f:
         f.write(chr(10) + "{\"a\":1}" + chr(10))
@@ -3544,6 +3545,36 @@ def bug112_cancel_terminal():
         check("Bug100 cancel terminal (PG unavailable: %s)" % str(e)[:50], True)
 
 
+def bug113_scan_repair_perline():
+    """R113: scan_and_repair per-line drop - mid corrupt dropped only, good rows kept; tail covered."""
+    import tempfile, shutil, json as _json
+    from vsql_task_executor.rotation import scan_and_repair
+    tmpdir = tempfile.mkdtemp(prefix="r113-reg-")
+    mf = os.path.join(tmpdir, "x.jsonl")
+    good = lambda i: _json.dumps({"task_id": i, "task_name": "t%d" % i, "status": "done"})
+    with io.open(mf, "w", encoding="utf-8") as f:
+        f.write(good(1) + chr(10))
+        f.write("{corrupt1" + chr(10))
+        f.write(good(2) + chr(10))
+        f.write(chr(10))
+        f.write("{corrupt2" + chr(10))
+        f.write(good(3) + chr(10))
+    result = scan_and_repair(mf)
+    assert result["valid"] == 3 and result["dropped"] == 2, result
+    ids = sorted(_json.loads(l)["task_id"] for l in io.open(mf, encoding="utf-8").read().splitlines())
+    assert ids == [1, 2, 3], "good rows lost: %s" % ids
+    # tail half-line: covered by per-line drop too
+    mf2 = os.path.join(tmpdir, "y.jsonl")
+    with io.open(mf2, "w", encoding="utf-8") as f:
+        f.write(good(1) + chr(10))
+        f.write('{"task_id": 2, "task_na')
+    scan_and_repair(mf2)
+    lines2 = io.open(mf2, encoding="utf-8").read().splitlines()
+    assert len(lines2) == 1 and _json.loads(lines2[0])["task_id"] == 1, "tail half-line not dropped"
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug101 scan_and_repair e2e (per-line drop + good kept + tail covered)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -3694,6 +3725,7 @@ def main():
     bug110_codec_v1_compat()
     bug111_quota_override_retention()
     bug112_cancel_terminal()
+    bug113_scan_repair_perline()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
