@@ -729,3 +729,125 @@ def watch(interval=5, dsn=None, quiet=False, drain_timeout=30):
             except (OSError, ValueError, AttributeError):
                 pass
         conn.close()
+
+
+def process_pending_sqlite(backend, quiet=False, namespace="default", limit=None):
+    """R145: sqlite 执行路径——与 process_pending(PG) 语义对等。
+
+    复用 backend.pickup(应用层依赖门控+置 running)/
+    recover_stuck/write_back(canceled 守卫), 执行段与 PG 路径同源
+    (sandbox→compile_and_run/compile_vsql→metrics/审计/通知/慢告警)。
+    limit: 单轮拾取上限(缺省 None=全部 pending 可拾取)。
+    返回 TaskResult 列表。
+    """
+    _mc = make_collector()
+    _al = make_audit_logger()
+    _nt = make_notifier()
+    from .slowalert import make_slow_alerter
+    _slow_alerter = make_slow_alerter()
+    # 悬挂回收(与 PG 路径同语义: started_at 超龄回退 pending)
+    try:
+        backend.recover_stuck(STUCK_RECOVERY_MINUTES, namespace=namespace)
+    except Exception:
+        pass
+    # 配额检查(与 PG 路径同源 QuotaManager)
+    from .quota import make_quota_manager
+    _quota_mgr = make_quota_manager()
+    _tenant_quota = _quota_mgr.get_quota(namespace)
+    cur = backend.conn.cursor()
+    cur.execute(
+        "SELECT COUNT(*) FROM code_tasks WHERE namespace = ? AND status IN ('pending', 'running')",
+        (namespace,),
+    )
+    if cur.fetchone()[0] > _tenant_quota:
+        if not quiet:
+            print(f"[executor] namespace '{namespace}' quota exceeded: pickup skipped")
+        return []
+    rows = backend.pickup(namespace=namespace)
+    if limit:
+        rows = rows[:limit]
+    results = []
+    batch_t0 = time.time()
+    for tid, tname, blob in rows:
+        # 取消检查点(与 PG 路径同语义)
+        cur.execute("SELECT status FROM code_tasks WHERE task_id = ?", (tid,))
+        row = cur.fetchone()
+        if row and row[0] == "canceled":
+            results.append(TaskResult(tid, "canceled", "canceled before execute", "canceled", None, None))
+            continue
+        elapsed = time.time() - batch_t0
+        if elapsed > BATCH_TOTAL_BUDGET_S:
+            backend.write_back(tid, "pending", "budget exhausted", "budget", None, None)
+            results.append(TaskResult(tid, "pending", "budget exhausted", "budget", None, None))
+            continue
+        # 读取 per-task timeout_s(拾取 3 元组未含, 补查)
+        cur.execute("SELECT timeout_s FROM code_tasks WHERE task_id = ?", (tid,))
+        task_timeout = (cur.fetchone() or [0])[0] or 0
+        workdir = tempfile.mkdtemp(prefix="vsql-sc4-")
+        try:
+            if len(blob) > BLOB_LIMIT:
+                raise ValueError(f"code_blob too large: {len(blob)} chars (limit 1MB)")
+            _meta = decompress(blob)
+            src = _meta["src"]
+            target = _meta.get("target", "js")
+            task_type = _meta.get("task_type", "moonbit")
+            if task_type == "vsql":
+                dialect = _meta.get("dialect", "postgres")
+                task_timeout = task_timeout or int(_meta.get("timeout_s", 0) or 0)
+                status, output, error_code, exit_code, duration_ms = compile_vsql(src, workdir, dialect=dialect, timeout_s=task_timeout)
+            else:
+                try:
+                    check_source(src)
+                except SandboxViolation as _sv:
+                    backend.write_back(tid, "failed", f"sandbox deny: {_sv.reason}", "sandbox_deny", None, None)
+                    results.append(TaskResult(tid, "failed", f"sandbox deny: {_sv.reason}", "sandbox_deny", None, None))
+                    continue
+                deps = _meta.get("dependencies", "")
+                proj = build_temp_project(src, workdir, dependencies=deps)
+                task_timeout = task_timeout or int(_meta.get("timeout_s", 0) or 0)
+                status, output, error_code, exit_code, duration_ms = compile_and_run(proj, target=target, timeout_s=task_timeout)
+            backend.write_back(tid, status, output, error_code, exit_code, duration_ms)
+            try:
+                _mc.emit(tid, tname, status, error_code, exit_code, duration_ms, target=target, task_type=task_type)
+            except OSError:
+                pass
+            try:
+                _al.log(tid, namespace, "done" if status == "done" else "failed",
+                        "running", status, reason=f"error_code={error_code}",
+                        extra={"exit_code": exit_code, "duration_ms": duration_ms})
+            except OSError:
+                pass
+            try:
+                _nt.notify("done" if status == "done" else "failed", tid, namespace,
+                           "running", status, reason=f"error_code={error_code}",
+                           extra={"exit_code": exit_code, "duration_ms": duration_ms})
+            except Exception:
+                pass
+            try:
+                _slow_payload = _slow_alerter.check(duration_ms, namespace, tid, tname)
+                if _slow_payload:
+                    _nt.notify("slow", tid, namespace, "running", status,
+                               reason=f"slow task: {_slow_payload['duration_ms']}ms",
+                               extra=_slow_payload)
+                    if not quiet:
+                        print(f"[executor] slow task alert: task {tid} took {_slow_payload['duration_ms']}ms")
+            except Exception:
+                pass
+            results.append(TaskResult(tid, status, _paginate_result(output)[0], error_code, exit_code, duration_ms))
+        except Exception as e:
+            # 异常走重试判定(与 PG 路径同语义: retryable 且未耗尽→回退 pending)
+            _rc_row = cur.execute("SELECT retry_count FROM code_tasks WHERE task_id = ?", (tid,)).fetchone()
+            _rc = _rc_row[0] if _rc_row else 0
+            error_code = "executor_error"
+            if _rc < MAX_RETRY:
+                cur.execute(
+                    "UPDATE code_tasks SET status = 'pending', retry_count = retry_count + 1 "
+                    "WHERE task_id = ? AND status = 'running'",
+                    (tid,),
+                )
+                backend.conn.commit()
+                results.append(TaskResult(tid, "pending", f"retry {_rc + 1}/{MAX_RETRY} (executor_error)", error_code, None, None))
+            else:
+                backend.write_back(tid, "dead", f"executor error: {str(e)[:100]}", "executor_error", None, None)
+                results.append(TaskResult(tid, "dead", f"executor error: {str(e)[:100]}", "executor_error", None, None))
+    return results

@@ -4146,6 +4146,65 @@ def bug141_fingerprint_dedup():
     check("Bug126 fingerprint dedup e2e (same/different/whitespace-sensitive)", True)
 
 
+def bug142_cli_export_stats_empty():
+    """R142: CLI export/stats empty-db boundaries - no crash, no traceback, rc=0."""
+    import tempfile, shutil, io as _io, contextlib as _cl
+    from vsql_task_executor.cli import main
+    tmpdir = tempfile.mkdtemp(prefix="r142-reg-")
+    db = os.path.join(tmpdir, "t.db")
+    out_jsonl = os.path.join(tmpdir, "export.jsonl")
+    os.environ["VSQL_DB_PATH"] = db
+    out, err = _io.StringIO(), _io.StringIO()
+    with _cl.redirect_stdout(out), _cl.redirect_stderr(err):
+        try:
+            rc = main(["export", "--output", out_jsonl, "--namespace", "r142reg"]) or 0
+        except SystemExit as e:
+            rc = e.code if isinstance(e.code, int) else 0
+    assert rc == 0, "empty export rc: %s" % rc
+    out2, err2 = _io.StringIO(), _io.StringIO()
+    with _cl.redirect_stdout(out2), _cl.redirect_stderr(err2):
+        try:
+            rc2 = main(["stats"]) or 0
+        except SystemExit as e:
+            rc2 = e.code if isinstance(e.code, int) else 0
+    assert rc2 == 0, "stats empty rc: %s" % rc2
+    assert "Traceback" not in err2.getvalue(), "stats empty leaked traceback"
+    del os.environ["VSQL_DB_PATH"]
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug127 export/stats empty-db e2e (rc=0 + no traceback)", True)
+
+
+def bug145_sqlite_parity():
+    """R145: sqlite execution path parity - valid task done, bad blob retries, canceled skipped."""
+    import tempfile, shutil
+    from vsql_task_executor.backends import make_backend
+    from vsql_task_executor.executor import process_pending_sqlite
+    from vsql_task_executor.codec import compress
+    tmpdir = tempfile.mkdtemp(prefix="r145-reg-")
+    db = os.path.join(tmpdir, "t.db")
+    b = make_backend("sqlite", db_path=db)
+    b.init_schema()
+    sp = os.path.join(tmpdir, "ok.mbt")
+    with io.open(sp, "w", encoding="utf-8") as f:
+        f.write("fn main {" + chr(10) + '  println("ok")' + chr(10) + "}" + chr(10))
+    b.insert_task("r145reg_ok", compress(sp), namespace="r145reg")
+    b.insert_task("r145reg_bad", "Zm4=", namespace="r145reg")
+    t3 = b.insert_task("r145reg_c", "blobC", namespace="r145reg")
+    b.conn.commit()
+    b.cancel_task(t3, namespace="r145reg")
+    rs = process_pending_sqlite(b, quiet=True, namespace="r145reg")
+    statuses = {r.task_id: r.status for r in rs}
+    assert statuses.get(1) == "done", "valid task not done: %s" % statuses
+    assert statuses.get(2) == "pending", "bad blob not reverted: %s" % statuses
+    assert t3 not in statuses, "canceled task picked up"
+    cur = b.conn.execute("SELECT retry_count FROM code_tasks WHERE task_name=?", ("r145reg_bad",))
+    rc = cur.fetchone()[0]
+    assert rc == 1, "retry_count not atomic +1: %s" % rc
+    b.close()
+    shutil.rmtree(tmpdir, ignore_errors=True)
+    check("Bug128 sqlite parity e2e (done/retry/canceled + atomic count)", True)
+
+
 def bug2_executable_pkgtype():
     """临时项目须 pkgtype(kind: executable)。"""
     wd = tempfile.mkdtemp(prefix="sc4-b2-")
@@ -4321,6 +4380,8 @@ def main():
     bug139_config_priority()
     bug140_templates_registry()
     bug141_fingerprint_dedup()
+    bug142_cli_export_stats_empty()
+    bug145_sqlite_parity()
     print(f"total: PASS={PASS} FAIL={FAIL}")
     return 0 if FAIL == 0 else 1
 
