@@ -32,6 +32,17 @@ fn main {
   }
 
   let (cmd, rest) = split_command(args)
+  // R146: doctor — 黑盒自检，无需模板参数（在 locate_template 之前分流）
+  if cmd == "doctor" {
+    let ok = doctor_main()
+    if ok {
+      println("  all checks passed")
+    } else {
+      eprintln("  doctor FAILED")
+      abort("doctor failed")
+    }
+    return
+  }
   let usage = "usage: vsql <emit-sql|emit-plan|deps|graph|lint|dialect|dialect-diff|preflight|run> <template.vsql> [-o out] [--dialect spark|postgres]  (default: emit-sql)"
   let (template_path, out_path) = locate_template(rest)
   if template_path == None {
@@ -199,6 +210,7 @@ fn split_command(args : Array[String]) -> (String, Array[String]) {
       a == "dialect" ||
       a == "dialect-diff" ||
       a == "preflight" ||
+      a == "doctor" ||
       a == "run" {
       let rest : Array[String] = []
       let mut i : Int32 = 1
@@ -475,4 +487,46 @@ fn join_path(base : String, rel : String) -> String {
   } else {
     base + "/" + rel
   }
+}
+
+///|
+/// R146: doctor — 黑盒自检子命令（零 moon 工具链依赖）。
+/// 内建注解样例走完整管线：scan → render → 双方言 transform，
+/// 样例临时文件用后即删。全部通过返回 true。
+fn doctor_main() -> Bool {
+  println("vsql doctor")
+  println("  version: 0.1.1")
+  // 1. 方言表
+  println("  dialects: spark, postgres")
+  // 2. 内建样例端到端（写临时文件 → emit-sql 同源管线 → 双方言验证）
+  let sample = "--@var {\n  region <- 'asia'\n--}\nSELECT id, amount FROM sales WHERE region = ${region};"
+  let tmp = "vsql_doctor_sample.vsql"
+  @xfs.write_string_to_file(tmp, sample) catch {
+    _ => {
+      println("  [FAIL] cannot write sample file")
+      return false
+    }
+  }
+  let mut ok = true
+  let dialects : Array[&@dialect.Dialect] = [
+    @dialect.SparkDialect() as &@dialect.Dialect,
+    @dialect.PostgresDialect() as &@dialect.Dialect,
+  ]
+  let names = ["spark", "postgres"]
+  let doc = scan_or_die(sample)
+  let render = render_or_die(doc, tmp)
+  for i, d in dialects {
+    let sql = d.transform_statement(render)
+    if sql.contains("asia") && sql.contains("sales") {
+      println("  [OK] emit-sql via " + names[i])
+    } else {
+      println("  [FAIL] emit-sql via " + names[i])
+      ok = false
+    }
+  }
+  // 3. 清理样例临时文件
+  @xfs.remove_file(tmp) catch {
+    _ => ()
+  }
+  ok
 }
