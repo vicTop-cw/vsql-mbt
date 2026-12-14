@@ -1,10 +1,41 @@
-# musl 静态打包 spike 计划（W8-0，2026-12-14）
+# musl 静态打包 spike（W8-0，2026-12-14）
 
-> 状态：**受阻于工具链版本分发**，非技术路线问题。本文档记录实证过程、根因与续作步骤。
+> 状态：**已达成核心目标**（2026-12-14 二轮）。WSL moon 升级至 0.1.20261207（.cn 官方安装器）
+> 后 native 构建贯通，产出 musl 二进制并在干净目录验证 doctor 全绿；
+> linux 黑盒 zip 已打包：`out/vsql-cli-0.1.1-linux.zip`（cli.exe musl + cli.js + README + 金样）。
+> 全静态链接（-static）受阻于 MoonBit 自定义入口语义（crt1 找不到 main），记录于下。
 
 ## 目标（AGENTS.md §9 W8-0）
 
 native `-static` + `sqlite3.c` amalgamation 静态链接实证：无 libsqlite3 的干净容器可跑 `@run`。
+
+## 二轮实证（0.1.20261207 工具链）
+
+1. **工具链升级**：`.cn` 官方安装器（`cli.moonbitlang.cn/install/unix.sh`）将 WSL moon
+   升至 0.1.20261207（454d7df）——旧版 0.1.20261021 内置 core 过旧是首轮全链阻断根因。
+2. **依赖解析修复**：mooncakes（x@0.5.9）由 `moon install` 重取；async@0.22.11
+   registry cache/index 从 Windows 侧同步。
+3. **native 构建贯通**：`moon build --target native` 产出 `cli.exe`（x86-64 ELF）。
+4. **musl 重链**：`MOON_CC=musl-gcc` + `musl-ar`(GNU ar 顶替) + specs 补
+   `-idirafter /usr/include/x86_64-linux-gnu`（kernel/asm 头），产出 musl 动态二进制
+   （interpreter `/lib/ld-musl-x86_64.so.1`）。
+5. **干净目录冒烟全绿**：解压 zip → `./cli.exe doctor` 全过（musl libc 环境）→
+   `node cli.js emit-sql` 金样正确 → PATH 无 moon 确认零工具链依赖。
+
+## 残留限制
+
+- **全静态（-static）未通**：MoonBit native 用自定义入口，静态链接时 crt1 找不到
+  `main`/`__libc_start_main`。musl 动态二进制在 Alpine 原生可跑；glibc 系统走
+  cli.js 备选。全静态需 MoonBit 工具链侧支持（`-e moonbit_entry` + 静态启动文件），
+  待工具链文档确认后一轮即可补。
+- p3 若为 glibc 系统（CentOS 等）：js 路径零依赖可用；musl 路径需
+  `apk add musl` 或等价。
+
+## 续作步骤（如需全静态）
+
+1. `MOON_CC=musl-gcc` + specs *startfile 换静态启动并链接 `-e moonbit_entry -static`。
+2. sqlite3.c amalgamation 已在 adapters/cli/（native-stub），编译期自动编入。
+3. 干净容器验证：`docker run --rm -v <bin>:/cli alpine /cli doctor`。
 
 ## 已实证（本机实测）
 
