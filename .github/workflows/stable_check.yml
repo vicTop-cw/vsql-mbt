@@ -16,10 +16,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install pinned MoonBit toolchain
+      - name: Install latest MoonBit toolchain (.cn mirror)
         run: |
           curl -fsSL https://cli.moonbitlang.cn/install/unix.sh -o /tmp/install-moonbit.sh
-          bash /tmp/install-moonbit.sh "$MOONBIT_VERSION"
+          bash /tmp/install-moonbit.sh
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
 
       - name: moon version
