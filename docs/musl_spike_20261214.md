@@ -24,9 +24,12 @@ native `-static` + `sqlite3.c` amalgamation 静态链接实证：无 libsqlite3 
 
 ## 残留限制
 
-- **全静态（-static）未通**：MoonBit native 用自定义入口，静态链接时 crt1 找不到
-  `main`/`__libc_start_main`。musl 动态二进制在 Alpine 原生可跑；glibc 系统走
-  cli.js 备选。全静态需 MoonBit 工具链侧支持（`-e moonbit_entry` + 静态启动文件），
+- **全静态（-static）未通**（二轮时段盒实测）：桩 main 调 `moonbit_entry` +
+  `-static -e moonbit_entry` 报 `cannot find entry symbol moonbit_entry` /
+  `undefined reference to 'moonbit_entry'`——MoonBit native 生成 C 的入口符号
+  非 moonbit_entry，且链接细节由 moon 工具链封装，用户侧 specs 无法控制。
+  musl 动态二进制在 Alpine 原生可跑；glibc 系统走
+  cli.js 备选。全静态需 MoonBit 工具链侧支持（静态启动文件+入口约定文档化），
   待工具链文档确认后一轮即可补。
 - p3 若为 glibc 系统（CentOS 等）：js 路径零依赖可用；musl 路径需
   `apk add musl` 或等价。
