@@ -1328,7 +1328,10 @@ test "scan: 行式 --@var 含 <- 报错引导块式(场景2实战 bug 回归)" {
 test "scan: var 块前允许文件头注释(场景2实战 bug 回归)" {
   // has_non_var_segment 曾对注释行返回 true, 误触发 E_VAR_POS;
   // 修复后注释/空行不计入位置约束。
-  match @core.scan("-- 文件头注释\n-- 第二行注释\n\n--@var { a <- '1' --}\nSELECT ${a};\n") {
+  match
+    @core.scan(
+      "-- 文件头注释\n-- 第二行注释\n\n--@var { a <- '1' --}\nSELECT ${a};\n",
+    ) {
     Err(e) => abort("header comments before var block: \{e.code}")
     Ok(d) => assert_eq(d.vars.length(), 1)
   }
@@ -1354,7 +1357,8 @@ test "scan: 块式 --@var { NAME <- expr --} 引用绑定正常(场景2正向)" 
 ///|
 test "render: 引用绑定 run_date <- run_date 输出基准日(--date 传参)" {
   // 场景2 正向: 块式 var 绑定 + --date 基准日 → ${run_date} 输出基准日(非字面量)。
-  let doc = match @core.scan("--@var { run_date <- run_date --}\nSELECT '${run_date}';\n") {
+  let doc = match
+    @core.scan("--@var { run_date <- run_date --}\nSELECT '${run_date}';\n") {
     Ok(d) => d
     Err(e) => abort("scan: \{e.code}")
   }
@@ -1369,7 +1373,10 @@ test "render: 引用绑定 run_date <- run_date 输出基准日(--date 传参)" 
 ///|
 test "render: lenient 未绑定占位符透传(场景3 抽象层正向)" {
   // 场景3 正向: schema 绑定替换, env/batch_id 未绑定原样透传(lenient)。
-  let doc = match @core.scan("--@var schema dwd\nSELECT ${schema}.${env} FROM t WHERE b='${batch_id}';\n") {
+  let doc = match
+    @core.scan(
+      "--@var schema dwd\nSELECT ${schema}.${env} FROM t WHERE b='${batch_id}';\n",
+    ) {
     Ok(d) => d
     Err(e) => abort("scan: \{e.code}")
   }

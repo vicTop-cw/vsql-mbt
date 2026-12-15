@@ -687,6 +687,7 @@ pub fn render_run(
 /// read-only statement — it starts with `SELECT` or `WITH`
 /// (case-insensitive) and contains no further `;` beyond trailing ones.
 /// Enforced by the executor side of `render_run` before hitting sqlite.
+
 ///|
 /// `$` 字符(Int 36 转 Char, 避开 JS 后端对 "${" 字面量的模板插值误解析)。
 fn dollar_char() -> Char {
