@@ -1,7 +1,7 @@
 # vsql-mbt 项目立项卡
 
 > 版本：v0.2（2026-12-11）
-> 用途：立项背景与决策留档。**对外提交件是同目录的 [项目申报书.md](项目申报书.md)**，本卡不直接提交。
+> 用途：立项背景与决策留档。**对外提交件是同目录的 [project-proposal.md](project-proposal.md)**，本卡不直接提交。
 > 口径以仓库实况为准：编译器方言实现 2 个（Spark / PostgreSQL）；执行侧目标为 4 类 JDBC（PG / MySQL / Oracle / SQL Server）+ Spark CLI。
 
 ## 1. 项目名称
@@ -121,7 +121,7 @@ vsql-mbt 把这些语义收敛成一层**注解 DSL**，用 MoonBit 实现一个
 
 ## 附 C：成功判据（2026-12-14 保守校准）
 
-> 本节是历史立项的参考指标，不是本期验收承诺。当前承诺与实测以 `项目申报书.md`、`../acceptance/20261214.md` 为准；不沿用旧的 337/347、wasm 全绿或性能数字。
+> 本节是历史立项的参考指标，不是本期验收承诺。当前承诺与实测以 `project-proposal.md`、`../acceptance/20261214.md` 为准；不沿用旧的 337/347、wasm 全绿或性能数字。
 
 - 本期只要求：`moon check --deny-warn`、`moon fmt --check`、JS 构建、JS/native 全量测试、至少一个可运行示例、公开 CI success、mooncakes 版本一致。
 - 编译器范围为 Spark/PostgreSQL 两个方言及文档列出的有限差异；不把 wasm、release、全 target 或性能指标写成已验收。

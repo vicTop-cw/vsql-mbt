@@ -42,7 +42,7 @@
 | 风险 | 状态 | 落点 | 验证方式 |
 |---|---|---|---|
 | R1 CI 全红 | **部分闭合**：两个真根因都已定位并修掉（① wasm-gc 缺 sqlite FFI 桩 → `moon test --target all` 编译失败；② 提交进仓的代码不是 fmt 干净的）；格式门禁改放提交钩子、CI 侧转非阻断提示；补 `moon build` 步骤；musl job 暂非阻断 | `adapters/cli/sqlite_ffi.wasm-gc.mbt`（新增）、`.github/workflows/stable_check.yml`、`.github/workflows/musl-static.yml`、`.githooks/pre-commit`、`scripts/build-musl-static.sh`、`analyze/lint.mbt` 等 4 个文件按 `moon fmt` 重排 | 本地 `moon fmt --check` exit 0、`moon check --deny-warn` exit 0、`moon test --target all` 四后端全绿；**CI 远端状态需推送后确认**（本任务不推送） |
-| R2 sqlglot 撞车 | **闭合** | `docs/competition/项目申报书.md` §7：删"原项目"三件套，改"参考项目（未复制代码）"，并加生态分工说明（sqlparser / bobzhang sqlglot / moonorm / ciallo-orm / moonsql / sqlike / moon_schema_plan） | 全文无"原项目 sqlglot"表述 |
+| R2 sqlglot 撞车 | **闭合** | `docs/competition/project-proposal.md` §7：删"原项目"三件套，改"参考项目（未复制代码）"，并加生态分工说明（sqlparser / bobzhang sqlglot / moonorm / ciallo-orm / moonsql / sqlike / moon_schema_plan） | 全文无"原项目 sqlglot"表述 |
 | R3 七项不齐 | **闭合** | 同上文件改八段式：名称 / 简介 / 方向与通用性 / 3 个完整场景 / 核心功能表 / 明确不做 / 性质与参考 / 仓库与可核验状态 | 8 个小节齐全，场景 3 个 |
 | R4 五方言过度承诺 | **闭合** | 申报书 §5 改为"编译器方言 2 个 + 执行目标 4 类 JDBC + Spark CLI"；`run_all.ps1` 补 `-SqlServerPassword`（原读未声明变量）/ `-SparkCli` / spark 分支，Oracle 驱动改从 Maven Central 取（原为本机硬编码路径），且仅在跑 oracle 时才要求 Oracle 密码；`runtime/jvm/acceptance/README.md` 同步 | 脚本参数与 switch 分支已复核；未在本机连真库重跑（需外部数据库环境） |
 | R5 写死数字漂移 | **闭合** | README 两处"golden 112"改为实测口径（134 个 `.vsql` 输入、124 条 golden 用例）并加"口径约定"段；申报书数字同步；"11 个隐形 bug"改为有回归断言的 9 例（`2e615d3` / `ad7cebe` / `2348d3e`） | 计数实测复核 |
@@ -120,8 +120,8 @@ gh run list --repo vicTop-cw/vsql-mbt --limit 200 --json status,conclusion
 现申报书「基本信息」写"是否为移植项目：否（原创自研）"，末尾「移植或参考说明」却按样本模板写"原项目名称：sqlglot / 原项目链接 / 原项目许可证 MIT"。自相矛盾之外，更危险的是：**评审只要按这条去 mooncakes.io 搜 sqlglot，就会命中 `bobzhang/sqlglot`——一个 2026-11-24 刚发布的活跃项目**。章程审核原则第三条（mooncakes 上不存在功能高度重合且维护良好的项目）会被直接拿来对照。
 
 **证据**
-- `项目申报书.md:10` → `- 是否为移植项目：否（原创自研）`
-- `项目申报书.md:38-43` → 「移植或参考说明」：原项目名称 sqlglot / 链接 https://github.com/tobymao/sqlglot / 原项目许可证 MIT / 本项目许可证 Apache-2.0
+- `project-proposal.md:10` → `- 是否为移植项目：否（原创自研）`
+- `project-proposal.md:38-43` → 「移植或参考说明」：原项目名称 sqlglot / 链接 https://github.com/tobymao/sqlglot / 原项目许可证 MIT / 本项目许可证 Apache-2.0
 - mooncakes 官方索引（本地 `~/.moon/registry/index/user/bobzhang/sqlglot.index`，generation 35700）：
   `bobzhang/sqlglot` v0.2.1，2026-11-24，MIT，keywords `["sql","parser","transpiler"]`，描述 "A SQL parser, transpiler and optimizer: a MoonBit port of sqlglot"，仓库 https://github.com/bobzhang/sqlglot.mbt
 - 线上文档页已核对：https://mooncakes.io/docs/bobzhang/sqlglot@0.2.1 —— 提供 sqlglot 的 parse / transpile / optimize 全套 API（经 Python FFI 承载）
@@ -158,9 +158,9 @@ gh run list --repo vicTop-cw/vsql-mbt --limit 200 --json status,conclusion
 | 7 移植项目写参考项目名称+链接+许可证 | 写了"原项目"三件套（应改） | 形式齐、归属错 |
 
 **证据**
-- `项目申报书.md` 全文 45 行，节标题只有 5 个：第 3 行「基本信息」、第 12 行「项目简介」、第 16 行「核心功能范围」、第 30 行「预期验收产物」、第 38 行「移植或参考说明」。
-- 场景位置：`项目申报书.md:14`（简介段内）：「四个实战场景已落地验证：① …② …③ …④ …」，每个场景 1～2 行，缺"谁在什么场合用 / 原来怎么做 / 用了以后怎么做 / 得到什么可验证结果"。
-- 立项卡 `项目立项卡.md:4` 自己写着「可直接压缩为申报书**八段式**」——八段式在 `mcp-watcher/项目申报书.md` 里已经成型（1 名称 / 2 简介 / 3 方向与通用性 / 4 预期使用场景 / 5 拟实现核心功能 / 6 项目性质 / 7 参考项目 / 8 GitHub 仓库），但 vsql-mbt 的现稿并没有采用。
+- `project-proposal.md` 全文 45 行，节标题只有 5 个：第 3 行「基本信息」、第 12 行「项目简介」、第 16 行「核心功能范围」、第 30 行「预期验收产物」、第 38 行「移植或参考说明」。
+- 场景位置：`project-proposal.md:14`（简介段内）：「四个实战场景已落地验证：① …② …③ …④ …」，每个场景 1～2 行，缺"谁在什么场合用 / 原来怎么做 / 用了以后怎么做 / 得到什么可验证结果"。
+- 立项卡 `project-kickoff-card.md:4` 自己写着「可直接压缩为申报书**八段式**」——八段式在 `mcp-watcher/project-proposal.md` 里已经成型（1 名称 / 2 简介 / 3 方向与通用性 / 4 预期使用场景 / 5 拟实现核心功能 / 6 项目性质 / 7 参考项目 / 8 GitHub 仓库），但 vsql-mbt 的现稿并没有采用。
 
 **对应章程**
 - §5.1 阶段一：「申报书内容包括：……3. 项目方向，通用性说明；4. 至少3个完整的预期使用场景；……」
@@ -208,7 +208,7 @@ gh run list --repo vicTop-cw/vsql-mbt --limit 200 --json status,conclusion
 申报书、README、mooncakes 已发布版都写"112 条金样"，实际数量已经不是 112；bug 计数也说"11 个隐形 bug…全部固化为回归测试"，但列出的断言只覆盖 9 个。评审若按图索骥去数，会立刻发现对不上——这正是 mcpconftest 被驳回的"文档写 80%、申报书写 100%，三者互相矛盾"同款。
 
 **证据**
-- 写死 112 的位置：`项目申报书.md:14`、`项目申报书.md:34`（预期验收产物）、`README.md:30`（"含 golden 112 条"）、`README.md:112`（"golden 112 条（.vsql + 期望输出）"）；已发布的 mooncakes v0.1.1 README 同样写 112（https://mooncakes.io/docs/vicTop-cw/vsql-mbt）。
+- 写死 112 的位置：`project-proposal.md:14`、`project-proposal.md:34`（预期验收产物）、`README.md:30`（"含 golden 112 条"）、`README.md:112`（"golden 112 条（.vsql + 期望输出）"）；已发布的 mooncakes v0.1.1 README 同样写 112（https://mooncakes.io/docs/vicTop-cw/vsql-mbt）。
 - 实测（2026-12-11）：`tests/golden` 下 `.vsql` 共 **134** 个（顶层 81 + `project/` 53）；顶层期望文件合计 167 个（33 `.sql` / 27 `.txt` / 23 `.json` / 2 `.mmd`）。
 - golden 测试用例数：四个测试文件的 `test "` 声明 = 14（golden_test）+ 48（w2）+ 22（w3）+ 40（project）= **124 条**。
 - 数字是手工改的：`1113ccf` 提交信息为「审核遍2——过时表述清理(golden 80→112/…)」。
@@ -241,11 +241,11 @@ gh run list --repo vicTop-cw/vsql-mbt --limit 200 --json status,conclusion
 ### R7｜现稿的"人工撰写"特征不足：简介是一段 1023 字的单段落
 
 **问题**
-章程 §5.1 明文：「申报书**务必人工撰写**……明显包含 AI 套话或没有体现选手对选题有深刻认识的申报书会被在审核阶段被驳回」。现稿最关键的一段是 1023 字的单段落，密集堆叠 112/337/347/五方言/四场景/11 bug 六组数字，读者很难从中看出"这个人懂这个项目"——更像把台账压成了一段。横向对比：`mcp-watcher/项目申报书.md` 的简介只锚定**一个**可验证的 MVP（TTL 全链路 + 真实时钟 + 8.0 秒观测），其余全部下沉到 §4 场景与 §5 功能表。
+章程 §5.1 明文：「申报书**务必人工撰写**……明显包含 AI 套话或没有体现选手对选题有深刻认识的申报书会被在审核阶段被驳回」。现稿最关键的一段是 1023 字的单段落，密集堆叠 112/337/347/五方言/四场景/11 bug 六组数字，读者很难从中看出"这个人懂这个项目"——更像把台账压成了一段。横向对比：`mcp-watcher/project-proposal.md` 的简介只锚定**一个**可验证的 MVP（TTL 全链路 + 真实时钟 + 8.0 秒观测），其余全部下沉到 §4 场景与 §5 功能表。
 
 **证据**
-- `项目申报书.md:14` 单行 1023 字符（`Get-Content 项目申报书.md)[13].Length` = 1023），内含 6 组数字与 4 个场景。
-- `mcp-watcher/项目申报书.md:9` 简介同样长，但结构是"链路一句一句铺开 → 落到一个 MVP 闭环"，场景独立成 §4。
+- `project-proposal.md:14` 单行 1023 字符（`Get-Content project-proposal.md)[13].Length` = 1023），内含 6 组数字与 4 个场景。
+- `mcp-watcher/project-proposal.md:9` 简介同样长，但结构是"链路一句一句铺开 → 落到一个 MVP 闭环"，场景独立成 §4。
 
 **对应章程**
 - §5.1 阶段一：「务必人工撰写……明显包含 AI 套话或没有体现选手对选题有深刻认识的申报书会被在审核阶段被驳回」
@@ -261,10 +261,10 @@ gh run list --repo vicTop-cw/vsql-mbt --limit 200 --json status,conclusion
 ### R8｜关键材料未入库 / 无 CHANGELOG / 仓库无 tag
 
 **证据**
-- `git status --short`（`5417f43`）未跟踪项：`项目申报书.md`、`项目立项卡.md`、`PLAN.md` + 4 个 `PLAN_*.md`、`memory/{product,target,task,thinking}.md`、`reports/2026-11-28-w3-dialect-mcp.md`、`tests/golden/project/309_errors/{a,b_seg,b_unknown,c_cycle}/`（这 4 个目录与**已跟踪**的同名 `.vsql` 重复，是冗余副本）。
+- `git status --short`（`5417f43`）未跟踪项：`project-proposal.md`、`project-kickoff-card.md`、`PLAN.md` + 4 个 `PLAN_*.md`、`memory/{product,target,task,thinking}.md`、`reports/2026-11-28-w3-dialect-mcp.md`、`tests/golden/project/309_errors/{a,b_seg,b_unknown,c_cycle}/`（这 4 个目录与**已跟踪**的同名 `.vsql` 重复，是冗余副本）。
 - 仓库**无** `CHANGELOG.md`（mcp-watcher、mcpconftest 都有）。
 - 仓库**无** git tag（`git tag` 空）。
-- 对照：`mcpconftest` 把正式申报材料入库到 `competition/项目申报书.md`；mcp-watcher 则**刻意**把根目录申报书 `.gitignore` 掉、另存 `competition/` 版本 —— 两种做法都留下了可追溯的入库件，vsql-mbt 目前没有。
+- 对照：`mcpconftest` 把正式申报材料入库到 `competition/project-proposal.md`；mcp-watcher 则**刻意**把根目录申报书 `.gitignore` 掉、另存 `competition/` 版本 —— 两种做法都留下了可追溯的入库件，vsql-mbt 目前没有。
 
 **对应章程**
 - §七 开源与成果提交要求第 3 条：「仓库须保留合理开发历史记录」
@@ -319,7 +319,7 @@ gh run list --repo vicTop-cw/vsql-mbt --limit 200 --json status,conclusion
 
 同批工程自检还查出两条对外承诺问题：
 - **TECH-01**（同上文件 `:53`）：申报书 §6 写"加密在 native 不可做实"，而代码里 native AES-256-GCM 往返已恒等 —— **申报与实现矛盾**；
-- **DOC-02**（同上文件 `:57`）：根目录申报书与入库的 `competition/项目申报书.md` 版本脱节（对外提交件与现行版不是一份）。
+- **DOC-02**（同上文件 `:57`）：根目录申报书与入库的 `competition/project-proposal.md` 版本脱节（对外提交件与现行版不是一份）。
 
 一句话：**功能是真做了，但"验证不真实"+"申报与实现对不上"，评审一验就穿。**
 
@@ -414,9 +414,9 @@ gh run list --repo vicTop-cw/vsql-mbt --limit 200 --json status,conclusion
 
 | 文件 | 绝对路径 |
 |---|---|
-| 本报告 | `E:\IDEProjects\AI\vsql-mbt\.worktrees\decl-20261211\docs\competition\初审缺口诊断报告-20261211.md` |
-| **对外提交件（唯一权威申报书）** | `E:\IDEProjects\AI\vsql-mbt\.worktrees\decl-20261211\docs\competition\项目申报书.md` |
-| 项目立项卡 | `E:\IDEProjects\AI\vsql-mbt\.worktrees\decl-20261211\docs\competition\项目立项卡.md` |
+| 本报告 | `E:\IDEProjects\AI\vsql-mbt\.worktrees\decl-20261211\docs\competition\review-gap-report-20261211.md` |
+| **对外提交件（唯一权威申报书）** | `E:\IDEProjects\AI\vsql-mbt\.worktrees\decl-20261211\docs\competition\project-proposal.md` |
+| 项目立项卡 | `E:\IDEProjects\AI\vsql-mbt\.worktrees\decl-20261211\docs\competition\project-kickoff-card.md` |
 | 变更日志 | `E:\IDEProjects\AI\vsql-mbt\.worktrees\decl-20261211\CHANGELOG.md` |
 | 草稿占位（指向定稿件） | `E:\IDEProjects\AI\vsql-mbt\.worktrees\decl-20261211\docs\competition\项目申报书-202612.md` |
 

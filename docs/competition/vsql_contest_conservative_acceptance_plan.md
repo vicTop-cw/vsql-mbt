@@ -58,9 +58,9 @@
 
 ### 申报与文档
 
-- `docs/competition/项目申报书.md`：作为唯一权威申报件，压缩为赛事要求的一页 Markdown；补齐 7 个必填项、3 个完整场景、承诺/不承诺边界。
-- 根目录 `项目申报书.md`：改为指向权威文件的简短说明，或删除重复正文，避免两份内容漂移。
-- `docs/competition/项目立项卡.md`：保留背景与历史规划，但明确“远期目标”和“本期验收范围”。
+- `docs/competition/project-proposal.md`：作为唯一权威申报件，压缩为赛事要求的一页 Markdown；补齐 7 个必填项、3 个完整场景、承诺/不承诺边界。
+- 根目录 `project-proposal.md`：改为指向权威文件的简短说明，或删除重复正文，避免两份内容漂移。
+- `docs/competition/project-kickoff-card.md`：保留背景与历史规划，但明确“远期目标”和“本期验收范围”。
 - `CHANGELOG.md`：记录当前发布版本、修复内容和不兼容/限制。
 - `README.md`、`USAGE.md`：校正方言路由、JS/native 能力、SQLite、runtime 和 CI 状态；所有示例必须可直接执行。
 - `docs/blackbox_dist_plan_20261214.md`：把 p3/Linux/多库执行改为后续实验计划，不再写成当前交付承诺。
