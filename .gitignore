@@ -31,3 +31,12 @@ examples/realworld/**/spark-warehouse/
 examples/realworld/**/derby.log
 __pycache__/
 *.pyc
+
+# scenario4 本地运行时产物（PG 分发目录/日志/临时脚本/申报副本）：不入发布 zip
+examples/realworld/scenario4-task-trigger/pgtmp/
+examples/realworld/scenario4-task-trigger/pgdata/
+examples/realworld/scenario4-task-trigger/*.log
+examples/realworld/scenario4-task-trigger/_r*_insert.py
+examples/realworld/scenario4-task-trigger/vsql_tasks_*.jsonl
+examples/realworld/scenario4-task-trigger/项目申报书.md
+examples/realworld/scenario4-task-trigger/项目立项卡.md
