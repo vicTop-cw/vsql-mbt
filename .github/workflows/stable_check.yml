@@ -8,17 +8,17 @@ on:
 
 jobs:
   check:
-    name: check (ubuntu, moon 0.1.20261126)
+    name: check (ubuntu, moon 0.1.20261207)
     runs-on: ubuntu-latest
     continue-on-error: false
     env:
-      MOONBIT_VERSION: "0.1.20261126"
+      MOONBIT_VERSION: "0.1.20261207"
     steps:
       - uses: actions/checkout@v4
 
       - name: Install pinned MoonBit toolchain
         run: |
-          curl -fsSL https://cli.moonbitlang.com/install/unix.sh -o /tmp/install-moonbit.sh
+          curl -fsSL https://cli.moonbitlang.cn/install/unix.sh -o /tmp/install-moonbit.sh
           bash /tmp/install-moonbit.sh "$MOONBIT_VERSION"
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
 
