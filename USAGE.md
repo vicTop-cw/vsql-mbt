@@ -15,7 +15,7 @@ native 后端可同样构建：`moon build --target native`（产物为可执行
 |---|---|
 | `<template.vsql>` | 输入模板（必须，`.vsql` 后缀） |
 | `-o <path>` | 输出文件；缺省打印到 stdout（自动创建父目录） |
-| `--dialect spark\|postgres` | 目标方言，缺省 `spark`（仅 `dialect` 子命令实际使用） |
+| `--dialect spark\|postgres`（兼容 `pg` 别名） | 目标编译器方言，缺省 `spark`；`emit-sql` 与 `dialect` 均使用，其他名称非 0 退出 |
 
 **退出码**：0 = 成功；非 0 = 读文件 / 扫描 / 渲染 / 用法错误；`lint` 与 `preflight` 在存在 error 级发现时同样非 0（诊断先打印到 stdout，便于 CI 抓取）。
 
@@ -28,10 +28,10 @@ native 后端可同样构建：`moon build --target native`（产物为可执行
 ## 1. `emit-sql` — 渲染为目标方言 SQL
 
 ```sh
-vsql emit-sql <template.vsql> [-o out.sql]
+vsql emit-sql <template.vsql> [-o out.sql] [--dialect spark|postgres]
 ```
 
-- 渲染注解（`${var}` 替换、`--@sql` 内联、`--@loop` 展开），再套用 `SparkDialect`（默认）。
+- 渲染注解（`${var}` 替换、`--@include` 片段内联、`--@loop` 展开），再套用 `--dialect` 指定的编译器方言（默认 `spark`，`postgres`/`pg` 为 PostgreSQL）。`--@sql <段名>` 只命名段，不负责文件内联。
 - `--@save` 声明的落盘路径会被写入（与 `-o` 并存）。
 - 未识别语句原样透传（`pass_through`）。
 - 两阶段渲染（可选）：`--date YYYYMMDD` 注入基准日期（日期表达式如 `${run_date-1}`、`{run_month-1&1}` 在编译期算掉）；`--render-mode lenient|strict` 选渲染严格度（默认 lenient——未绑定占位符原样透传留给执行层；strict 模拟执行层,未绑定即报错）。不传 `--date` 时日期表达式原样下沉。
@@ -41,7 +41,7 @@ vsql emit-sql <template.vsql> [-o out.sql]
 ```vsql
 --@var dt 2026-11-28
 --@var schema dwh
---@sql fragments/order_items.sql
+--@include fragments/order_items.sql
 --@check rows_loaded > 0
 --@save out/daily_etl.sql
 
@@ -204,7 +204,7 @@ ok
 vsql dialect <template.vsql> --dialect postgres [-o out.sql]
 ```
 
-- 与 `emit-sql` 相同管线，但用 `--dialect` 选择目标方言（`spark` 默认 / `postgres`）。
+- 与 `emit-sql` 共用同一方言选择函数（`spark` 默认 / `postgres` 或 `pg`）；未知方言返回 `E_DIALECT_UNSUPPORTED` 并非 0 退出。`emit-sql --dialect postgres` 与 `dialect ... --dialect postgres` 输出一致。
 - 方言差异锁定在标识符转义 / 占位符约定 / 类型映射 / 语句级改写（PG 侧 `INSERT OVERWRITE TABLE` → DELETE+INSERT），见 `dialect-diff`。
 
 ---

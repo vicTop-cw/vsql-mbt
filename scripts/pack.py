@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""R146: 黑盒分发打包脚本——产出与 moon 工具链无关的 zip。
+"""R146: experimental JS CLI zip packer.
+
+This is not yet a verified multi-platform or p3 distribution. The caller must
+build the intended revision first; this script intentionally does not claim to
+provide Linux native binaries, SQLite execution or database connectivity.
 
 用法: python scripts/pack.py
 产物: out/vsql-cli-{ver}-js.zip
-  cli.js            # node 直跑，零第三方依赖（与 moon 无关）
-  doctor 说明       # README-DEPLOY.md（解压即用）
-  examples/*.vsql   # 金样工作流（emit-sql/plan 直跑验证）
-前提: 先 `moon build --target js`（打包机需要 moon；解压端永不需要）。
+前提: 先 `moon build --target js`（打包机需要 moon；解压端只需要 Node 18+）。
 """
 import io
 import json
@@ -17,9 +18,11 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "out")
 
-README = """# vsql CLI — 黑盒使用说明
+README = """# vsql CLI — experimental JS package
 
-解压即用，无需 moon 工具链。唯一依赖：node >= 18。
+无需 moon 工具链；已验证环境以验收记录为准。依赖：node >= 18。
+本包只提供 Spark/PostgreSQL 编译与静态诊断，不提供数据库连接、Spark/MySQL
+执行或 native SQLite `@run`。Linux/p3 普通账号不在已验证范围内。
 
 ## 自检
     node cli.js doctor
@@ -60,9 +63,9 @@ def main():
         z.writestr("README-DEPLOY.md", README)
         # 金样工作流：内置 demo（var 块式 + 双方言可编译）
         demo = ("--@var {\n"
-                "  region <- 'asia'\n"
+                "  region <- 'asia' ;\n"
                 "--}\n"
-                "SELECT id, amount FROM sales WHERE region = ${region};\n")
+                "SELECT id, amount FROM sales WHERE region = '${region}';\n")
         z.writestr("examples/demo.vsql", demo)
     size = os.path.getsize(zip_path)
     print(f"packed: {zip_path} ({size} bytes)")

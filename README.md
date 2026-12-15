@@ -2,10 +2,10 @@
 
 > **Annotated SQL → Plan.** AI 时代的数据工作流里，SQL 不是"一条裸 SQL"——它带变量、循环、到达检查、落盘路径，还要在 Spark / PostgreSQL 等方言之间迁移。vsql-mbt 把这些语义收敛成一层**注解 DSL**，用 [MoonBit](https://moonbitlang.com) 实现一个纯编译前端：注解 SQL 进，目标方言 SQL / 执行计划 JSON / 表级依赖 / 血缘图 / lint 诊断出。
 
-- **不做执行器、不连数据库服务**：零连接、零私有数据进仓；执行与编排交给下游 runtime 矩阵（jvm-runtime / pg-runtime / oracle-runtime / mysql-runtime）。**唯一内置执行例外：sqlite**（嵌入式库，native FFI / js sql.js，编译+执行一体）。
-- **core 零第三方依赖**：`js` 与 `native` 双后端可编（另兼容 wasm / wasm-gc）；对外交付 JS CLI、浏览器 playground 与 MCP server，对内作为 fist-mbt 的包级依赖。
+- **编译前端，不连接数据库服务**：编译期只处理 SQL 文本、plan 和诊断；执行与编排属于独立 runtime，不属于本次基础验收承诺。**唯一内置执行例外是 native 构建中的 SQLite `@run` 求值；JS/WASM 构建会明确提示需要 native build，不存在已交付的 js sql.js 执行路径。**
+- **core 零第三方依赖**：本轮承诺并验证 `js` 与 `native` 两条测试轴；浏览器 playground 与 MCP 为附加能力，不作为本次验收的必要条件。
 - **透传原则**：未识别语句原样输出并打 `pass_through` 标记——宁可少解析，不可阻断真实工作流。
-- **示例全部脱敏**；许可证 Apache-2.0；`v0.1.1` 已发布 [mooncakes](https://mooncakes.io/packages/vicTop-cw/vsql-mbt)；仓库 GitHub：`vicTop-cw/vsql-mbt`。
+- **示例全部脱敏**；许可证 Apache-2.0；[mooncakes](https://mooncakes.io/packages/vicTop-cw/vsql-mbt) 当前已发布 `v0.1.1`。本分支的 `0.1.2` 修复尚未发布；仓库 GitHub：`vicTop-cw/vsql-mbt`。
 
 ## 命名：vsql 的 v = virtual（虚拟）
 
@@ -21,16 +21,20 @@ vsql = **virtual SQL**：写模板的机器上**没有数据库，也不连接�
 
 runtime 矩阵（同一 plan 契约）：**jvm-runtime**（Spark SQL，jar 内捆绑 mbt CLI）/
 **pg-runtime** / **oracle-runtime** / **mysql-runtime**（JVM 执行核 + JDBC，一核三发行）；
-**sqlite** 由本仓内置（native FFI libsqlite3 / js sql.js，native 与 js 双后端实现）。
+**sqlite** 的 `@run` 变量求值仅在 native 构建提供；JS/WASM 为明确的能力缺口，不做静默降级。
 ```
 
 ## 快速开始（quickstart）
 
 ```sh
-moon test --target js --target native   # 双后端全量测试（含 golden 112 条）
+moon test --target js                   # JS 全量测试
+moon test --target native               # native 全量测试
 moon build --target js                  # 构建 JS CLI
-node _build/js/debug/build/adapters/cli/cli.js emit-sql examples/daily_etl.vsql
+node _build/js/debug/build/adapters/cli/cli.js doctor
+node _build/js/debug/build/adapters/cli/cli.js emit-sql examples/daily_etl.vsql --dialect spark
 ```
+
+`doctor` 不读写用户目录中的样例文件，精确检查 Spark/PG 输出、plan JSON 和 lint error 闸门。上述命令需要 MoonBit 工具链；**解压即用的多平台黑盒包、p3 普通账号和 Linux 静态二进制仍在实验阶段，不是本文承诺的已验证能力。**
 
 浏览器 playground（零构建依赖，纯静态页 + moon 产出的 js）：
 
@@ -52,8 +56,10 @@ node _build/js/debug/build/adapters/cli/cli.js emit-plan examples/daily_etl.vsql
 node _build/js/debug/build/adapters/cli/cli.js deps      examples/daily_etl.vsql
 node _build/js/debug/build/adapters/cli/cli.js graph     examples/daily_etl.vsql
 node _build/js/debug/build/adapters/cli/cli.js lint      examples/daily_etl.vsql
-node _build/js/debug/build/adapters/cli/cli.js dialect   examples/daily_etl.vsql --dialect postgres
+node _build/js/debug/build/adapters/cli/cli.js emit-sql examples/daily_etl.vsql --dialect postgres
 ```
+
+`emit-sql` 与 `dialect` 都支持 `--dialect spark|postgres`（`pg` 为别名）；未支持的名称会返回 `E_DIALECT_UNSUPPORTED` 并非 0 退出，不会静默按 Spark 处理。
 
 ## 注解 DSL
 
@@ -70,7 +76,7 @@ node _build/js/debug/build/adapters/cli/cli.js dialect   examples/daily_etl.vsql
 | 方言 | 状态 | 标识符转义 | 分区语法 | INSERT OVERWRITE | 占位符约定 |
 |---|---|---|---|---|---|
 | Spark SQL | 默认 | 反引号 | `PARTITION (k='v')` | 支持（透传） | `${name}` 渲染期替换 |
-| PostgreSQL | W3 可插拔实现 | 双引号（内嵌翻倍） | 透传 | 无 → 透传并标注 | 位置参数 `$1…`（文档化差异） |
+| PostgreSQL | W3 可插拔实现 | 双引号（内嵌翻倍） | 透传 | `INSERT OVERWRITE TABLE` → DELETE+INSERT（有限形态） | 位置参数 `$1…`（文档化差异） |
 
 `transform_statement` 的方言差异锁定在**标识符转义 / 占位符约定 / 类型映射 / 语句级改写**四处（PG 侧 `INSERT OVERWRITE TABLE` → DELETE+INSERT 等价式），由 `dialect-diff` 子命令输出对照报告（golden 415 锁定）。新增方言只需实现 `Dialect` trait，不动 core。
 
@@ -109,20 +115,24 @@ graph TD
 | `adapters/playground/` | 浏览器 JS API（JS-only 包，`supported_targets = "js"`） |
 | `playground/` | 静态单页（粘贴 `.vsql` → Spark/PG 对照 + lint） |
 | `examples/` | 脱敏模板 |
-| `tests/golden/` | golden 112 条（`.vsql` + 期望输出） |
+| `tests/golden/` | golden 输入与 emit/plan/deps/lint 期望输出（数量以测试实际结果为准） |
 | `docs/` | 架构说明 / 演示脚本 |
 
 依赖方向单向：`core` 不 import `cli` / `mcp`，方言实现只依赖 trait 与 core 类型；详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
-## 状态（W8 进行中，2026-12-05）
+## 状态与验收边界（2026-12-14）
 
-- [x] W1：注解扫描器 + Spark emit-sql + CLI
-- [x] W2：plan IR + 依赖反演 + lint v0 + mermaid
-- [x] W3：PostgresDialect + 方言差异 + MCP server + fist-mbt preflight spike
-- [x] W4：README / USAGE / 架构说明 / 演示脚本 + 浏览器 playground
-- [x] W7–W8：`run` 子命令内嵌 sqlite 真执行（FFI + vendored amalgamation 3.45.1）、jvm-runtime 消费方（`runtime/jvm/`）、musl 静态构建 CI（`.github/workflows/musl-static.yml`）、JDBC 五方言真跑验收（pg/mysql/oracle/sqlserver/spark 各 3 用例，验收程序见 `runtime/jvm/acceptance/`）
-- [x] dot 输出（依赖图第二格式，`emit/dot.mbt`）、语句级方言改写（INSERT OVERWRITE → PG 等价式，`dialect/postgres.mbt`）、SparkExec 真实执行（spark-sql CLI 子进程，WSL Spark 3.5.1 真跑 3 用例通过）
-- [ ] 后续：MCP HTTP/SSE 传输层、musl CLI jar 内嵌打包
+**本次基础验收承诺**：MoonBit 编译前端库、Spark/PostgreSQL 两个编译器方言、变量/循环等已覆盖的注解渲染、`emit-sql`/`emit-plan`/`deps`/`graph`/`lint`/`preflight`、金样与测试、可复现 README、CI、mooncakes 发布。具体范围以 `docs/competition/项目申报书.md` 和 `docs/acceptance/` 的当次证据为准。
+
+**已有实现但不作为本次验收保证**：
+
+- MCP、playground、dot 输出和 task-executor：作为附加能力展示，未在本轮逐项复验。
+- native SQLite `@run`：有 FFI 与回归；JS/WASM 不支持。
+- `runtime/jvm/` 与 `runtime/jvm/acceptance/`：JDBC/Spark 的独立 runtime 和验收程序，不是统一 CLI 的多数据库执行能力；历史本地真跑记录不代表所有环境可复现，JVM 入口仍有 skeleton 提示。
+- Linux musl 静态二进制、CentOS 7/p3 普通账号、Node 环境、Java 8/Spark 2.4.3 兼容、通用黑盒 zip：实验或后续工作，未完成本轮验收。
+- 不承诺完整 Spark SQL AST、任意 SQL 无损迁移、调度编排或生产落地。
+
+CI 的必需检查固定为 Ubuntu + MoonBit `0.1.20261126` 的 check、格式、JS 构建、JS/native 测试与 CLI doctor；musl workflow 为手动实验，不是验收门禁。实际通过情况以 GitHub Actions 的目标提交记录和 `docs/acceptance/` 为准。
 
 ## 许可
 

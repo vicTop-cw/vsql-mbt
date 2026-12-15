@@ -749,7 +749,10 @@ fn loop_save_findings(
     let c_dollar = c_dollar_i.to_char().unwrap()
     let c_lbrace = c_lbrace_i.to_char().unwrap()
     let c_rbrace = c_rbrace_i.to_char().unwrap()
-    if pw.length() >= 3 && pw[0].to_int() == c_dollar.to_int() && pw[1].to_int() == c_lbrace.to_int() && pw[pw.length() - 1].to_int() == c_rbrace.to_int() {
+    if pw.length() >= 3 &&
+      pw[0].to_int() == c_dollar.to_int() &&
+      pw[1].to_int() == c_lbrace.to_int() &&
+      pw[pw.length() - 1].to_int() == c_rbrace.to_int() {
       let ref_name = pw[2:pw.length() - 1].trim().to_owned()
       let mut defined = false
       for (vn, _v) in doc.vars {

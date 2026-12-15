@@ -1,15 +1,15 @@
-name: musl-static
+name: musl-static (experimental)
 
+# Experimental Linux static-binary work. It is intentionally manual and is not
+# an acceptance gate until the single-entry link and a clean minimal host pass.
 on:
-  push:
-    branches:
-      - main
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   musl-static:
-    name: musl static build (ubuntu)
+    name: musl static build (ubuntu, experimental)
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 
@@ -18,11 +18,13 @@ jobs:
 
       - name: Install MoonBit toolchain
         uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+        with:
+          version: latest
 
       - name: moon version
         run: moon version --all
 
-      - name: Build static binary
+      - name: Build static binary (experimental)
         run: bash scripts/build-musl-static.sh ./vsql-static
 
       - name: Verify artifact is a static ELF
@@ -30,7 +32,5 @@ jobs:
           file ./vsql-static
           file ./vsql-static | grep -q "statically linked" || file ./vsql-static | grep -q "static-pie"
 
-      - name: Smoke (usage exits non-zero with message)
-        run: |
-          ./vsql-static 2>&1 | head -3
-          ./vsql-static --help 2>&1 | head -3 || true
+      - name: Doctor smoke
+        run: ./vsql-static doctor

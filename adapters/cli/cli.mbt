@@ -20,6 +20,9 @@
 // non-zero when error-level findings are present.
 
 ///|
+const CLI_VERSION = "0.1.2"
+
+///|
 fn main {
   let all = @env.args()
   let mut skip : Int32 = 1
@@ -65,8 +68,7 @@ fn main {
         mode=render_mode_flag(rest),
         base=date_flag(rest),
       )
-      let dialect = @dialect.SparkDialect() as &@dialect.Dialect
-      let sql = dialect.transform_statement(render)
+      let sql = emit_sql_with_dialect(render, dialect_flag(rest))
       for save in doc.saves {
         ensure_parent(save.path)
         write_or_die(save.path, sql)
@@ -123,10 +125,10 @@ fn main {
     "dialect" => {
       let doc = scan_or_die(template_text)
       let render = render_or_die(doc, template_path)
-      let d = dialect_by_name(dialect_flag(rest))
+      let sql = emit_sql_with_dialect(render, dialect_flag(rest))
       match out_path {
-        Some(p) => write_or_die(p, d.transform_statement(render))
-        None => println(d.transform_statement(render))
+        Some(p) => write_or_die(p, sql)
+        None => println(sql)
       }
     }
     "dialect-diff" => {
@@ -228,11 +230,14 @@ fn split_command(args : Array[String]) -> (String, Array[String]) {
 }
 
 ///|
-/// Reads `--dialect <name>` from rest (W3). Defaults to "spark".
+/// Reads `--dialect <name>` from any argument position. Defaults to "spark".
 fn dialect_flag(rest : Array[String]) -> String {
-  let mut i : Int32 = 1
-  while i < rest.length() - 1 {
+  let mut i : Int32 = 0
+  while i < rest.length() {
     if rest[i] == "--dialect" {
+      if i + 1 >= rest.length() {
+        abort("--dialect requires a value: spark|postgres")
+      }
       return rest[i + 1]
     }
     i = i + 1
@@ -283,12 +288,40 @@ fn render_mode_flag(rest : Array[String]) -> @core.RenderMode {
 }
 
 ///|
-/// Selects the dialect reference by name (spark default; unknown -> spark).
-fn dialect_by_name(name : String) -> &@dialect.Dialect {
-  if name == "postgres" {
-    @dialect.PostgresDialect() as &@dialect.Dialect
-  } else {
-    @dialect.SparkDialect() as &@dialect.Dialect
+/// Applies the selected compiler dialect. Unknown names fail explicitly;
+/// silently falling back to Spark would make `--dialect mysql` look successful.
+fn normalize_dialect_name(name : String) -> Result[String, String] {
+  match name {
+    "spark" => Ok("spark")
+    "postgres" | "pg" => Ok("pg")
+    _ =>
+      Err(
+        "E_DIALECT_UNSUPPORTED: no compiler renderer for '" +
+        name +
+        "'; supported: spark, postgres/pg",
+      )
+  }
+}
+
+///|
+fn emit_sql_with_dialect(rendered : String, name : String) -> String {
+  let normalized = match normalize_dialect_name(name) {
+    Ok(n) => n
+    Err(message) => {
+      eprintln("error: " + message)
+      abort(message)
+    }
+  }
+  match normalized {
+    "spark" =>
+      (@dialect.SparkDialect() as &@dialect.Dialect).transform_statement(
+        rendered,
+      )
+    "pg" =>
+      (@dialect.PostgresDialect() as &@dialect.Dialect).transform_statement(
+        rendered,
+      )
+    _ => abort("unreachable dialect normalization: " + normalized)
   }
 }
 
@@ -490,43 +523,89 @@ fn join_path(base : String, rel : String) -> String {
 }
 
 ///|
-/// R146: doctor — 黑盒自检子命令（零 moon 工具链依赖）。
-/// 内建注解样例走完整管线：scan → render → 双方言 transform，
-/// 样例临时文件用后即删。全部通过返回 true。
+/// R146/R147: doctor — black-box self-check without MoonBit or file IO.
+/// The sample exercises exact Spark/PG output, plan JSON and the lint gate.
+/// It deliberately does not create or delete files in the caller's directory.
 fn doctor_main() -> Bool {
   println("vsql doctor")
-  println("  version: 0.1.1")
-  // 1. 方言表
+  println("  version: " + CLI_VERSION)
   println("  dialects: spark, postgres")
-  // 2. 内建样例端到端（写临时文件 → emit-sql 同源管线 → 双方言验证）
-  let sample = "--@var {\n  region <- 'asia'\n--}\nSELECT id, amount FROM sales WHERE region = ${region};"
-  let tmp = "vsql_doctor_sample.vsql"
-  @xfs.write_string_to_file(tmp, sample) catch {
-    _ => {
-      println("  [FAIL] cannot write sample file")
+  let sample = "--@var {\n  dt <- '2026-11-28' ;\n--}\n" +
+    "INSERT OVERWRITE TABLE dwd.orders_daily PARTITION (dt='${dt}')\n" +
+    "SELECT id, amount FROM ods.orders WHERE dt = '${dt}';"
+  let doc = match @core.scan(sample) {
+    Ok(d) => d
+    Err(e) => {
+      println("  [FAIL] scan sample: " + e.code)
       return false
     }
   }
-  let mut ok = true
-  let dialects : Array[&@dialect.Dialect] = [
-    @dialect.SparkDialect() as &@dialect.Dialect,
-    @dialect.PostgresDialect() as &@dialect.Dialect,
-  ]
-  let names = ["spark", "postgres"]
-  let doc = scan_or_die(sample)
-  let render = render_or_die(doc, tmp)
-  for i, d in dialects {
-    let sql = d.transform_statement(render)
-    if sql.contains("asia") && sql.contains("sales") {
-      println("  [OK] emit-sql via " + names[i])
-    } else {
-      println("  [FAIL] emit-sql via " + names[i])
-      ok = false
+  let missing_fragment = fn(path : String) {
+    Err("doctor sample has no fragments: " + path)
+  }
+  let rendered = match @core.render(doc, missing_fragment) {
+    Ok(sql) => sql
+    Err(e) => {
+      println("  [FAIL] render sample: " + e.code)
+      return false
     }
   }
-  // 3. 清理样例临时文件
-  @xfs.remove_file(tmp) catch {
-    _ => ()
+  let expected_pg = "DELETE FROM dwd.orders_daily WHERE dt='2026-11-28';" +
+    "\nINSERT INTO dwd.orders_daily SELECT id, amount FROM ods.orders " +
+    "WHERE dt = '2026-11-28';"
+  let mut ok = true
+  let spark_sql = emit_sql_with_dialect(rendered, "spark")
+  if spark_sql == rendered {
+    println("  [OK] emit-sql via spark (exact passthrough)")
+  } else {
+    println("  [FAIL] emit-sql via spark changed the statement")
+    ok = false
+  }
+  let pg_sql = emit_sql_with_dialect(rendered, "postgres")
+  if pg_sql == expected_pg {
+    println("  [OK] emit-sql via postgres (exact DELETE+INSERT rewrite)")
+  } else {
+    println("  [FAIL] emit-sql via postgres mismatch")
+    println("    expected: " + expected_pg)
+    println("    actual:   " + pg_sql)
+    ok = false
+  }
+
+  let plan_text = @emit.emit_plan(
+    @emit.build_plan(doc, rendered, "doctor.vsql"),
+  )
+  let parsed_plan = @json.parse(plan_text) catch { _ => @json.null }
+  let plan_ok = match parsed_plan {
+    @json.Object(fields) =>
+      match fields.get("version") {
+        Some(@json.Number(v, ..)) => v == 1.0
+        _ => false
+      }
+    _ => false
+  }
+  if plan_ok {
+    println("  [OK] emit-plan JSON (version=1)")
+  } else {
+    println("  [FAIL] emit-plan JSON or version")
+    ok = false
+  }
+
+  let bad = "--@loop i in 1..3\nSELECT 1;\n"
+  match @core.scan(bad) {
+    Ok(bad_doc) => {
+      let report = @analyze.lint(bad_doc, @core.pass_through_text(bad_doc))
+      let lint_text = @analyze.render_lint_text(report)
+      if !report.ok() && lint_text.contains("E_LOOP_UNCLOSED") {
+        println("  [OK] lint error gate (E_LOOP_UNCLOSED)")
+      } else {
+        println("  [FAIL] lint did not report E_LOOP_UNCLOSED")
+        ok = false
+      }
+    }
+    Err(e) => {
+      println("  [FAIL] lint sample scan: " + e.code)
+      ok = false
+    }
   }
   ok
 }
