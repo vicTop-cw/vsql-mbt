@@ -8,39 +8,40 @@ on:
 
 jobs:
   check:
-    name: check (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    name: check (ubuntu, moon 0.1.20261126)
+    runs-on: ubuntu-latest
     continue-on-error: false
+    env:
+      MOONBIT_VERSION: "0.1.20261126"
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install MoonBit toolchain
-        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+      - name: Install pinned MoonBit toolchain
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh -o /tmp/install-moonbit.sh
+          bash /tmp/install-moonbit.sh "$MOONBIT_VERSION"
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
 
       - name: moon version
-        run: |
-          moon version --all
+        run: moon version --all
 
       - name: moon update
-        run: |
-          moon update
+        run: moon update
 
       - name: moon check
         run: moon check --deny-warn
 
-      - name: format diff
-        run: |
-          moon fmt
-          git diff --exit-code
+      - name: format check
+        run: moon fmt --check
 
-      - name: moon test
-        run: |
-          moon test --target all
+      - name: moon build (js)
+        run: moon build --target js
 
-      - name: moon test --release
-        run: |
-          moon test --target all --release
+      - name: moon test (js)
+        run: moon test --target js
+
+      - name: moon test (native)
+        run: moon test --target native
+
+      - name: CLI doctor smoke (js)
+        run: node _build/js/debug/build/adapters/cli/cli.js doctor

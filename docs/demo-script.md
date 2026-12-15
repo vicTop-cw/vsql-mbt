@@ -18,7 +18,7 @@
 ```vsql
 --@var dt 2026-11-28
 --@var schema dwh
---@sql fragments/order_items.sql
+--@include fragments/order_items.sql
 --@check rows_loaded > 0
 --@save out/daily_etl.sql
 

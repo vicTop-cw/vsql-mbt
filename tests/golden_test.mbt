@@ -165,3 +165,31 @@ test "golden 13 dollar literal" {
 test "golden 14 blank lines" {
   run_golden("14_blank_lines")
 }
+
+///|
+test "example daily_etl uses include and renders its fragment" {
+  let input = @xfs.read_file_to_string("examples/daily_etl.vsql") catch {
+    _ => abort("cannot read examples/daily_etl.vsql")
+  }
+  let fragment = @xfs.read_file_to_string("examples/fragments/order_items.sql") catch {
+    _ => abort("cannot read examples/fragments/order_items.sql")
+  }
+  let doc = match @core.scan(input) {
+    Ok(d) => d
+    Err(e) => abort("daily_etl scan failed: \{e.code} at line \{e.line}")
+  }
+  let resolve = fn(path : String) {
+    if path == "fragments/order_items.sql" {
+      Ok(fragment)
+    } else {
+      Err("unexpected fragment: " + path)
+    }
+  }
+  let rendered = match @core.render(doc, resolve) {
+    Ok(sql) => sql
+    Err(e) => abort("daily_etl render failed: \{e.code}")
+  }
+  assert_true(rendered.contains("order_items_stg"))
+  assert_true(rendered.contains("ods.items_raw"))
+  assert_true(rendered.contains("2026-11-28"))
+}

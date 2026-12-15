@@ -130,3 +130,42 @@ test "split_command: run subcommand recognized" {
     }
   }
 }
+
+///|
+test "dialect_flag: accepted on either side of the template path" {
+  assert_eq(dialect_flag(["t.vsql", "--dialect", "postgres"]), "postgres")
+  assert_eq(dialect_flag(["--dialect", "pg", "t.vsql"]), "pg")
+  assert_eq(dialect_flag(["t.vsql"]), "spark")
+}
+
+///|
+test "dialect normalization: spark and postgres aliases only" {
+  assert_eq(normalize_dialect_name("spark"), Ok("spark"))
+  assert_eq(normalize_dialect_name("postgres"), Ok("pg"))
+  assert_eq(normalize_dialect_name("pg"), Ok("pg"))
+  match normalize_dialect_name("mysql") {
+    Err(message) => assert_true(message.contains("E_DIALECT_UNSUPPORTED"))
+    Ok(_) => fail("mysql must not silently use the Spark renderer")
+  }
+}
+
+///|
+test "emit-sql pipeline: postgres rewrites insert overwrite exactly" {
+  let rendered = "INSERT OVERWRITE TABLE dwd.orders_daily PARTITION (dt='2026-11-28')\n" +
+    "SELECT id FROM ods.orders WHERE dt='2026-11-28';"
+  let expected = "DELETE FROM dwd.orders_daily WHERE dt='2026-11-28';\n" +
+    "INSERT INTO dwd.orders_daily SELECT id FROM ods.orders WHERE dt='2026-11-28';"
+  assert_eq(emit_sql_with_dialect(rendered, "postgres"), expected)
+  assert_eq(emit_sql_with_dialect(rendered, "pg"), expected)
+}
+
+///|
+test "emit-sql pipeline: spark preserves insert overwrite" {
+  let rendered = "INSERT OVERWRITE TABLE dwd.t SELECT 1;"
+  assert_eq(emit_sql_with_dialect(rendered, "spark"), rendered)
+}
+
+///|
+test "doctor: exact in-memory checks pass without sample files" {
+  assert_true(doctor_main())
+}
