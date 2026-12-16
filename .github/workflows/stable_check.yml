@@ -8,18 +8,27 @@ on:
 
 jobs:
   check:
-    name: check (ubuntu, moon 0.1.20261207)
+    name: check (ubuntu, moon latest via cn mirror)
     runs-on: ubuntu-latest
     continue-on-error: false
-    env:
-      MOONBIT_VERSION: "0.1.20261207"
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install latest MoonBit toolchain (.cn mirror)
+      - name: Install latest MoonBit toolchain (.cn mirror, retry)
         run: |
-          curl -fsSL https://cli.moonbitlang.cn/install/unix.sh -o /tmp/install-moonbit.sh
-          bash /tmp/install-moonbit.sh
+          set -e
+          for i in 1 2 3; do
+            curl -fsSL https://cli.moonbitlang.cn/install/unix.sh -o /tmp/install-moonbit.sh && break || {
+              echo "mirror transient failure (attempt $i), retrying in 30s"
+              sleep 30
+            }
+          done
+          for i in 1 2 3; do
+            bash /tmp/install-moonbit.sh && break || {
+              echo "install failed (attempt $i), retrying in 30s"
+              sleep 30
+            }
+          done
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
 
       - name: moon version
