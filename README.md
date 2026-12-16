@@ -120,6 +120,20 @@ graph TD
 
 依赖方向单向：`core` 不 import `cli` / `mcp`，方言实现只依赖 trait 与 core 类型；详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
+## 实战子项目（自治契约）
+
+`examples/realworld/` 下的实战子项目遵循**自治契约**（详见 [docs/subproject_autonomy_plan_20261216.md](docs/subproject_autonomy_plan_20261216.md)）：copy 整个文件夹即可独立编译运行，父项目绝不依赖子项目。
+
+| 子项目 | 形态 | 说明 |
+|---|---|---|
+| scenario1-pg-taskdb | 纯工作流 | PG 任务库预编排 DDL |
+| scenario2-spark-batch | 纯工作流 | run_date 跑批时间渲染，Spark 真跑验证 |
+| scenario3-abstract-layer | 纯工作流 | 两阶段渲染（上层 lenient/执行层 strict） |
+| scenario4-task-trigger | Python 子项目 | 任务表触发器 + 动态编译执行（pyproject 自包含） |
+| scenario5-file-runtime | MoonBit 子项目 | xlsx/csv 数据文件 → SQL 可查（消费 plan.json） |
+
+编译器获取途径（子项目内二选一）：`VSQL_CLI_JS` 环境变量指向 cli.js，或解压 `vsql-cli-*-js.zip` 黑盒包到子项目目录。
+
 ## 状态与验收边界（2026-12-14）
 
 **本次基础验收承诺**：MoonBit 编译前端库、Spark/PostgreSQL 两个编译器方言、变量/循环等已覆盖的注解渲染、`emit-sql`/`emit-plan`/`deps`/`graph`/`lint`/`preflight`、金样与测试、可复现 README、CI、mooncakes 发布。具体范围以 `docs/competition/项目申报书.md` 和 `docs/acceptance/` 的当次证据为准。
@@ -132,7 +146,7 @@ graph TD
 - Linux musl 静态二进制、CentOS 7/p3 普通账号、Node 环境、Java 8/Spark 2.4.3 兼容、通用黑盒 zip：实验或后续工作，未完成本轮验收。
 - 不承诺完整 Spark SQL AST、任意 SQL 无损迁移、调度编排或生产落地。
 
-CI 的必需检查固定为 Ubuntu + MoonBit `0.1.20261126` 的 check、格式、JS 构建、JS/native 测试与 CLI doctor；musl workflow 为手动实验，不是验收门禁。实际通过情况以 GitHub Actions 的目标提交记录和 `docs/acceptance/` 为准。
+CI 的必需检查固定为 Ubuntu + MoonBit `0.1.20261207`（454d7df）的 check、格式、JS 构建、JS/native 测试与 CLI doctor；musl workflow 为手动实验，不是验收门禁。实际通过情况以 GitHub Actions 的目标提交记录和 `docs/acceptance/` 为准。
 
 ## 许可
 
