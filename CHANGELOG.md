@@ -2,6 +2,18 @@
 
 本项目遵循语义化版本。mooncakes.io 的发布版本与仓库 tag 一一对应：`vX.Y.Z` tag 指向该版本实际发布时的提交。
 
+## [0.1.3] - 2026-12-16
+
+### CLI 加固（R160/R161/R187）
+
+- `preflight` 与 `dialect-diff` 补齐 `--dialect` 校验：未知方言显式返回 `E_DIALECT_UNSUPPORTED` 并非 0 退出（与 `emit-sql` 对齐，不再静默忽略）。
+- `doctor` 新增 `@sql`/`@save` 注解扫描样例检查（`annotations scan`）。
+- 文档：README 增补子项目自治契约与 cli.js Node 兼容承诺。
+
+### 子项目
+
+- `examples/realworld/scenario5-file-runtime`：xlsx/csv 数据文件 → 装载 SQL + plan.json 消费执行（独立 moon.mod，拷走即编译，不随本包发布）。
+
 ## [0.1.2] - 2026-12-15
 
 ### 验收修正 R147

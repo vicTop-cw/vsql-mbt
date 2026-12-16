@@ -20,7 +20,7 @@
 // non-zero when error-level findings are present.
 
 ///|
-const CLI_VERSION = "0.1.2"
+const CLI_VERSION = "0.1.3"
 
 ///|
 fn main {
