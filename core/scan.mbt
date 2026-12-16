@@ -1380,6 +1380,12 @@ fn group_segments(
               } else {
                 depth = depth - 1
               }
+            // R204: 循环体内的段级注解也要归属到 loop 段（此前被
+            // `_ => ()` 忽略，导致 plan.segments[].sinks=[] 悬空）。
+            Sink(spec, _line, _raw) => pending_s.push(spec)
+            Transform(spec, _line, _raw) => pending_t.push(spec)
+            Dialect(name, _line, _raw) => pending_d.push(name)
+            Render(decl, _line, _raw) => pending_r.push(decl)
             _ => ()
           }
           j = j + 1

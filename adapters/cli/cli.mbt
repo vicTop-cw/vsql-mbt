@@ -44,6 +44,117 @@ fn[T] die_io(msg : String) -> T {
 }
 
 ///|
+
+///|
+/// R205: JSON 字符串转义（反斜杠/引号/控制字符）
+fn json_escape(s : String) -> String {
+  let sb = StringBuilder()
+  for ch in s {
+    let c = ch.to_int()
+    if c == 92 {
+      sb.write_string("\\\\")
+    } else if c == 34 {
+      sb.write_string("\\\"")
+    } else if c == 10 {
+      sb.write_string("\\n")
+    } else if c == 13 {
+      sb.write_string("\\r")
+    } else if c == 9 {
+      sb.write_string("\\t")
+    } else {
+      sb.write_char(ch)
+    }
+  }
+  sb.to_string()
+}
+
+///|
+/// R206: 解析 `--ignore-warn <A,B,...>` 规则列表（按 finding code 过滤）
+fn warn_ignore_rules(rest : Array[String]) -> Array[String] {
+  let out : Array[String] = []
+  let mut i : Int32 = 0
+  while i < rest.length() {
+    if rest[i] == "--ignore-warn" {
+      if i + 1 < rest.length() {
+        for g in rest[i + 1].split(",") {
+          out.push(g.trim().to_owned())
+        }
+      }
+    }
+    i = i + 1
+  }
+  out
+}
+
+///|
+/// R206: 按 `--ignore-warn` 规则过滤 lint report 的 warning 级 findings
+fn filter_lint_report(
+  r : @analyze.LintReport,
+  ignored : Array[String],
+) -> @analyze.LintReport {
+  if ignored.length() == 0 {
+    return r
+  }
+  let findings : Array[@analyze.LintFinding] = []
+  let mut dropped = 0
+  for f in r.findings {
+    let mut hit = false
+    if f.level == "warning" {
+      for g in ignored {
+        if f.code == g {
+          hit = true
+        }
+      }
+    }
+    if hit {
+      dropped = dropped + 1
+    } else {
+      findings.push(f)
+    }
+  }
+  @analyze.LintReport::LintReport(findings, r.errors, r.warnings - dropped)
+}
+
+///|
+/// R206: 按 `--ignore-warn` 规则过滤 preflight report 的 warning 级 findings
+fn filter_preflight_report(
+  r : @analyze.PreflightReport,
+  ignored : Array[String],
+) -> @analyze.PreflightReport {
+  if ignored.length() == 0 {
+    return r
+  }
+  let findings : Array[@analyze.PreflightFinding] = []
+  let mut dropped = 0
+  for f in r.findings {
+    let mut hit = false
+    if f.level == "warning" {
+      for g in ignored {
+        if f.code == g {
+          hit = true
+        }
+      }
+    }
+    if hit {
+      dropped = dropped + 1
+    } else {
+      findings.push(f)
+    }
+  }
+  @analyze.PreflightReport::PreflightReport(
+    r.ok,
+    r.scan_error,
+    findings,
+    r.errors,
+    r.warnings - dropped,
+    r.deps,
+    r.sinks,
+    r.transforms,
+    r.dialects,
+  )
+}
+
+///|
 fn main {
   let all = @env.args()
   let mut skip : Int32 = 1
@@ -98,6 +209,7 @@ fn main {
         template_path,
         mode=render_mode_flag(rest),
         base=date_flag(rest),
+        expand=rest.contains("--expand-loops"),
       )
       let sql = emit_sql_with_dialect(render, dialect_flag(rest))
       for save in doc.saves {
@@ -186,14 +298,41 @@ fn main {
           die_diag(message)
         }
       }
-      // W3: reports scan errors structurally (no abort on scan), so it runs
+      // R198: reports scan errors structurally (no abort on scan), so it runs
       // on the raw text; the gate is exit 1 on error-level findings only.
-      let report = @analyze.preflight(template_text)
-      match out_path {
-        Some(p) => write_or_die(p, @analyze.render_preflight_text(report))
-        None => println(@analyze.render_preflight_text(report))
+      let report = filter_preflight_report(
+        @analyze.preflight(template_text),
+        warn_ignore_rules(rest),
+      )
+      let ok = report.ok()
+      // R205: --json 输出结构化诊断（供 runner 解析）
+      let text = if rest.contains("--json") {
+        let sb = StringBuilder()
+        sb.write_string("{\n  \"ok\": ")
+        sb.write_string(if ok { "true" } else { "false" })
+        sb.write_string(
+          ",\n  \"errors\": \{report.errors},\n  \"warnings\": \{report.warnings},\n  \"findings\": [",
+        )
+        let mut i = 0
+        for f in report.findings {
+          if i > 0 {
+            sb.write_string(",")
+          }
+          sb.write_string(
+            "\n    {\"code\": \"\{json_escape(f.code)}\", \"level\": \"\{f.level}\", \"line\": \{f.line}, \"message\": \"\{json_escape(f.message)}\"}",
+          )
+          i = i + 1
+        }
+        sb.write_string("\n  ]\n}")
+        sb.to_string()
+      } else {
+        @analyze.render_preflight_text(report)
       }
-      if !report.ok() {
+      match out_path {
+        Some(p) => write_or_die(p, text)
+        None => println(text)
+      }
+      if !ok {
         die_diag("preflight: " + report.errors.to_string() + " error(s) found")
       }
     }
@@ -229,10 +368,36 @@ fn main {
     "lint" => {
       let doc = scan_or_die(template_text)
       let render_for_lint = render_best_effort(doc, template_path)
-      let report = @analyze.lint(doc, render_for_lint)
+      let report = filter_lint_report(
+        @analyze.lint(doc, render_for_lint),
+        warn_ignore_rules(rest),
+      )
+      // R205: --json 结构化诊断输出（错误码+行号+级别，供 runner 解析）
+      let text = if rest.contains("--json") {
+        let sb = StringBuilder()
+        sb.write_string("{\n  \"ok\": ")
+        sb.write_string(if report.ok() { "true" } else { "false" })
+        sb.write_string(
+          ",\n  \"errors\": \{report.errors},\n  \"warnings\": \{report.warnings},\n  \"findings\": [",
+        )
+        let mut i = 0
+        for f in report.findings {
+          if i > 0 {
+            sb.write_string(",")
+          }
+          sb.write_string(
+            "\n    {\"code\": \"\{json_escape(f.code)}\", \"level\": \"\{f.level}\", \"line\": \{f.line}, \"message\": \"\{json_escape(f.message)}\"}",
+          )
+          i = i + 1
+        }
+        sb.write_string("\n  ]\n}")
+        sb.to_string()
+      } else {
+        @analyze.render_lint_text(report)
+      }
       match out_path {
-        Some(p) => write_or_die(p, @analyze.render_lint_text(report))
-        None => println(@analyze.render_lint_text(report))
+        Some(p) => write_or_die(p, text)
+        None => println(text)
       }
       if !report.ok() {
         die_diag("lint: " + report.errors.to_string() + " error(s) found")
@@ -474,6 +639,7 @@ fn render_or_die(
   template_path : String,
   mode~ : @core.RenderMode = @core.lenient_mode(),
   base~ : String? = None,
+  expand~ : Bool = false,
 ) -> String {
   let frags = resolve_fragments(doc, template_path)
   let resolve = fn(path : String) {
@@ -482,7 +648,14 @@ fn render_or_die(
       None => Err("no such fragment: " + path)
     }
   }
-  match @core.render(doc, resolve, mode~, base~) {
+  // R203: --expand-loops 时走 executor/dag 层的静态展开（§2.2），
+  // 默认保持 render() 透传行为（文档与实现一致）。
+  let rendered = if expand {
+    @core.expand_loops(doc, resolve, mode~, base~)
+  } else {
+    @core.render(doc, resolve, mode~, base~)
+  }
+  match rendered {
     Err(e) => {
       eprintln(
         "render error at line " +
