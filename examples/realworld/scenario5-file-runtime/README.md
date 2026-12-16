@@ -30,7 +30,9 @@
 
     python run_sqlite.py out.sql result.csv
 
-已知限制：xlsx 日期单元格当前输出 Excel 序列数（mbtexcel raw 值语义），可在 SQL/下游转换。
+已知限制：xlsx 日期单元格当前输出 Excel 序列数（mbtexcel raw 值语义）。run_sqlite.py 已内建 `excel_date()` SQLite 函数（epoch 1899-12-30），查询中直接转换：
+
+    SELECT id, excel_date(dt) AS iso_dt FROM types;
 
 ## 状态
 
