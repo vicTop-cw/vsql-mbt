@@ -76,11 +76,13 @@
 
 ## 5. 工具链与门禁
 
+**版本地板**：MoonBit `0.1.20261207`（454d7df）；JS 后端需 Node ≥ 24（本机实测 v25.2.1）。
+
 ```sh
 moon fmt                     # 格式
 moon info                    # 更新 .mbti；diff 必看（变了=对外接口变了）
 moon check --deny-warn       # 零告警
-moon test --target all       # js + native + wasm 全量
+moon test --target all       # js + native + wasm + wasm-gc（+llvm）全量
 moon test --target all --release
 ```
 
@@ -105,7 +107,7 @@ moon test --target all --release
 ## 7. 平台与编码坑（本机实测，务必遵守）
 
 1. PowerShell 5.1 写 UTF-8 **带 BOM** 会被 moon 拒绝 → 一律写**无 BOM**。
-2. **Windows 反斜杠路径**：`cli.mbt::dirname_of` 等早期实现只认 `/`，传 `E:\...` 会挂（已列 W5 必修）。plan 内路径一律 **POSIX 相对**。
+2. **Windows 反斜杠路径**：`cli.mbt::dirname_of` 等早期实现只认 `/`，传 `E:\...` 会挂（已在 W5 修复，回归锁见 `adapters/cli/cli_wbtest.mbt`）。plan 内路径一律 **POSIX 相对**。
 3. CRLF/LF 会漂 `plan_hash` 与逐字节比对 → 统一 **LF 归一**后再哈希/比对。
 4. 复杂转义与中文内联命令 → **写临时脚本执行**（不留残留），不要内联硬塞。
 5. 找文件先查 `mcp-watcher` 索引（见 §10），**禁止** `Get-ChildItem -Recurse` / `find` / `grep -r` 全盘遍历。

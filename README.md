@@ -66,9 +66,10 @@ node _build/js/debug/build/adapters/cli/cli.js emit-sql examples/daily_etl.vsql 
 | 注解 | 语义 |
 |---|---|
 | `--@var name value` | 定义变量，SQL 中以 `${name}` 引用 |
-| `--@loop name in start..end` / `--@endloop` | 单层循环展开 |
+| `--@loop name in start..end` / `--@endloop`，或块式 `--@loop name in start..end { … --}` | 单层循环；字面范围 ≤100 时 `--expand-loops` 可编译期静态展开 |
 | `--@check spec` | 到达检查（透传渲染，结构化进 plan 与 lint） |
-| `--@sql path` | 内联 SQL 片段（相对模板目录） |
+| `--@sql name` | 给语句段命名（文件内唯一；片段内联请用 `--@include`） |
+| `--@include path` | 内联 SQL 片段（相对模板目录） |
 | `--@save path` | 渲染结果落盘路径 |
 
 ## 方言支持矩阵
@@ -96,7 +97,7 @@ graph TD
   A --> E3[emit_mermaid 依赖图]
   A --> E4[lint 诊断]
   E1 & P & E2 & E3 & E4 --> AD[adapters]
-  AD --> C1[JS CLI · 8 子命令]
+  AD --> C1[JS CLI · 10 子命令]
   AD --> C2[MCP server · vsql_* 四工具 stdio]
   AD --> C3[playground · 浏览器单页]
   AD --> C4[fist-mbt 包级 import · preflight 门]
@@ -110,7 +111,7 @@ graph TD
 | `dialect/` | `Dialect` trait + `SparkDialect` + `PostgresDialect` + 差异报告 |
 | `analyze/` | 依赖反演（deps）/ lint v0 / preflight / 透传报告 |
 | `emit/` | emit-sql 管线 / plan.json / mermaid 输出 |
-| `adapters/cli/` | JS/native CLI（8 子命令） |
+| `adapters/cli/` | JS/native CLI（10 子命令，含 doctor） |
 | `adapters/mcp/` | MCP 协议层（纯函数，双后端可测）+ `mcp_stdio` stdio 入口 |
 | `adapters/playground/` | 浏览器 JS API（JS-only 包，`supported_targets = "js"`） |
 | `playground/` | 静态单页（粘贴 `.vsql` → Spark/PG 对照 + lint） |

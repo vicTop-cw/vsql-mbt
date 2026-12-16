@@ -14,6 +14,7 @@ pub fn select_dialect(name : String) -> Result[&Dialect, String] {
   match name {
     "spark" => Ok(SparkDialect() as &Dialect)
     "pg" => Ok(PostgresDialect() as &Dialect)
+    "mysql" => Ok(MysqlDialect() as &Dialect)
     _ => Err("E_DIALECT_UNSUPPORTED: no renderer for dialect: " + name)
   }
 }

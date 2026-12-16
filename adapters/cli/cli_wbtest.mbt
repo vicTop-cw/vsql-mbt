@@ -139,14 +139,15 @@ test "dialect_flag: accepted on either side of the template path" {
 }
 
 ///|
-test "dialect normalization: spark and postgres aliases only" {
+test "dialect normalization: spark/postgres/mysql and aliases" {
   assert_eq(normalize_dialect_name("spark"), Ok("spark"))
   assert_eq(normalize_dialect_name("postgres"), Ok("pg"))
   assert_eq(normalize_dialect_name("pg"), Ok("pg"))
-  match normalize_dialect_name("mysql") {
-    Err(message) => assert_true(message.contains("E_DIALECT_UNSUPPORTED"))
-    Ok(_) => fail("mysql must not silently use the Spark renderer")
-  }
+  // R222: mysql 有专属渲染器，normalize 直通。
+  assert_eq(normalize_dialect_name("mysql"), Ok("mysql"))
+  assert_true(
+    normalize_dialect_name("oracle") is Err(_), // 无渲染器仍拒绝
+  )
 }
 
 ///|
@@ -168,4 +169,20 @@ test "emit-sql pipeline: spark preserves insert overwrite" {
 ///|
 test "doctor: exact in-memory checks pass without sample files" {
   assert_true(doctor_main())
+}
+
+///|
+/// R198 回归：子命令白名单是 usage 门的单一真源——拼错的子命令
+/// （如 `lnt`）必须判未知，否则会被 split_command 静默当成 emit-sql。
+test "is_known_command: exact whitelist only" {
+  for
+    c in [
+      "emit-sql", "emit-plan", "deps", "graph", "lint", "dialect", "dialect-diff",
+      "preflight", "doctor", "run",
+    ] {
+    assert_true(is_known_command(c))
+  }
+  assert_false(is_known_command("lnt"))
+  assert_false(is_known_command("emit_sql"))
+  assert_false(is_known_command(""))
 }

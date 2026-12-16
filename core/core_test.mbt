@@ -562,6 +562,25 @@ test "block: a loop may be closed by the unified --} (W6)" {
 }
 
 ///|
+/// 回归：块式头部的 `{` 不得混入范围文本，否则 end 变成 `2 {`、mode 被
+/// 误降级成 dynamic，`--expand-loops` 静默失效（scan.mbt loop 分支）。
+test "block loop: trailing brace does not leak into range or mode" {
+  match @core.scan("--@loop i in 1..2 {\nSELECT '${i}';\n--}\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.loops[0].start, "1")
+      assert_eq(doc.loops[0].end, "2")
+      assert_eq(doc.loops[0].mode, "static")
+      let resolve = fn(_ : String) { Err("no fragments") }
+      match @core.expand_loops(doc, resolve) {
+        Err(e) => abort("expand: \{e.code}")
+        Ok(s) => assert_eq(s, "SELECT '1';\nSELECT '2';\n")
+      }
+    }
+  }
+}
+
+///|
 test "block: --@endloop still closes a loop (backward compatible)" {
   match @core.scan("--@loop i in 1..2\nSELECT 1;\n--@endloop\n") {
     Err(e) => abort("scan: \{e.code}")

@@ -56,6 +56,8 @@ fn sheet_to_sql(
     None => return ""
   }
   let sb = StringBuilder()
+  // R226: 日期特征列标记（表头 dt/date/time/日期/时间）
+  let date_cols : Array[Bool] = []
   sb.write_string("CREATE TABLE ")
   sb.write_string(table)
   sb.write_string(" (")
@@ -74,6 +76,7 @@ fn sheet_to_sql(
     }
     sb.write_string(h)
     sb.write_string(" TEXT")
+    date_cols.push(is_date_header(h))
     c = c + 1
   }
   sb.write_string(");\n")
@@ -87,19 +90,53 @@ fn sheet_to_sql(
       if c2 > 1 {
         sb.write_string(", ")
       }
-      let v : String = try {
-        match sheet.get_cell_rc(r, c2) {
-          Some(v) => "'" + sql_quote(v) + "'"
-          None => "NULL"
-        }
+      let raw : String? = try {
+        sheet.get_cell_rc(r, c2)
       } catch {
-        _ => "NULL"
+        _ => None
       }
-      sb.write_string(v)
+      match raw {
+        Some(v) => {
+          // R226: 日期列的纯数字序列值 → SQLite date 表达式（epoch 1899-12-30）
+          if c2 <= date_cols.length() && date_cols[c2 - 1]
+            && is_numeric_in_range(v, 1, 300000) {
+            sb.write_string("date('1899-12-30', '+" + v + " days')")
+          } else {
+            sb.write_string("'")
+            sb.write_string(sql_quote(v))
+            sb.write_string("'")
+          }
+        }
+        None => sb.write_string("NULL")
+      }
       c2 = c2 + 1
     }
     sb.write_string(");\n")
     r = r + 1
   }
   sb.to_string()
+}
+
+///| R226: 表头是否为日期特征列（dt/date/day/time/日期/时间）
+fn is_date_header(h : String) -> Bool {
+  let low = h.to_lower()
+  low.contains("dt") || low.contains("date") || low.contains("day") || low.contains("time") || low.contains("日期") || low.contains("时间")
+}
+
+///| R226: 整数序列值范围检测（容忍小数尾，如 46082.52 带时间部分）
+fn is_numeric_in_range(s : String, lo : Int, hi : Int) -> Bool {
+  let mut val = 0
+  let mut has_digit = false
+  for ch in s {
+    let c = ch.to_int()
+    if c >= 48 && c <= 57 {
+      val = val * 10 + (c - 48)
+      has_digit = true
+    } else if c == 46 {
+      // 小数部分（时间）不影响整数部分判定
+    } else {
+      return false
+    }
+  }
+  has_digit && val >= lo && val <= hi
 }

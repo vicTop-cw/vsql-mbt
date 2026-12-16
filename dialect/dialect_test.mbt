@@ -26,7 +26,7 @@ test "spark transform_statement is identity in W1" {
 }
 
 ///|
-test "select_dialect: spark/pg resolve, others E_DIALECT_UNSUPPORTED" {
+test "select_dialect: spark/pg/mysql resolve, others E_DIALECT_UNSUPPORTED" {
   match @dialect.select_dialect("spark") {
     Ok(d) => assert_eq(d.name(), "spark")
     Err(m) => abort("select_dialect: \{m}")
@@ -35,8 +35,12 @@ test "select_dialect: spark/pg resolve, others E_DIALECT_UNSUPPORTED" {
     Ok(d) => assert_eq(d.name(), "postgres") // 内部实现名不动(§6)
     Err(m) => abort("select_dialect: \{m}")
   }
+  // R222: mysql 有专属渲染器（反引号标识符 + 类型映射）。
+  match @dialect.select_dialect("mysql") {
+    Ok(d) => assert_eq(d.name(), "mysql")
+    Err(m) => abort("select_dialect: \{m}")
+  }
   // 合法但无渲染器 → E_DIALECT_UNSUPPORTED(标注不报错由 lint 处理)。
-  assert_true(@dialect.select_dialect("mysql") is Err(_))
   assert_true(@dialect.select_dialect("sqlite") is Err(_))
   assert_true(@dialect.select_dialect("oracle") is Err(_))
 }

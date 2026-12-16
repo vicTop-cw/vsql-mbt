@@ -6,6 +6,8 @@ target
 .moonagent/
 out/
 *.mbti
+# 多 agent 并行编辑用的 git worktree 沙箱（本地空间，不入库）
+.worktrees/
 
 # FIST-Mbt 编排台账（ns 私有库 + 运行日志）：本地状态，不入库（W5 清盘）
 .fist-mbt/
@@ -38,5 +40,6 @@ examples/realworld/scenario4-task-trigger/pgdata/
 examples/realworld/scenario4-task-trigger/*.log
 examples/realworld/scenario4-task-trigger/_r*_insert.py
 examples/realworld/scenario4-task-trigger/vsql_tasks_*.jsonl
+examples/realworld/scenario4-task-trigger/vsql_task_executor/*.jsonl
 examples/realworld/scenario4-task-trigger/项目申报书.md
 examples/realworld/scenario4-task-trigger/项目立项卡.md

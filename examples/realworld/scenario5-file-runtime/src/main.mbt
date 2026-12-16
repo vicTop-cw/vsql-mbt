@@ -12,18 +12,23 @@ fn load_data_tables(data_path : String, table : String) -> String {
     return csv_to_sql(text, table)
   }
   let bytes = @fs.read_file_to_bytes(data_path) catch {
-    _ => return ""
+    e => {
+      println("  [DBG] read fail")
+      return ""
+    }
   }
-  // R208: raw_cell_value=false + 日期模式——日期/数字单元格输出格式化值
-  // （如 2026-01-15），而非 Excel 序列数（46037）。
   let opts = @xlsx.Options::with_values(
     raw_cell_value=false,
     short_date_pattern="yyyy-MM-dd",
   )
   let wb = @mbtexcel.read(bytes[0:bytes.length()], options=opts) catch {
-    _ => return ""
+    e => {
+      println("  [DBG] xlsx parse fail")
+      return ""
+    }
   }
   let names = wb.get_sheet_list()
+  println("  [DBG] bytes=\{bytes.length()} sheets=\{names}")
   let sb = StringBuilder()
   for name in names {
     // R209: 多 sheet 时表名 = <文件名>_<sheet>，避免跨文件同名冲突

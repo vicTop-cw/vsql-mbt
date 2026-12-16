@@ -10,7 +10,9 @@
 ///                             bare `--@check` is the default depgate
 /// - `--@depgate [<spec>]`   — dependency gate (= `--@check dep <spec>`)
 /// - `--@resgate [<spec>]`   — result gate    (= `--@check result <spec>`)
-/// - `--@sql <path>`         — inline SQL fragment
+/// - `--@sql <name>`         — segment name (unique in file, not a path)
+/// - `--@include <path>`     — inline SQL fragment (relative to template)
+/// - `--@loop ...`           — single-level loop, closed by `--@endloop` or `--}`
 /// - `--@save <path>`        — save rendered output to path
 ///
 /// Everything else — SQL, comments, blank lines, unknown `--@x` —
@@ -134,7 +136,15 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
           ),
         )
       }
-      let rest = trimmed[7:].trim().to_owned()
+      let rest_raw = trimmed[7:].trim().to_owned()
+      // v2 块式头部（`--@loop ... {`，由统一的 `--}` 收尾）里的 `{` 只是
+      // 块开启符，不属于范围/参数文本——先剥掉，否则 `1..2 {` 会被当成
+      // 非字面量 end 而误降级为 dynamic（`--expand-loops` 因此失效）。
+      let rest = if rest_raw.has_suffix("{") {
+        rest_raw[0:rest_raw.length() - 1].trim().to_owned()
+      } else {
+        rest_raw
+      }
       // 形态分流(§F5):含 "(" → paren canonical(三方规范);否则 range(mbt 私有扩展)。
       if rest.contains("(") {
         // paren canonical 形态:--@loop [名](<var>[, '<sep>']) [parallel_work_id="X"]
@@ -1314,8 +1324,7 @@ fn group_segments(
           }
         }
       Sql(path, _sline, _sraw) =>
-        // `--@sql <path>`: fragment include that doubles as the segment name
-        // (W6 裁定① 兼任；include 语义不变).
+        // `--@sql <name>`: segment name only (fragment inlining is `--@include`).
         pending_name = path
       Transform(spec, _line, _raw) => pending_t.push(spec)
       Sink(spec, _line, _raw) => pending_s.push(spec)

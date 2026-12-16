@@ -28,6 +28,13 @@
 
 `v0.1.1` 发布之后、R147 之前的仓库变更，尚未全部发布到 mooncakes.io。
 
+### 巡检修复（2026-12-16）
+
+- `--@loop ... {` 块式头部的 `{` 不再混入范围文本：`end` 保持 `2`、`mode` 正确判为 `static`，`--expand-loops` 恢复编译期静态展开（此前静默失效）；`core_test.mbt` 增回归锁。
+- CLI usage 门（R198）：首参既非已知子命令、也非 `.vsql` 路径或 `-` 选项时退出 2。此前拼错的子命令（如 `lnt`）会被静默当成 `emit-sql` 并 rc=0 输出 SQL，CI 假绿；`cli_wbtest.mbt` 锁住白名单。
+- `adapters/cli/sqlite_ffi.wasm-gc.mbt` 已实际落仓：wasm-gc 目标此前缺 sqlite FFI 桩，`moon test --target all` 编译失败（`run_eval` unbound）；四后端现已全绿。
+- 文档即事实：README `--@sql` 行改为段命名并补 `--@include`，子命令数 8→10；USAGE 退出码细化为 1/2/3、Node 说明统一为随包 cli.js 18 LTS+；`core/scan.mbt` 头注释同步；清理重复测试夹具子目录与 Spark/metastore 等过期临时残留。
+
 ### 子项目孵化 R1–R13（面向 fist-mbt 的集成方向）
 
 - R1–R5：PG 连接缺陷修正；原子领取与并发安全（唯一领取、卡死恢复、体积上限）；codec v2（版本化 blob + CRC/SHA256 + 元数据 v1 兼容）；目标路由（js / native 分派，取代硬编码 js）；批量上限与资源守卫

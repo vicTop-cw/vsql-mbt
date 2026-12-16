@@ -1,6 +1,6 @@
 # vsql-mbt 使用指南（USAGE）
 
-CLI 入口（JS 后端，Node 20+）：
+CLI 入口（JS 后端，随包 cli.js 承诺 Node.js 18 LTS 及以上；本机实测 Node 25）：
 
 ```sh
 moon build --target js
@@ -17,9 +17,9 @@ native 后端可同样构建：`moon build --target native`（产物为可执行
 | `-o <path>` | 输出文件；缺省打印到 stdout（自动创建父目录） |
 | `--dialect spark\|postgres`（兼容 `pg` 别名） | 目标编译器方言，缺省 `spark`；`emit-sql` 与 `dialect` 均使用，其他名称非 0 退出 |
 
-**退出码**：0 = 成功；非 0 = 读文件 / 扫描 / 渲染 / 用法错误；`lint` 与 `preflight` 在存在 error 级发现时同样非 0（诊断先打印到 stdout，便于 CI 抓取）。
+**退出码**（R198 契约，不再 abort/SIGABRT）：`0` = 成功；`1` = 诊断 error（扫描 / 渲染 / lint / preflight 的 error 级发现）；`2` = 用法错误（缺模板、未知子命令、`--dialect` 缺值等）；`3` = IO / 环境错误（读模板失败等）。`lint` 与 `preflight` 在存在 error 级发现时退出 1（诊断先打印到 stdout，便于 CI 抓取）。
 
-**管线**：所有子命令共享 读模板 → `core.scan` → 解析 `--@sql` 片段（相对模板目录）→ `core.render`（变量替换 / 循环展开 / 片段内联）。`emit-sql` 额外套用方言 transform；`emit-plan` / `deps` / `lint` 跑在渲染后的文本上。直接传 `.vsql` 路径（不写子命令名）默认走 `emit-sql`（W1 兼容）。
+**管线**：所有子命令共享 读模板 → `core.scan` → 解析 `--@include` 片段（相对模板目录）→ `core.render`（变量替换 / 片段内联）。`--expand-loops` 才会编译期静态展开 loop；`emit-sql` 额外套用方言 transform；`emit-plan` / `deps` / `lint` 跑在渲染后的文本上。直接传 `.vsql` 路径（不写子命令名）默认走 `emit-sql`（W1 兼容）。
 
 下文示例均使用仓库自带脱敏模板 `examples/daily_etl.vsql`（输出节选）。
 
@@ -172,7 +172,7 @@ vsql lint <template.vsql> [-o lint.txt]
 | `W_MISSING_ANNOTATION` | warning | 文档有 SQL 但无任何 vsql 注解 |
 
 - 渲染失败时退回透传文本做结构检查（未定义变量等仍能报）。
-- 退出码：存在 error 级发现 → 非 0。
+- 退出码：存在 error 级发现 → 1（诊断在 stdout，摘要摘到 stderr）。
 
 脱敏示例——未闭合循环 + 全表扫描：
 
@@ -299,6 +299,19 @@ vsql run <template.vsql> --db data.db [--date YYYYMMDD] [--render-mode lenient|s
 
 - `--db <sqlite 文件>`：启用内嵌 sqlite 执行。`@run`（缺省）与 `@run_sqlite` 的取值查询在该库上真执行（白名单 SQL、单列、limit 1000、NULL 跳过、`,` 拼接），结果内联渲染进输出 SQL。
 - 方言守卫：`@run_pg` / `@run_mysql` / `@run_oracle` / `@run_spark` 遇 `--db` 报 `E_RUN_CONFIG`（各自方言的执行器在对应 runtime，见 `runtime/jvm/`）。
+
+### `@run` 家族与 runtime-bound 归属（R225 汇总）
+
+| 注解 | 执行归属 | 编译期行为 |
+|---|---|---|
+| `@run` / `@run_sqlite` | 内嵌 sqlite（`--db` 启用） | 白名单 SQL 真执行，结果内联渲染 |
+| `@run_pg` | runtime-bound（JDBC runtime / scenario4 执行器） | 取值查询不执行；变量透传或按 runtime 契约内联 |
+| `@run_mysql` / `@run_oracle` / `@run_spark` | runtime-bound | 同上 |
+
+统一边界（R1/R2 红线）：编译器只在 `--db` 显式启用时执行 sqlite 方言的取值查询；
+其余 `@run_*` 家族的取值执行一律归属对应 runtime。声明方式统一为
+`NAME <- @run_xxx 'SQL'`（块式 `--@var` 内，见 §3）；plan.json 中 `vars` 保留声明
+供 runtime 消费，运行期取值函数（get_months 等）属执行器语义，不在编译器承诺内。
 - 不传 `--db` 时 `@run` 变量原样透传（同 lenient 语义）。
 - R1 合规：执行只发生在 `run` 子命令；`build` 路径（emit-sql / emit-plan / deps / graph / lint）永不执行任何 SQL。
 
@@ -321,4 +334,4 @@ vsql run <template.vsql> --db data.db [--date YYYYMMDD] [--render-mode lenient|s
 
 `playground/` 单页：粘贴 `.vsql` → 左侧编辑，右侧 Spark / PostgreSQL / deps / graph / plan / lint 六标签实时切换。纯静态页 + `moon build --target js` 产出的 `playground.js`，无 npm / 无打包。构建与打开方式见 [playground/README.md](playground/README.md)。
 
-> 浏览器无文件系统，`--@sql` 片段无法解析——playground 输入需自包含（用 `--@var` / 内联 SQL）。
+> 浏览器无文件系统，`--@include` 片段无法解析——playground 输入需自包含（用 `--@var` / 内联 SQL）。

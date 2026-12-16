@@ -189,6 +189,18 @@ fn main {
     }
     return
   }
+  // R198 usage 门：首参既不是已知子命令、也不是 `.vsql` 路径或 `-` 开头
+  // 的选项时，判为子命令拼写错误并退出 2——此前这种输入会被静默当成
+  // emit-sql（如 `lnt x.vsql` 反而 rc=0 输出 SQL），CI 里的错别字因此
+  // 拿到假绿。
+  if args.length() > 0 {
+    let a0 = args[0]
+    if !is_known_command(a0) && !a0.has_suffix(".vsql") && !a0.has_prefix("-") {
+      eprintln("unknown subcommand: " + a0)
+      eprintln(usage)
+      die_usage("unknown subcommand: " + a0)
+    }
+  }
   let (template_path, out_path) = locate_template(rest)
   if template_path == None {
     eprintln(usage)
@@ -411,21 +423,28 @@ fn main {
 }
 
 ///|
+/// True for the ten supported subcommands (single source for the R198 usage
+/// gate and `split_command`).
+fn is_known_command(a : String) -> Bool {
+  a == "emit-sql" ||
+  a == "emit-plan" ||
+  a == "deps" ||
+  a == "graph" ||
+  a == "lint" ||
+  a == "dialect" ||
+  a == "dialect-diff" ||
+  a == "preflight" ||
+  a == "doctor" ||
+  a == "run"
+}
+
+///|
 /// Splits argv into (command, rest). A leading `.vsql` path defaults the
 /// command to `emit-sql` (W1 compatibility).
 fn split_command(args : Array[String]) -> (String, Array[String]) {
   if args.length() > 0 {
     let a = args[0]
-    if a == "emit-sql" ||
-      a == "emit-plan" ||
-      a == "deps" ||
-      a == "graph" ||
-      a == "lint" ||
-      a == "dialect" ||
-      a == "dialect-diff" ||
-      a == "preflight" ||
-      a == "doctor" ||
-      a == "run" {
+    if is_known_command(a) {
       let rest : Array[String] = []
       let mut i : Int32 = 1
       while i < args.length() {
@@ -506,11 +525,12 @@ fn normalize_dialect_name(name : String) -> Result[String, String] {
   match name {
     "spark" => Ok("spark")
     "postgres" | "pg" => Ok("pg")
+    "mysql" => Ok("mysql")
     _ =>
       Err(
         "E_DIALECT_UNSUPPORTED: no compiler renderer for '" +
         name +
-        "'; supported: spark, postgres/pg",
+        "'; supported: spark, postgres/pg, mysql",
       )
   }
 }
@@ -531,6 +551,10 @@ fn emit_sql_with_dialect(rendered : String, name : String) -> String {
       )
     "pg" =>
       (@dialect.PostgresDialect() as &@dialect.Dialect).transform_statement(
+        rendered,
+      )
+    "mysql" =>
+      (@dialect.MysqlDialect() as &@dialect.Dialect).transform_statement(
         rendered,
       )
     _ => die_diag("unreachable dialect normalization: " + normalized)
@@ -749,7 +773,7 @@ fn join_path(base : String, rel : String) -> String {
 fn doctor_main() -> Bool {
   println("vsql doctor")
   println("  version: " + CLI_VERSION)
-  println("  dialects: spark, postgres")
+  println("  dialects: spark, postgres, mysql")
   let sample = "--@var {\n  dt <- '2026-11-28' ;\n--}\n" +
     "INSERT OVERWRITE TABLE dwd.orders_daily PARTITION (dt='${dt}')\n" +
     "SELECT id, amount FROM ods.orders WHERE dt = '${dt}';"
