@@ -84,7 +84,9 @@ test "parse_sink_spec: four endpoints, params and enums" {
     Err(e) => abort("parse_sink_spec: \{e.code}")
   }
   // 错误态
-  assert_true(@core.parse_sink_spec("kafka:topic", 1) is Err(_)) // 未知端点
+  // R197: 未知 endpoint（kafka）已改为结构化透传，不再报错；
+  // 仅已知 endpoint 的非法参数组合仍报 E_SINK_MODE/E_SINK_UNKNOWN。
+  assert_true(@core.parse_sink_spec("kafka:topic", 1) is Ok(_)) // 未知端点透传
   assert_true(@core.parse_sink_spec("pg:t mode=fast", 1) is Err(_)) // mode 非枚举
   assert_true(@core.parse_sink_spec("hive:dw.t1 algo=gzip", 1) is Err(_)) // hive 不允许 algo
   assert_true(@core.parse_sink_spec("parquet:/p mode=append", 1) is Err(_)) // parquet 无参数

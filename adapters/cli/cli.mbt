@@ -23,6 +23,22 @@
 const CLI_VERSION = "0.1.3"
 
 ///|
+///| R198: 退出码契约——诊断 error=1、usage=2、IO/环境=3；不再 abort/SIGABRT。
+fn[T] die_diag(msg : String) -> T {
+  eprintln(msg)
+  @env.exit(1)
+}
+
+fn[T] die_usage(msg : String) -> T {
+  eprintln(msg)
+  @env.exit(2)
+}
+
+fn[T] die_io(msg : String) -> T {
+  eprintln(msg)
+  @env.exit(3)
+}
+
 fn main {
   let all = @env.args()
   let mut skip : Int32 = 1
@@ -35,6 +51,16 @@ fn main {
   }
 
   let (cmd, rest) = split_command(args)
+  let usage = "usage: vsql <emit-sql|emit-plan|deps|graph|lint|dialect|dialect-diff|preflight|run> <template.vsql> [-o out] [--dialect spark|postgres]  (default: emit-sql)"
+  // R198: --help / --version 常规支持（exit 0）
+  if args.length() == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
+    println(usage)
+    return
+  }
+  if args.length() == 1 && args[0] == "--version" {
+    println("vsql " + CLI_VERSION)
+    return
+  }
   // R146: doctor — 黑盒自检，无需模板参数（在 locate_template 之前分流）
   if cmd == "doctor" {
     let ok = doctor_main()
@@ -42,19 +68,18 @@ fn main {
       println("  all checks passed")
     } else {
       eprintln("  doctor FAILED")
-      abort("doctor failed")
+      die_diag("doctor failed")
     }
     return
   }
-  let usage = "usage: vsql <emit-sql|emit-plan|deps|graph|lint|dialect|dialect-diff|preflight|run> <template.vsql> [-o out] [--dialect spark|postgres]  (default: emit-sql)"
   let (template_path, out_path) = locate_template(rest)
   if template_path == None {
     eprintln(usage)
-    abort(usage)
+    die_usage(usage)
   }
   let template_path = match template_path {
     Some(p) => p
-    None => abort("unreachable")
+    None => die_usage("unreachable")
   }
 
   let template_text = read_or_die(template_path)
@@ -113,7 +138,7 @@ fn main {
             "] " +
             e.message,
           )
-          abort("render error: [" + e.code + "] " + e.message)
+          die_diag("render error: [" + e.code + "] " + e.message)
         }
         Ok(s) => s
       }
@@ -137,7 +162,7 @@ fn main {
         Ok(_) => ()
         Err(message) => {
           eprintln(message)
-          abort(message)
+          die_diag(message)
         }
       }
       let report = @dialect.render_diff_report(template_text)
@@ -152,7 +177,7 @@ fn main {
         Ok(_) => ()
         Err(message) => {
           eprintln(message)
-          abort(message)
+          die_diag(message)
         }
       }
       // W3: reports scan errors structurally (no abort on scan), so it runs
@@ -163,7 +188,7 @@ fn main {
         None => println(@analyze.render_preflight_text(report))
       }
       if !report.ok() {
-        abort("preflight: " + report.errors.to_string() + " error(s) found")
+        die_diag("preflight: " + report.errors.to_string() + " error(s) found")
       }
     }
     "emit-plan" => {
@@ -204,12 +229,12 @@ fn main {
         None => println(@analyze.render_lint_text(report))
       }
       if !report.ok() {
-        abort("lint: " + report.errors.to_string() + " error(s) found")
+        die_diag("lint: " + report.errors.to_string() + " error(s) found")
       }
     }
     _ => {
       eprintln(usage)
-      abort(usage)
+      die_usage(usage)
     }
   }
 }
@@ -252,7 +277,7 @@ fn dialect_flag(rest : Array[String]) -> String {
   while i < rest.length() {
     if rest[i] == "--dialect" {
       if i + 1 >= rest.length() {
-        abort("--dialect requires a value: spark|postgres")
+        die_usage("--dialect requires a value: spark|postgres")
       }
       return rest[i + 1]
     }
@@ -325,7 +350,7 @@ fn emit_sql_with_dialect(rendered : String, name : String) -> String {
     Ok(n) => n
     Err(message) => {
       eprintln("error: " + message)
-      abort(message)
+      die_diag(message)
     }
   }
   match normalized {
@@ -337,7 +362,7 @@ fn emit_sql_with_dialect(rendered : String, name : String) -> String {
       (@dialect.PostgresDialect() as &@dialect.Dialect).transform_statement(
         rendered,
       )
-    _ => abort("unreachable dialect normalization: " + normalized)
+    _ => die_diag("unreachable dialect normalization: " + normalized)
   }
 }
 
@@ -377,7 +402,7 @@ fn read_or_die(path : String) -> String {
   @xfs.read_file_to_string(path) catch {
     _ => {
       eprintln("error: cannot read template: " + path)
-      abort("cannot read template: " + path)
+      die_io("cannot read template: " + path)
     }
   }
 }
@@ -394,7 +419,7 @@ fn scan_or_die(text : String) -> @core.Document {
         "] " +
         e.message,
       )
-      abort("scan error: [" + e.code + "] " + e.message)
+      die_diag("scan error: [" + e.code + "] " + e.message)
     }
     Ok(d) => d
   }
@@ -412,7 +437,7 @@ fn resolve_fragments(
     let content = @xfs.read_file_to_string(full) catch {
       _ => {
         eprintln("error: fragment not found: " + full)
-        abort("fragment not found: " + full)
+        die_diag("fragment not found: " + full)
       }
     }
     frags.push((inc.path, content))
@@ -461,7 +486,7 @@ fn render_or_die(
         "] " +
         e.message,
       )
-      abort("render error: [" + e.code + "] " + e.message)
+      die_diag("render error: [" + e.code + "] " + e.message)
     }
     Ok(s) => s
   }
@@ -483,7 +508,7 @@ fn write_or_die(path : String, text : String) -> Unit {
   @xfs.write_string_to_file(path, text) catch {
     _ => {
       eprintln("error: cannot write " + path)
-      abort("cannot write " + path)
+      die_io("cannot write " + path)
     }
   }
 }

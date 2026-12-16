@@ -1,0 +1,6 @@
+--@after nql_flow.vsql#1
+--@after nql_me.vsql
+--@var {
+  dt <- 20261216 ;
+--}
+SELECT id FROM ods.orders WHERE dt = ${dt};

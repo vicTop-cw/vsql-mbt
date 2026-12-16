@@ -38,22 +38,34 @@ README_JS = """# vsql CLI — experimental JS package
 
 README_LINUX = """# vsql CLI (Linux, musl + js) — p3 部署包
 
-两个产物二选一（均与 moon 工具链无关）：
-1. cli.exe — musl 动态链接二进制（Alpine 原生可跑；其他发行版需已装 musl libc）
-2. cli.js  — node 直跑（node >= 18，任何 Linux 通用）
+按宿主环境二选一（均与 moon 工具链无关）：
 
-## 自检
+## CentOS 7 / 无 musl / 无 Node（主路径）
+    chmod +x cli.exe vsql.sh
+    sh vsql.sh doctor       # 经随包 musl loader 运行，不要求宿主机安装 musl
+
+## Alpine / 已有 musl
     chmod +x cli.exe
-    ./cli.exe doctor        # musl 系统
-    node cli.js doctor      # 通用（需 node）
+    ./cli.exe doctor
+
+## 有 Node（>= 18）
+    node cli.js doctor
 
 ## 编译注解 SQL 到方言
-    ./cli.exe emit-sql examples/demo.vsql --dialect postgres
+    sh vsql.sh emit-sql examples/demo.vsql --dialect postgres
     node cli.js emit-sql examples/demo.vsql --dialect postgres -o out.sql
-    node cli.js emit-plan examples/demo.vsql
 
 ## 子命令
     emit-sql | emit-plan | deps | graph | lint | dialect | dialect-diff | preflight | doctor
+
+## p3 生产集成示例
+
+编译目录下全部 .vsql 并落盘方言 SQL（crontab 定时巡检）：
+    # crontab -e
+    0 2 * * * cd /opt/vsql && for f in workflows/*.vsql; do sh vsql.sh emit-sql "$f" --dialect spark -o "out/$(basename $f .vsql).sql" || logger -t vsql "emit failed: $f"; done
+
+注意：本包是编译前端，产物 SQL 交给既有任务通道（如 PG broker / Spark 提交）执行；
+本包自身不连接数据库。版本/构建信息见 manifest.json。
 """
 
 DEMO = (
@@ -107,17 +119,59 @@ def main():
 
     # linux zip：提供 musl 二进制时产出
     if os.path.exists(args.musl_bin):
+        import hashlib
+        import subprocess
+
         linux_zip = os.path.join(OUT, f"vsql-cli-{ver}-linux.zip")
+        loader = os.path.join(OUT, "ld-musl-x86_64.so.1")
+        vsql_sh = (
+            "#!/bin/sh\n"
+            'DIR="$(cd "$(dirname "$0")" && pwd)"\n'
+            'exec "$DIR/ld-musl-x86_64.so.1" --library-path "$DIR" "$DIR/cli.exe" "$@"\n'
+        )
+        files = {"cli.exe": None, "cli.js": None, "README-DEPLOY.md": None,
+                 "examples/demo.vsql": None}
+        manifest = {
+            "version": ver,
+            "target": "linux-x86_64",
+            "commit": subprocess.run(
+                ["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+                cwd=str(ROOT)).stdout.strip() if _git_ok() else "",
+            "musl_loader_included": os.path.exists(loader),
+        }
         with zipfile.ZipFile(linux_zip, "w", zipfile.ZIP_DEFLATED) as z:
-            z.write(args.musl_bin, "cli.exe")
-            z.write(find_cli_js(), "cli.js")
-            z.writestr("package.json", json.dumps({"type": "module"}))
-            z.writestr("README-DEPLOY.md", README_LINUX)
-            z.writestr("examples/demo.vsql", DEMO)
+            def _add(name, data_bytes=None):
+                if data_bytes is None:
+                    return
+                z.writestr(name, data_bytes)
+                manifest["sha256"][name] = hashlib.sha256(data_bytes).hexdigest()
+
+            manifest["sha256"] = {}
+            with open(args.musl_bin, "rb") as f:
+                bin_bytes = f.read()
+            _add("cli.exe", bin_bytes)
+            _add("cli.js", open(find_cli_js(), "rb").read())
+            _add("package.json", json.dumps({"type": "module"}).encode())
+            _add("README-DEPLOY.md", README_LINUX.encode())
+            _add("examples/demo.vsql", DEMO.encode())
+            _add("vsql.sh", vsql_sh.encode())
+            if os.path.exists(loader):
+                with open(loader, "rb") as f:
+                    _add("ld-musl-x86_64.so.1", f.read())
+            z.writestr("manifest.json", json.dumps(manifest, indent=2))
         print(f"packed: {linux_zip} ({os.path.getsize(linux_zip)} bytes)")
     else:
         print("linux zip skipped (no musl binary; pass --musl-bin)")
     return None
+
+
+def _git_ok():
+    try:
+        subprocess.run(["git", "rev-parse", "--git-dir"], capture_output=True,
+                       check=True, cwd=str(ROOT))
+        return True
+    except Exception:
+        return False
 
 
 if __name__ == "__main__":

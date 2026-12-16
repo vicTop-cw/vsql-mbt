@@ -18,6 +18,9 @@ pub struct SinkParsed {
   mode : String
   algo : String
   name : String
+  /// R197: Clip 扩展参数（task/batch/sheet/note/max_rows 等）结构化透传，
+  /// 不再作为 E_SINK_UNKNOWN 拒绝——编译器保留执行元数据，由执行器消费。
+  extras : Map[String, String]
 }
 
 ///|
@@ -40,18 +43,9 @@ pub fn parse_sink_spec(
     Some(p) => {
       let endpoint = spec[0:p].trim().to_lower().to_owned()
       let rest = spec[p + 1:].trim().to_owned()
-      if !(endpoint == "hive" ||
-        endpoint == "pg" ||
-        endpoint == "mail" ||
-        endpoint == "parquet") {
-        return Err(
-          VsqlError(
-            "E_SINK_UNKNOWN",
-            line,
-            "--@sink endpoint must be hive|pg|mail|parquet: " + endpoint,
-          ),
-        )
-      }
+      // R197: endpoint 白名单放宽为结构化透传——hive|pg|mail|parquet 之外
+      // 的扩展 endpoint（xlsx/task 等）由执行器消费，编译器只保留元数据。
+      // 仅拒绝空 endpoint（缺 `endpoint:target` 形态在下方处理）。
       if rest.is_empty() {
         return Err(
           VsqlError(
@@ -74,6 +68,7 @@ pub fn parse_sink_spec(
       let mut mode = ""
       let mut algo = ""
       let mut name = ""
+      let extras : Map[String, String] = Map([])
       for tok in params.split(" ") {
         let t = tok.trim().to_owned()
         if t.is_empty() {
@@ -81,13 +76,9 @@ pub fn parse_sink_spec(
         }
         match t.find("=") {
           None =>
-            return Err(
-              VsqlError(
-                "E_SINK_UNKNOWN",
-                line,
-                "--@sink expects `key=value` parameters: " + t,
-              ),
-            )
+            // R197: 裸 token（如 daily）作为标志位透传（extras 空值），
+            // 由执行器消费，编译器不再拒绝。
+            extras[t] = ""
           Some(p) => {
             let key = t[0:p].trim().to_owned()
             let value = t[p + 1:].trim().to_owned()
@@ -123,13 +114,7 @@ pub fn parse_sink_spec(
               }
               name = value
             } else {
-              return Err(
-                VsqlError(
-                  "E_SINK_UNKNOWN",
-                  line,
-                  "--@sink unknown parameter for " + endpoint + ": " + key,
-                ),
-              )
+              extras[key] = value
             }
           }
         }
@@ -168,7 +153,7 @@ pub fn parse_sink_spec(
           ),
         )
       }
-      Ok({ endpoint, target, mode, algo, name, })
+      Ok({ endpoint, target, mode, algo, name, extras, })
     }
   }
 }

@@ -731,6 +731,9 @@ fn has_non_var_segment(segs : Array[Segment]) -> Bool {
           return true
         }
       }
+      // 文件级 --@after 依赖声明允许置于 var 前(p3 真实模板暴露:
+      // nql_final 等节点在文件头声明跨文件依赖后再写 var 块)。
+      After(_, _, _) => ()
       _ => return true
     }
   }

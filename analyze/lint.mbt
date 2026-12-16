@@ -328,7 +328,16 @@ fn missing_annotation_findings(
   let v6 = doc.transforms.length() == 0
   let v7 = doc.sinks.length() == 0
   let v8 = doc.dialects.length() == 0
-  let none = v0 && v1 && v2 && v3 && v4 && v5 && v6 && v7 && v8
+  // R199: `--@sql` 命名段也是注解——只有命名段(prepoan_v5_init 等)的文件
+  // 不应报 W_MISSING_ANNOTATION（p3 真机误报）。
+  let mut has_sql_seg = false
+  for seg in doc.segments {
+    match seg {
+      Sql(_, _, _) => has_sql_seg = true
+      _ => ()
+    }
+  }
+  let none = v0 && v1 && v2 && v3 && v4 && v5 && v6 && v7 && v8 && !has_sql_seg
   if !none {
     return out
   }
@@ -351,7 +360,7 @@ fn missing_annotation_findings(
   if has_sql {
     out.push(
       LintFinding(
-        "W_MISSING_ANNOTATION", "warning", 1, "no vsql annotations (--@var/--@check/--@sql/--@save/--@loop) found; the document is treated as plain SQL",
+        "W_MISSING_ANNOTATION", "warning", 1, "no vsql annotations (--@var/--@check/--@sql/--@save/--@loop/--@after/--@sink/--@transform) found; the document is treated as plain SQL",
       ),
     )
   }
