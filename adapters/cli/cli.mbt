@@ -23,22 +23,27 @@
 const CLI_VERSION = "0.1.3"
 
 ///|
-///| R198: 退出码契约——诊断 error=1、usage=2、IO/环境=3；不再 abort/SIGABRT。
+
+///|
+/// R198: 退出码契约——诊断 error=1、usage=2、IO/环境=3；不再 abort/SIGABRT。
 fn[T] die_diag(msg : String) -> T {
   eprintln(msg)
   @env.exit(1)
 }
 
+///|
 fn[T] die_usage(msg : String) -> T {
   eprintln(msg)
   @env.exit(2)
 }
 
+///|
 fn[T] die_io(msg : String) -> T {
   eprintln(msg)
   @env.exit(3)
 }
 
+///|
 fn main {
   let all = @env.args()
   let mut skip : Int32 = 1
@@ -53,7 +58,8 @@ fn main {
   let (cmd, rest) = split_command(args)
   let usage = "usage: vsql <emit-sql|emit-plan|deps|graph|lint|dialect|dialect-diff|preflight|run> <template.vsql> [-o out] [--dialect spark|postgres]  (default: emit-sql)"
   // R198: --help / --version 常规支持（exit 0）
-  if args.length() == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
+  if args.length() == 1 &&
+    (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
     println(usage)
     return
   }
