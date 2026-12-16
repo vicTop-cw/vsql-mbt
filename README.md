@@ -5,7 +5,7 @@
 - **编译前端，不连接数据库服务**：编译期只处理 SQL 文本、plan 和诊断；执行与编排属于独立 runtime，不属于本次基础验收承诺。**唯一内置执行例外是 native 构建中的 SQLite `@run` 求值；JS/WASM 构建会明确提示需要 native build，不存在已交付的 js sql.js 执行路径。**
 - **core 零第三方依赖**：本轮承诺并验证 `js` 与 `native` 两条测试轴；浏览器 playground 与 MCP 为附加能力，不作为本次验收的必要条件。
 - **透传原则**：未识别语句原样输出并打 `pass_through` 标记——宁可少解析，不可阻断真实工作流。
-- **示例全部脱敏**；许可证 Apache-2.0；[mooncakes](https://mooncakes.io/packages/vicTop-cw/vsql-mbt) 当前已发布 `v0.1.1`。本分支的 `0.1.2` 修复尚未发布；仓库 GitHub：`vicTop-cw/vsql-mbt`。
+- **示例全部脱敏**；许可证 Apache-2.0；[mooncakes](https://mooncakes.io/packages/vicTop-cw/vsql-mbt) 当前已发布 `v0.1.2`（验收整改 R147：CLI 方言路由/doctor 纯内存自检/CI 口径收敛）。仓库 GitHub：`vicTop-cw/vsql-mbt`。
 
 ## 命名：vsql 的 v = virtual（虚拟）
 
