@@ -606,6 +606,15 @@ fn doctor_main() -> Bool {
     ok = false
   }
 
+  let sample2 = "--@sql s1\nSELECT 1;\n--@save out/agg.csv\n"
+  match @core.scan(sample2) {
+    Ok(_) => println("  [OK] annotations scan (@sql/@save)")
+    Err(e) => {
+      println("  [FAIL] annotations scan sample2: " + e.code)
+      ok = false
+    }
+  }
+
   let bad = "--@loop i in 1..3\nSELECT 1;\n"
   match @core.scan(bad) {
     Ok(bad_doc) => {

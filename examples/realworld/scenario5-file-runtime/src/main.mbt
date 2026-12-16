@@ -2,8 +2,14 @@
 // R175: file → SQL loader (CREATE TABLE + INSERT from xlsx sheets).
 // R176: plan.json consumer — extract statements[].text and merge with loader SQL.
 
-///| 数据文件 → 全部 sheet 的装载 SQL
+///| 数据文件 → 全部 sheet 的装载 SQL（xlsx 走 mbtexcel；csv 走内置解析器）
 fn load_data_tables(data_path : String) -> String {
+  if data_path.has_suffix(".csv") {
+    let text = @fs.read_file_to_string(data_path) catch {
+      _ => return ""
+    }
+    return csv_to_sql(text, "data")
+  }
   let bytes = @fs.read_file_to_bytes(data_path) catch {
     _ => return ""
   }
@@ -29,6 +35,14 @@ fn plan_statements(plan_path : String) -> Array[String] {
   let obj = match json.as_object() {
     Some(o) => o
     None => return out
+  }
+  match obj.get("version") {
+    Some(v) => {
+      if !Json::equal(v, Json::number(1.0)) {
+        println("  [WARN] plan schema version mismatch (expected 1); continuing with best effort")
+      }
+    }
+    None => println("  [WARN] plan.json missing version field; continuing with best effort")
   }
   let items = match obj.get("statements") {
     Some(items) => items
