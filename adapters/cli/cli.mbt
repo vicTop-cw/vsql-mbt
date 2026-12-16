@@ -133,8 +133,8 @@ fn main {
     }
     "dialect-diff" => {
       // R161: 校验 --dialect（未知方言显式报错，不静默忽略）
-      let normalized = match normalize_dialect_name(dialect_flag(rest)) {
-        Ok(n) => n
+      match normalize_dialect_name(dialect_flag(rest)) {
+        Ok(_) => ()
         Err(message) => {
           eprintln(message)
           abort(message)
@@ -148,8 +148,8 @@ fn main {
     }
     "preflight" => {
       // R160: 校验 --dialect 与 emit-sql 对齐（未知方言必须报错，不得静默通过）
-      let normalized = match normalize_dialect_name(dialect_flag(rest)) {
-        Ok(n) => n
+      match normalize_dialect_name(dialect_flag(rest)) {
+        Ok(_) => ()
         Err(message) => {
           eprintln(message)
           abort(message)
