@@ -157,13 +157,28 @@ def compile_vsql(vsql_src: str, workdir: str, dialect: str = "postgres") -> tupl
     with io.open(vsql_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(vsql_src)
     # CLI 产物路径(vsql-mbt 主项目 js 构建产物; 环境变量可覆盖)
+    # R172 自治契约: 子项目不依赖父仓目录结构。探测顺序:
+    #   1) VSQL_CLI_JS 环境变量
+    #   2) 黑盒分发约定路径(解压 vsql-cli-*-js.zip 即得): ./vsql-cli/cli.js 或 ./cli.js
+    #   3) 开发回退: 父仓构建产物(仅在本仓开发者环境可用)
     cli_js = os.environ.get("VSQL_CLI_JS", "")
     if not cli_js:
-        # 默认: 仓库根 _build/js/debug/build/adapters/cli/cli.js
+        for cand in (
+            os.path.join(os.getcwd(), "vsql-cli", "cli.js"),
+            os.path.join(os.getcwd(), "cli.js"),
+        ):
+            if os.path.exists(cand):
+                cli_js = cand
+                break
+    if not cli_js:
         repo_root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
         cli_js = os.path.join(repo_root, "_build", "js", "debug", "build", "adapters", "cli", "cli.js")
     if not os.path.exists(cli_js):
-        return "failed", f"vsql CLI not found: {cli_js} (set VSQL_CLI_JS)", "cli_missing", None, None
+        return "failed", (
+            "vsql CLI not found (cli_missing). Two ways to obtain it: "
+            "(a) set VSQL_CLI_JS to a cli.js built from vicTop-cw/vsql-mbt; "
+            "(b) unpack the vsql-cli-*-js.zip black-box package next to this project"
+        ), "cli_missing", None, None
     try:
         r = _run_isolated(["node", cli_js, "emit-sql", "--dialect", dialect, vsql_path], cwd=workdir, timeout=60)
     except subprocess.TimeoutExpired:
