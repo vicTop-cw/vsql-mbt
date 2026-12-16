@@ -132,6 +132,14 @@ fn main {
       }
     }
     "dialect-diff" => {
+      // R161: 校验 --dialect（未知方言显式报错，不静默忽略）
+      let normalized = match normalize_dialect_name(dialect_flag(rest)) {
+        Ok(n) => n
+        Err(message) => {
+          eprintln(message)
+          abort(message)
+        }
+      }
       let report = @dialect.render_diff_report(template_text)
       match out_path {
         Some(p) => write_or_die(p, report)
@@ -139,6 +147,14 @@ fn main {
       }
     }
     "preflight" => {
+      // R160: 校验 --dialect 与 emit-sql 对齐（未知方言必须报错，不得静默通过）
+      let normalized = match normalize_dialect_name(dialect_flag(rest)) {
+        Ok(n) => n
+        Err(message) => {
+          eprintln(message)
+          abort(message)
+        }
+      }
       // W3: reports scan errors structurally (no abort on scan), so it runs
       // on the raw text; the gate is exit 1 on error-level findings only.
       let report = @analyze.preflight(template_text)
