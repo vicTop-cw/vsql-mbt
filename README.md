@@ -5,7 +5,7 @@
 - **编译前端，不连接数据库服务**：编译期只处理 SQL 文本、plan 和诊断；执行与编排属于独立 runtime，不属于本次基础验收承诺。**唯一内置执行例外是 native 构建中的 SQLite `@run` 求值；JS/WASM 构建会明确提示需要 native build，不存在已交付的 js sql.js 执行路径。**
 - **core 零第三方依赖**：本轮承诺并验证 `js` 与 `native` 两条测试轴；浏览器 playground 与 MCP 为附加能力，不作为本次验收的必要条件。
 - **透传原则**：未识别语句原样输出并打 `pass_through` 标记——宁可少解析，不可阻断真实工作流。
-- **示例全部脱敏**；许可证 Apache-2.0；[mooncakes](https://mooncakes.io/packages/vicTop-cw/vsql-mbt) 当前已发布 `v0.1.2`（验收整改 R147：CLI 方言路由/doctor 纯内存自检/CI 口径收敛）。仓库 GitHub：`vicTop-cw/vsql-mbt`。
+- **示例全部脱敏**；许可证 Apache-2.0；[mooncakes](https://mooncakes.io/packages/vicTop-cw/vsql-mbt) 当前已发布 `v0.1.3`（CLI 方言校验加固：`preflight`/`dialect-diff` 未知方言显式拒绝；doctor 样例扩充）。仓库 GitHub：`vicTop-cw/vsql-mbt`。
 
 ## 命名：vsql 的 v = virtual（虚拟）
 
@@ -133,6 +133,8 @@ graph TD
 | scenario5-file-runtime | MoonBit 子项目 | xlsx/csv 数据文件 → SQL 可查（消费 plan.json） |
 
 编译器获取途径（子项目内二选一）：`VSQL_CLI_JS` 环境变量指向 cli.js，或解压 `vsql-cli-*-js.zip` 黑盒包到子项目目录。
+
+**cli.js 运行时兼容承诺**：随包分发之 cli.js 承诺在 Node.js 18 LTS 及以上运行（当前实测 Node 25 通过）；不依赖任何 npm 依赖，Node 25+ 出现 breaking change 时按主版本评估修复。
 
 ## 状态与验收边界（2026-12-14）
 
