@@ -98,8 +98,8 @@ fn sheet_to_sql(
       match raw {
         Some(v) => {
           // R226: 日期列的纯数字序列值 → SQLite date 表达式（epoch 1899-12-30）
-          if c2 <= date_cols.length() && date_cols[c2 - 1]
-            && is_numeric_in_range(v, 1, 300000) {
+          let is_date_serial = c2 <= date_cols.length() && date_cols[c2 - 1] && is_numeric_in_range(v, 1, 300000)
+          if is_date_serial {
             sb.write_string("date('1899-12-30', '+" + v + " days')")
           } else {
             sb.write_string("'")
@@ -133,7 +133,8 @@ fn is_numeric_in_range(s : String, lo : Int, hi : Int) -> Bool {
       val = val * 10 + (c - 48)
       has_digit = true
     } else if c == 46 {
-      // 小数部分（时间）不影响整数部分判定
+      // 小数部分（时间）不参与整数累积，整数部分已足够判定
+      break
     } else {
       return false
     }

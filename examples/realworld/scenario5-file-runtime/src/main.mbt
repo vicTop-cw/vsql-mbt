@@ -12,23 +12,16 @@ fn load_data_tables(data_path : String, table : String) -> String {
     return csv_to_sql(text, table)
   }
   let bytes = @fs.read_file_to_bytes(data_path) catch {
-    e => {
-      println("  [DBG] read fail")
-      return ""
-    }
+    _ => return ""
   }
   let opts = @xlsx.Options::with_values(
     raw_cell_value=false,
     short_date_pattern="yyyy-MM-dd",
   )
   let wb = @mbtexcel.read(bytes[0:bytes.length()], options=opts) catch {
-    e => {
-      println("  [DBG] xlsx parse fail")
-      return ""
-    }
+    _ => return ""
   }
   let names = wb.get_sheet_list()
-  println("  [DBG] bytes=\{bytes.length()} sheets=\{names}")
   let sb = StringBuilder()
   for name in names {
     // R209: 多 sheet 时表名 = <文件名>_<sheet>，避免跨文件同名冲突
@@ -139,6 +132,18 @@ fn main {
   if data_paths.length() == 0 {
     println("usage: vsql-file-runtime <plan.json> <data1.xlsx> [data2.csv ...] [-o out.sql]")
     return
+  }
+  // R227: 多文件同名表冲突检测（两个文件 basename 相同 → 装载表名冲突）
+  let seen : Array[String] = []
+  for dp in data_paths {
+    let t = basename_no_ext(dp)
+    for s in seen {
+      if s == t {
+        println("  [ERROR] table name conflict: '" + t + "' (multiple data files with the same basename); rename the files")
+        return
+      }
+    }
+    seen.push(t)
   }
   println("vsql-file-runtime")
   println("  plan: " + plan_path)

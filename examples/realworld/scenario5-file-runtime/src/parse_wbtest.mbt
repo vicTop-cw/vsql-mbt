@@ -50,3 +50,18 @@ test "csv_to_sql escape and null" {
 test "csv_to_sql empty input" {
   assert_eq(csv_to_sql("", "t"), "")
 }
+
+///| R229: csv_to_sql 多行/多列组合（属性化样例）
+test "csv_to_sql multi row multi col" {
+  let sql = csv_to_sql("a,b,c\n1,2,3\nx,y,z\n", "t")
+  assert_true(sql.contains("INSERT INTO t VALUES ('1', '2', '3');"))
+  assert_true(sql.contains("INSERT INTO t VALUES ('x', 'y', 'z');"))
+  assert_true(sql.split(";").length() >= 3)
+}
+
+///| R229: parse_dimension 大维度（AA 列）
+test "parse_dimension wide" {
+  let (rows, cols) = parse_dimension("A1:AB100")
+  assert_eq(rows, 100)
+  assert_eq(cols, 28)
+}
