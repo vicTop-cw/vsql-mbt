@@ -1,0 +1,6 @@
+--@var {
+  DT <- upper(trim('  20261216  ')) ;
+  MONS <- substr(DT, 0, 6) ;
+  FULL <- concat('dt=', DT, ' mon=', MONS) ;
+--}
+SELECT id FROM t WHERE dt = '${FULL}';

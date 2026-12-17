@@ -36,6 +36,12 @@ vsql emit-sql <template.vsql> [-o out.sql] [--dialect spark|postgres]
 - `--@save` 声明的落盘路径会被写入（与 `-o` 并存）。
 - 未识别语句原样透传（`pass_through`）。
 - 两阶段渲染（可选）：`--date YYYYMMDD` 注入基准日期（日期表达式如 `${run_date-1}`、`{run_month-1&1}` 在编译期算掉）；`--render-mode lenient|strict` 选渲染严格度（默认 lenient——未绑定占位符原样透传留给执行层；strict 模拟执行层,未绑定即报错）。不传 `--date` 时日期表达式原样下沉。
+- `--@var` 字符串函数（块式 `NAME <- func(args)`，bind 期求值）：参数为单引号字面量、已绑定变量或嵌套函数调用（引号内逗号/括号不参与切参）。已知函数：
+  - 大小写/修剪：`upper` `lower` `trim` `ltrim` `rtrim` `length`
+  - 替换/切分：`replace`（全量替换）`split`（结果按 `,` 拼接）
+  - 格式化/拼接：`concat` `format`/`sprintf`（`{0}/{1}` 位号）`join` `pad`/`pad_left` `pad_right` `repeat` `substr`
+  - 提取/判断（返回 `true`/`false` 或数值字符串）：`contains` `startswith` `endswith` `indexof`（未命中 `-1`）`count`
+  - 求值失败（未知函数名 / 参数数量不符 / 括号不配对）时按 lenient 语义**原样透传**，不阻断编译。金样：`tests/golden/project/365_strfunc.{vsql,sql}`。
 
 输入 `examples/daily_etl.vsql`（节选）：
 

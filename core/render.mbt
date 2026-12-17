@@ -186,15 +186,26 @@ pub fn substitute_vars(
             Some(j) => {
               let name = after[0:j].to_owned()
               if find_var(vars, name) is Some(def) {
+                // R237: kind=expr 变量（字符串函数调用）bind 期求值——
+                // 不再用 contains("(") 判定（嵌套调用 upper(trim(...)) 会漏），
+                // 直接尝试求值，失败回退透传（lenient）。
+                let rendered_val = if def.kind == "expr" {
+                  match eval_str_func_expr(def.value, vars) {
+                    Ok(v) => v
+                    Err(_) => def.value.to_string() // 求值失败回退透传
+                  }
+                } else {
+                  def.value.to_string()
+                }
                 // 引用绑定(run_date <- run_date): 输出基准日——对齐 vools
                 // formatEx 用 ctx 值计算 {run_date}; base 缺省时保留字面透传。
-                if def.value == name && looks_like_date_expr(name) {
+                if rendered_val == name && looks_like_date_expr(name) {
                   match base {
                     Some(b) => sb.write_string(b)
                     None => sb.write_stringview(def.value)
                   }
                 } else {
-                  sb.write_stringview(def.value)
+                  sb.write_string(rendered_val)
                 }
               } else if looks_like_date_expr(name) {
                 // 日期表达式先于 is_ident(run_date-1 非标识符)。

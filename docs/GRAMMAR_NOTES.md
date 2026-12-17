@@ -16,7 +16,7 @@
 | `@include` 片段内联 | `--@include <path>`：仅负责片段内联（render 期 `resolve_fragment`），不兼任段名——**新增工程级构件**（R3 口径），与 `@sql` 段命名解耦 | 本仓裁定 |
 | 嵌套花括号 `{{a${X}}}` | 实测锚定（core_test 护栏格）：双括号保留 + 内部 `${X}` 照常替换 → `{{a2026-11-28}}`，与对端期望一致，无漂移；与 `{{dt}}` → `{dt}`（纯标识符折叠）并存 | 本仓裁定 |
 | `@save` 形态 | 两形态：`--@save dir:'目录'`（自动命名 `<段名>_<循环名=值>.sql`）/ `--@save '/path/f_${VAR}.sql'`（完整路径、以 `.sql` 结尾）；**循环体内路径必须含循环变量，否则编译期报错**（防互相覆盖） | §6.2 |
-| expr 求值时机 | `<-` 表达式 **bind 期**求值：命名空间 `run_date`、`get_months/get_days/get_weeks`、`vDF/vPg` + 此前已定义变量；`list/tuple/set` → `,` 拼接、`None` → 空串、其余 `str()`。`<~` 文件变量**延迟到段渲染**（文件里能拿到循环当前值）。`@run`（含 `<~` 文件形态）、`@run_pg` **bind 期执行**；**现网无 `@run_file` 注解名**（该名称为本仓早期自造，已废弃，v2 归并为 `@run` 的 `<~` 形态） | §3.1/3.2、§8 |
+| expr 求值时机 | `<-` 表达式 **bind 期**求值：命名空间 `run_date`、`get_months/get_days/get_weeks`、`vDF/vPg` + 此前已定义变量；`list/tuple/set` → `,` 拼接、`None` → 空串、其余 `str()`。`<~` 文件变量**延迟到段渲染**（文件里能拿到循环当前值）。`@run`（含 `<~` 文件形态）、`@run_pg` **bind 期执行**；**现网无 `@run_file` 注解名**（该名称为本仓早期自造，已废弃，v2 归并为 `@run` 的 `<~` 形态）。**v2 增补（R233-R237）**：字符串函数族 `upper/lower/trim/ltrim/rtrim/length/replace/split/concat/format/join/pad/pad_left/pad_right/repeat/substr/contains/startswith/endswith/indexof/count` 以 `NAME <- func(args)` 形态挂入 bind 期求值，支持嵌套调用（`upper(trim(' x '))`）与变量引用实参；引号内逗号/括号不参与切参；求值失败（未知函数等）按 lenient 回退原样透传（回归锁：`core/strfunc_wbtest.mbt` + 金样 365） | §3.1/3.2、§8 + 本仓裁定 |
 | 头部未知参数 | 现网未明说；本仓裁定：**已知注解头部出现未知参数 → `E_LOOP_PARAM`**（防漂移）；未知注解（`--@x`）仍透传不报错 | 本仓裁定 |
 
 ## B. 兼容性修正（v0.5 三处，其中 B1 需用户确认）

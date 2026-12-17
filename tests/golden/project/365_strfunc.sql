@@ -1,0 +1,2 @@
+SELECT id FROM t WHERE dt = 'dt=20261216 mon=202612';
+
