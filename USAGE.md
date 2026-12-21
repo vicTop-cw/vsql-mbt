@@ -17,7 +17,9 @@ native 后端可同样构建：`moon build --target native`（产物为可执行
 | `-o <path>` | 输出文件；缺省打印到 stdout（自动创建父目录） |
 | `--dialect spark\|postgres`（兼容 `pg` 别名） | 目标编译器方言，缺省 `spark`；`emit-sql` 与 `dialect` 均使用，其他名称非 0 退出 |
 
-**退出码**（R198 契约，不再 abort/SIGABRT）：`0` = 成功；`1` = 诊断 error（扫描 / 渲染 / lint / preflight 的 error 级发现）；`2` = 用法错误（缺模板、未知子命令、`--dialect` 缺值等）；`3` = IO / 环境错误（读模板失败等）。`lint` 与 `preflight` 在存在 error 级发现时退出 1（诊断先打印到 stdout，便于 CI 抓取）。
+**退出码**（R198 契约，不再 abort/SIGABRT）：`0` = 成功；`1` = 诊断 error（扫描 / 渲染 / lint / preflight 的 error 级发现）；`2` = 用法错误（缺模板、未知子命令、未知 flag、flag 缺值、非法取值如 `--render-mode strcit` / `--date 20261301` 等）；`3` = IO / 环境错误（读模板失败等）。`lint` 与 `preflight` 在存在 error 级发现时退出 1（诊断先打印到 stdout，便于 CI 抓取）。
+
+**flag 白名单**（R247）：已知选项之外的一切 `-` 开头参数都按用法错误退出 2，不再静默忽略；拼错 flag 不会拿到「成功但未渲染」的假绿输出。
 
 **管线**：所有子命令共享 读模板 → `core.scan` → 解析 `--@include` 片段（相对模板目录）→ `core.render`（变量替换 / 片段内联）。`--expand-loops` 才会编译期静态展开 loop；`emit-sql` 额外套用方言 transform；`emit-plan` / `deps` / `lint` 跑在渲染后的文本上。直接传 `.vsql` 路径（不写子命令名）默认走 `emit-sql`（W1 兼容）。
 
@@ -32,16 +34,28 @@ vsql emit-sql <template.vsql> [-o out.sql] [--dialect spark|postgres]
 ```
 
 - 渲染注解（`${var}` 替换、`--@include` 片段内联），再套用 `--dialect` 指定的编译器方言（默认 `spark`，`postgres`/`pg` 为 PostgreSQL）。`--@sql <段名>` 只命名段，不负责文件内联。
-- **loop 展开边界**：默认 `emit-sql` 不展开 `--@loop`（循环体保留原样注解透传，供执行层/调度消费）；需要编译期静态展开（字面范围 ≤100）时显式加 `--expand-loops`。这与 executor/dag 层的 `expand_loops()` 契约一致——文档即实现。
+- **PostgreSQL `INSERT OVERWRITE` 改写**：`--dialect postgres|pg` 会把每条（多语句逐条）`INSERT OVERWRITE TABLE <t> [PARTITION (col = val)]` 改写成 `DELETE FROM <t> [WHERE col = val];` + `INSERT INTO <t> ...`。PARTITION 子句从原文原样保留大小写与引号——`PARTITION (region='EU-West')` 得到 `WHERE region='EU-West'`（不会被小写化），引号内的 `)` 不会截断子句。逐条改写的切分口径与语句边界一致：双引号标识符（`"a;b"`）与 `/* … */` 块注释内的 `;` 不切；文档里没有可改写语句时输出逐字节原样（连语句间空行都不动）。
+- **多列 PARTITION 与语句上方注释**：`PARTITION (dt='x', region='y')` 按顶层逗号拆成 `WHERE dt='x' AND region='y'`（旧实现直接拼逗号，产出非法 SQL）；语句上方的前导 `--` / `/* */` 注释不再让改写整体失效（旧实现只在语句首字符匹配前缀，注释在头就跳过改写，Spark 语法会漏进 PG 产物）。
+- **loop 展开边界**：默认 `emit-sql` 不展开 `--@loop`（循环体保留原样注解透传，供执行层/调度消费）；需要编译期静态展开（字面范围 ≤100 且两端可落进 Int32）时显式加 `--expand-loops`。这与 executor/dag 层的 `expand_loops()` 契约一致——文档即实现。实例数上限 5000（`lint` 报 `E_LOOP_LIMIT`）：负下界（`-1..1000000`）与超出 Int32 的字面量（`0..4294967296`）同样计入，不会被跳过或回绕成小范围。**展开的迭代体继承 `--date` 与 `--render-mode`**：循环体内的 `${run_date-1}` 与 `{run_date}` 照样按基准日求值，strict 模式下循环体内的未绑定变量同样报错（循环内/外口径一致）。
+- **单行区块形态**：`--@block b { SET x=1; --}` 与 `--@loop i in 1..2 { SELECT …; --}` 与多行形态语义完全一致（一个节点、字面量范围照常判 `static`）。渲染时它们会规范化为「头部 / 块体 / `--}`」三行，块体只输出一次；终结符行尾的 SQL（`SELECT 2; --}`）也只出现一次。
 - `--@save` 声明的落盘路径会被写入（与 `-o` 并存）。
 - 未识别语句原样透传（`pass_through`）。
-- 两阶段渲染（可选）：`--date YYYYMMDD` 注入基准日期（日期表达式如 `${run_date-1}`、`{run_month-1&1}` 在编译期算掉）；`--render-mode lenient|strict` 选渲染严格度（默认 lenient——未绑定占位符原样透传留给执行层；strict 模拟执行层,未绑定即报错）。不传 `--date` 时日期表达式原样下沉。
+- 两阶段渲染（可选）：`--date YYYYMMDD` 注入基准日期（日期表达式如 `${run_date-1}`、`{run_month-1&1}` 在编译期算掉）；`--render-mode lenient|strict` 选渲染严格度（默认 lenient——未绑定占位符原样透传留给执行层；strict 模拟执行层,未绑定即报错）。不传 `--date` 时日期表达式原样下沉。选项可放在模板路径前或后（含首位）；偏移/计数超出 Int32 的日期表达式按非法处理（lenient 透传、strict 报错），不会回绕成小偏移。日期按 proleptic Gregorian 换算，`1970` 年前与 `2000` 年前的历史基准日同样准确（`--date 19991231` → `19991231`，1970 年前的 `run_week_begin` / `run_week_end` 正确落在 ISO 周一到周日）。
+  - 基准日只接受 `yyyyMMdd` 与 `yyyy-MM-dd` 两种形式（后者要求位置 4/7 是 `-`、三段全数字）；`2026/12/03`、`20261301` 这类非法值直接退出 2，不会被静默丢掉基准日再输出未渲染文本。
+  - 语句切分口径：行尾 `--` 注释先剥离再判定（单引号字面量、双引号标识符与 `/* … */` 块注释内的 `--` 都不算注释），只有「括号深度 0 且不在引号/块注释内」的 `;` 才是终结符——多行字面量里的 `;`、注释里的撇号都不会改变语句边界。块注释可跨行。
 - `--@var` 字符串函数（块式 `NAME <- func(args)`，bind 期求值）：参数为单引号字面量、已绑定变量或嵌套函数调用（引号内逗号/括号不参与切参）。已知函数：
   - 大小写/修剪：`upper` `lower` `trim` `ltrim` `rtrim` `length`
   - 替换/切分：`replace`（全量替换）`split`（结果按 `,` 拼接）
   - 格式化/拼接：`concat` `format`/`sprintf`（`{0}/{1}` 位号）`join` `pad`/`pad_left` `pad_right` `repeat` `substr`
+  - `pad`/`pad_left`/`pad_right` 只接受 `(s, w)` 两个实参（按字符数补 `0`；`pad`/`pad_left` 补在左侧、`pad_right` 补在右侧，宽度已够则原样返回）；三参形态（自定义填充字符）未实现，会按 lenient 原样透传。
+  - `join(list, sep)`：`list` 按 `split` 的逗号列表语义切分，再用 `sep` 拼接（`join('a,b', ';')` → `a;b`）。
+  - `format`/`sprintf` 的模板文本按整段复制，emoji 等非 BMP 字符原样保留（`format('😀{0}', 'x')` → `😀x`）。
   - 提取/判断（返回 `true`/`false` 或数值字符串）：`contains` `startswith` `endswith` `indexof`（未命中 `-1`）`count`
+  - 坐标口径统一为**字符（Unicode 码点）**：`length('😀')` → `1`，`substr('😀abc','0','1')` → `😀`，`indexof('😀a','a')` → `1`，`pad('😀','3')` → `00😀`（emoji 不按 UTF-16 码元算两次宽度）。
   - 求值失败（未知函数名 / 参数数量不符 / 括号不配对）时按 lenient 语义**原样透传**，不阻断编译。金样：`tests/golden/project/365_strfunc.{vsql,sql}`。
+  - `substr(s, start[, len])`：负 `start` 从串尾计；`start` 越界（含负向越界）返回空串；`len` 必须非负（负值按 `BadArg` 处理，不阻断、原样透传）；`len` 超出「起点到串尾」时钳到串尾（`substr('abc','1','2147483647')` → `bc`）。
+  - 整型参数（长度/起点/宽度/`repeat` 次数等）必须落在 Int32 范围内：越界（如 `repeat('ab','4294967297')`、`2147483648`）记 `BadArg`，不再静默回绕成错值。
+  - `--@var` 引号值里的 `;` 属于值本身（`A <- 'x;y'` 是一个条目）；只有引号外的 `;` 才分隔条目。值可含任意 Unicode（含 emoji）。
 
 输入 `examples/daily_etl.vsql`（节选）：
 
@@ -117,6 +131,7 @@ vsql deps <template.vsql> [-o deps.txt]
 
 - 从渲染后 SQL 反演表级依赖：每条语句的 read / write 边（含分区谓词与行号），再列出汇总边。
 - 依赖方向单向：写表 ← 读表。
+- 表名支持反引号与双引号标识符（`FROM "ods"."t"` → `ods.t`，`""` 转义折叠）；语句内 CTE 别名（`WITH c AS (…) … FROM c`）不计入 read 边。
 
 输出（`deps examples/daily_etl.vsql`）：
 
@@ -144,6 +159,7 @@ vsql graph <template.vsql> [-o graph.mmd]
 ```
 
 - 把 `deps` 的表级边渲染为 mermaid `graph LR`，可直接贴进文档 / fist-mbt DAG 视图。
+- 节点 id 由表名清洗（非标识符字符→`_`）；清洗后撞车（`a.b` 与 `a_b`）时自动追加确定性哈希后缀，两张表都保留。标签里的双引号（PG/Spark `"a""b"` 折叠为 `a"b`）写成 mermaid 实体 `#quot;`，保证输出始终可解析。同源的 `emit_dot()`（DOT `digraph`）与之结构一致，标签按 `\"` / `\\` 转义。
 
 输出（`graph examples/daily_etl.vsql`）：
 
@@ -166,6 +182,7 @@ graph LR
 vsql lint <template.vsql> [-o lint.txt]
 ```
 
+- **`--@check` 规格校验**：未知选项（`--@check bogus=1`）、非整数取值（`min=abc`、`wait(interval=x)`）、不兼容组合（如 `assert skip`）都按 error 级 `E_CHECK_PARAM` / `E_CHECK_INT` / `E_CHECK_CONFLICT` 报出；`scan` 本身不因此失败，闸门由 `lint` / `preflight` 拦截（exit 1）。
 - 规则（每条发现带 1-based 行号与可读原因）：
 
 | 码 | 级别 | 触发 |
@@ -179,6 +196,7 @@ vsql lint <template.vsql> [-o lint.txt]
 
 - 渲染失败时退回透传文本做结构检查（未定义变量等仍能报）。
 - 退出码：存在 error 级发现 → 1（诊断在 stdout，摘要摘到 stderr）。
+- **severity 覆盖**：模板同目录的 `project.yaml` 可写 `lint:` 块把某条码升降级（`W_DANGEROUS: error` 后 `DELETE` 直接让 `lint` / `preflight` 退出 1）。level 只认 `error` / `warning`（可带行尾注释）；写成 `Error` / `err` / 空值或缺冒号的行一律 `E_RUN_CONFIG` fail-closed（退出 1），不再静默丢弃——否则「以为升级了 severity、实际仍是 warning」的假绿会直接放过危险语句。
 
 脱敏示例——未闭合循环 + 全表扫描：
 
