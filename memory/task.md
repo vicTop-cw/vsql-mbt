@@ -1,0 +1,1 @@
+[explore 第1轮执行] T0r18(sqlite FFI native 链接验证):native 构建验证 + CLI run --db 真跑。目标:确认 sqlite3.lib(~/.moon/lib)链接成功、run 子命令 --db 真执行查询。
