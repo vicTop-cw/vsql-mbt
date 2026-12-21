@@ -138,6 +138,49 @@ pub fn preflight(template : String) -> PreflightReport {
 }
 
 ///|
+/// W7 (T0.3.2): preflight gate with severity overrides applied to the
+/// embedded lint findings (same shape as `lint_with_severity`; an empty
+/// severity table yields the plain `preflight` result). A code upgraded to
+/// `error` flips the gate (`ok() == false`) just like a native error.
+pub fn preflight_with_severity(
+  template : String,
+  severity : Array[(String, String)],
+) -> PreflightReport {
+  if severity.length() == 0 {
+    return preflight(template)
+  }
+  let base = preflight(template)
+  let findings : Array[PreflightFinding] = []
+  let mut errors : Int32 = 0
+  let mut warnings : Int32 = 0
+  for f in base.findings {
+    let mut level = f.level
+    for pair in severity {
+      if pair.0 == f.code {
+        level = pair.1
+      }
+    }
+    findings.push(PreflightFinding(f.code, level, f.line, f.message))
+    if level == "error" {
+      errors = errors + 1
+    } else {
+      warnings = warnings + 1
+    }
+  }
+  PreflightReport(
+    errors == 0,
+    base.scan_error,
+    findings,
+    errors,
+    warnings,
+    base.deps,
+    base.sinks,
+    base.transforms,
+    base.dialects,
+  )
+}
+
+///|
 /// Renders the report for CLI / agent consumption, one finding per line
 /// (`E:` / `W:` prefix, same format as the lint CLI); an empty report
 /// renders as `ok`.

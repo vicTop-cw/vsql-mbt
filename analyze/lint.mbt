@@ -74,11 +74,11 @@ pub fn lint(doc : @core.Document, rendered : String) -> LintReport {
   append_all(findings, ann_findings(doc))
   append_all(findings, order_dep_findings(doc, rendered))
   append_all(findings, loop_save_findings(doc, rendered))
-  // NOTE (T0r2.2): `var_line_findings` (W_VAR_LINE_DEPRECATED) is implemented
-  // but intentionally NOT wired in yet — the 71 existing golden fixtures still
-  // use the line form, so wiring it now would turn every lint/preflight
-  // expectation red. It is enabled together with the fixture migration leaf.
-  let _ = var_line_findings
+  // T0r3（2026-12-20）：金样已全部迁移为块式 `--@var { ... --}`，
+  // W_VAR_LINE_DEPRECATED 正式接线——此后行式 `--@var name value` 一律判 warning。
+  // （417_preflight_scan_error 是故意构造的行式缺值场景：scan 失败无 lint 阶段，不受影响。）
+  append_all(findings, var_line_findings(doc))
+  append_all(findings, check_spec_findings(doc))
   let mut errors : Int32 = 0
   let mut warnings : Int32 = 0
   for f in findings {
@@ -102,6 +102,37 @@ fn var_line_findings(doc : @core.Document) -> Array[LintFinding] {
         "W_VAR_LINE_DEPRECATED", "warning", line, "--@var line form is deprecated; use the block form `--@var { NAME <- 'value' --}`",
       ),
     )
+  }
+  out
+}
+
+///|
+/// Surfaces the `--@check` spec parse codes (`E_CHECK_PARAM` /
+/// `E_CHECK_INT` / `E_CHECK_CONFLICT`) as error findings (R257).
+///
+/// `core.parse_check_spec` has always recorded these codes on `CheckSpec`
+/// and its module docs promise they are "surfaced by @analyze.lint /
+/// @analyze.preflight" -- but nothing consumed them, so a typo'd gate
+/// (`--@check need=... min=abc`, an unknown `k=v`, incompatible options)
+/// passed every gate silently. Scanning still never fails on check content
+/// (that contract is unchanged); lint/preflight report it.
+fn check_spec_findings(doc : @core.Document) -> Array[LintFinding] {
+  let out : Array[LintFinding] = []
+  for c in doc.checks {
+    for code in c.codes {
+      let msg = if code == @core.E_CHECK_PARAM {
+        "--@check option is not recognized (only `k=v` options and `skip` are allowed): " +
+        c.spec
+      } else if code == @core.E_CHECK_INT {
+        "--@check `min` / `max` / `wait.interval` / `wait.timeout` must be non-negative integers: " +
+        c.spec
+      } else if code == @core.E_CHECK_CONFLICT {
+        "--@check has incompatible options: " + c.spec
+      } else {
+        "--@check spec is invalid (" + code + "): " + c.spec
+      }
+      out.push(LintFinding(code, "error", c.line, msg))
+    }
   }
   out
 }
@@ -328,6 +359,16 @@ fn missing_annotation_findings(
   let v6 = doc.transforms.length() == 0
   let v7 = doc.sinks.length() == 0
   let v8 = doc.dialects.length() == 0
+  // R259: `--@block` 与 `--@render` 同属 vsql 注解。旧实现只认前八类，
+  // 于是「整份文件就是一个 --@block」这种 v2 核心写法被判成「没有任何注解，
+  // 当作 plain SQL」，警告前提直接是假的（`--@render auto` 单独出现同理）。
+  let v9 = doc.render_decls.length() == 0
+  let mut has_block = false
+  for seg in doc.doc_segs {
+    if seg.kind == "block" {
+      has_block = true
+    }
+  }
   // R199: `--@sql` 命名段也是注解——只有命名段(prepoan_v5_init 等)的文件
   // 不应报 W_MISSING_ANNOTATION（p3 真机误报）。
   let mut has_sql_seg = false
@@ -337,7 +378,18 @@ fn missing_annotation_findings(
       _ => ()
     }
   }
-  let none = v0 && v1 && v2 && v3 && v4 && v5 && v6 && v7 && v8 && !has_sql_seg
+  let none = v0 &&
+    v1 &&
+    v2 &&
+    v3 &&
+    v4 &&
+    v5 &&
+    v6 &&
+    v7 &&
+    v8 &&
+    v9 &&
+    !has_block &&
+    !has_sql_seg
   if !none {
     return out
   }
@@ -360,7 +412,7 @@ fn missing_annotation_findings(
   if has_sql {
     out.push(
       LintFinding(
-        "W_MISSING_ANNOTATION", "warning", 1, "no vsql annotations (--@var/--@check/--@sql/--@save/--@loop/--@after/--@sink/--@transform) found; the document is treated as plain SQL",
+        "W_MISSING_ANNOTATION", "warning", 1, "no vsql annotations (--@var/--@check/--@sql/--@save/--@loop/--@after/--@block/--@sink/--@transform/--@render) found; the document is treated as plain SQL",
       ),
     )
   }
@@ -460,8 +512,11 @@ fn each_subst_ref(text : String) -> Array[String] {
         continue
       }
       let name = slice_str(text, i + 1, j).trim().to_owned()
-      // 只提取标识符形态的 {X}(数字/引号字面量不算)
-      if @core.is_ident(name) {
+      // 只提取标识符形态的 {X}(数字/引号字面量不算)。
+      // R258: 单花括号日期算术(`{run_date-1}`)不是标识符,却是渲染层会真求值、
+      // 严格层会 E_DATE_UNBOUND 拒绝的表达式；旧条件只看 is_ident,于是
+      // `${run_date-1}` 报 W_DATE_WITHOUT_BIND 而 `{run_date-1}` 静默放过。
+      if @core.is_ident(name) || @core.is_date_expr(name) {
         out.push(name)
       }
       i = j + 1
@@ -703,6 +758,29 @@ fn order_dep_findings(
 }
 
 ///|
+/// The identifier a loop body binds on each iteration: the paren canonical
+/// form's loop variable (`--@loop months(m)` -> `m`), otherwise the loop name
+/// the range form uses (`--@loop i in 1..9` -> `i`).
+///
+/// R259: `E_SAVE_LOOP_FIXED` must test the BINDING, not the loop name. The old
+/// rule built `${<name>}`, so `--@loop months(m)` + `--@save out/m_${m}.parquet`
+/// (correct: each iteration writes its own file) was rejected as an error,
+/// while `${months}` (no per-iteration binding -> every iteration overwrites
+/// the same file) sailed through. Same-name loops resolve to the first
+/// declaration, matching `loop_mode_of` in core/render.
+fn loop_binding_var(doc : @core.Document, name : String) -> String {
+  for lp in doc.loops {
+    if lp.name == name {
+      if !lp.loop_var.is_empty() {
+        return lp.loop_var
+      }
+      return lp.name
+    }
+  }
+  name
+}
+
+///|
 /// W7 rules (PLAN_DAG_MODES §5): `E_SQL_DUP` — duplicate `@sql` segment
 /// names; `E_LOOP_LIMIT` — literal loop range exceeds the 5000-instance
 /// dynamic cap; `E_PARALLEL_VAR` — `parallel_work_id` references an
@@ -733,22 +811,29 @@ fn loop_save_findings(
   for lp in doc.loops {
     // E_LOOP_LIMIT:字面量范围展开数 > 5000(§2.2 上限);>100 自动降级
     // dynamic 不报错(loops.mode 落库属后续切片)。
-    match (int_of(lp.start), int_of(lp.end)) {
-      (Some(sv), Some(ev)) =>
-        if ev - sv + 1 > 5000 {
-          out.push(
-            LintFinding(
-              "E_LOOP_LIMIT",
-              "error",
-              lp.line,
-              "loop instances exceed the 5000 dynamic cap: " +
-              lp.start +
-              ".." +
-              lp.end,
-            ),
-          )
-        }
-      _ => ()
+    // R242:旧实现用只收数字的 Int32 解析器,负下界(`-1..1000000`)直接
+    // 跳过判定、溢出字面量(`0..4294967296`)回绕成 1 ⇒ 上限形同虚设。
+    // 现按整数形状 + Int64 实例数判定;形状是整数但位数超 18 位时计数
+    // 必然远超上限,同样报错。
+    if @core.is_loop_bound_literal(lp.start) &&
+      @core.is_loop_bound_literal(lp.end) {
+      let over = match @core.loop_instance_count(lp.start, lp.end) {
+        Some(c) => c > 5000L
+        None => true
+      }
+      if over {
+        out.push(
+          LintFinding(
+            "E_LOOP_LIMIT",
+            "error",
+            lp.line,
+            "loop instances exceed the 5000 dynamic cap: " +
+            lp.start +
+            ".." +
+            lp.end,
+          ),
+        )
+      }
     }
     // E_PARALLEL_VAR:parallel_work_id 引用未定义变量(§2.2)。
     let pw = lp.parallel_work_id
@@ -803,11 +888,14 @@ fn loop_save_findings(
       }
     }
     // E_SAVE_LOOP_FIXED:loop 内 @save 路径不含循环变量(§2.3)——按
-    // `${name}` 占位符引用判定,子串包含对单字母变量误放行(如 "fixed")。
+    // `${<绑定变量>}` 占位符引用判定,子串包含对单字母变量误放行(如 "fixed")。
+    // R259: 绑定变量 = paren 款的 loop_var / range 款的 loop 名(旧实现恒取
+    // loop 名,`--@loop months(m)` 下正确写法 `out/m_${m}.parquet` 反被报错)。
     if seg.kind == "loop" && seg.name != "" {
       let dollar_i = 36
       let dollar = dollar_i.to_char().unwrap()
-      let placeholder = dollar.to_string() + "{" + seg.name + "}"
+      let bound = loop_binding_var(doc, seg.name)
+      let placeholder = dollar.to_string() + "{" + bound + "}"
       for sv in doc.saves {
         if sv.line >= seg.line &&
           sv.line <= seg.end_line &&
@@ -819,7 +907,9 @@ fn loop_save_findings(
               sv.line,
               "--@save inside loop `" +
               seg.name +
-              "` must reference the loop variable in its path: " +
+              "` must reference its iteration variable `" +
+              bound +
+              "` in the path: " +
               sv.path,
             ),
           )
@@ -830,25 +920,6 @@ fn loop_save_findings(
     idx = idx + 1
   }
   out
-}
-
-///|
-/// Parses a non-negative decimal integer literal; `None` otherwise.
-fn int_of(s : String) -> Int32? {
-  if s.is_empty() {
-    return None
-  }
-  let mut n = 0
-  let mut i = 0
-  while i < s.length() {
-    let c = s[i].to_int()
-    if c < 0x30 || c > 0x39 {
-      return None
-    }
-    n = n * 10 + (c - 0x30)
-    i = i + 1
-  }
-  Some(n)
 }
 
 ///|

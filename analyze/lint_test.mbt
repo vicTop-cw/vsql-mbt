@@ -84,7 +84,7 @@ test "lint ok for clean annotated document" {
 
 ///|
 test "lint render text empty report is ok" {
-  match @core.scan("--@var a 1\n--@check c > 0\n") {
+  match @core.scan("--@var {\n  a <- 1;\n--}\n--@check c > 0\n") {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
       let r = @analyze.lint(doc, "")
@@ -184,6 +184,34 @@ test "w7: literal loop range over 5000 is E_LOOP_LIMIT, 300 is silent" {
 }
 
 ///|
+test "R242: literal loop cap also covers negative and overflowing bounds" {
+  // 旧实现:负下界被只收数字的解析器判 None ⇒ 整条上限判定跳过;
+  // `0..4294967296` 在 Int32 下回绕成 1 实例 ⇒ 也不报。两种都必须是
+  // E_LOOP_LIMIT(实例数 1000002 / 4294967297,均 > 5000)。
+  for
+    src in [
+      "--@loop i in -1..1000000\nSELECT 1;\n--@endloop\n", "--@loop i in 0..4294967296\nSELECT 1;\n--@endloop\n",
+    ] {
+    match @core.scan(src) {
+      Err(e) => abort("unexpected: \{e.code}")
+      Ok(doc) => {
+        let r = @analyze.lint(doc, src)
+        assert_true(@analyze.render_lint_text(r).contains("E_LOOP_LIMIT"))
+      }
+    }
+  }
+  // 负下界小范围(-5..-1 = 5 实例)不误报。
+  let small = "--@loop i in -5..-1\nSELECT 1;\n--@endloop\n"
+  match @core.scan(small) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, small)
+      assert_true(!@analyze.render_lint_text(r).contains("E_LOOP_LIMIT"))
+    }
+  }
+}
+
+///|
 test "w7: parallel_work_id undefined variable is E_PARALLEL_VAR" {
   match
     @core.scan(
@@ -241,6 +269,38 @@ test "lint: run_date* without explicit binding (T20.D4)" {
         }
       }
       assert_true(found)
+    }
+  }
+}
+
+///|
+/// R258: the single-brace form `{run_date-1}` must trigger the same warning
+/// as `${run_date-1}`. The brace scanner used to keep only identifier-shaped
+/// refs, and a date *expression* is not an identifier — so the form the
+/// renderer really evaluates (and the strict layer rejects with
+/// `E_DATE_UNBOUND`) was the one form lint stayed silent about.
+test "lint: single-brace date arithmetic is warned too (R258)" {
+  match @core.scan("SELECT '{run_date-1}';\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "SELECT '{run_date-1}';\n")
+      let mut found = false
+      for f in r.findings {
+        if f.code == "W_DATE_WITHOUT_BIND" {
+          found = true
+        }
+      }
+      assert_true(found)
+    }
+  }
+  // 字面量花括号(`{0}` 格式位)仍不误报——只有日期表达式被提上来。
+  match @core.scan("SELECT '{0}';\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "SELECT '{0}';\n")
+      for f in r.findings {
+        assert_true(f.code != "W_DATE_WITHOUT_BIND")
+      }
     }
   }
 }
@@ -324,6 +384,140 @@ test "lint no duplicate extraction for ${X} form" {
         }
       }
       assert_eq(count, 1)
+    }
+  }
+}
+
+///|
+/// R257: `core.parse_check_spec` records `E_CHECK_PARAM` / `E_CHECK_INT` /
+/// `E_CHECK_CONFLICT` on `CheckSpec.codes`, and its module docs promise they
+/// are surfaced by lint/preflight -- but nothing consumed them, so a typo'd
+/// gate passed every gate silently (the scan contract "never fails on check
+/// content" stayed true, the diagnostics just never appeared).
+test "lint surfaces @check spec parse codes (R257)" {
+  let src = "--@check bogus=1\n--@check min=abc\n--@check assert skip\nSELECT 1;\n"
+  match @core.scan(src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "SELECT 1;\n")
+      let mut param = 0
+      let mut ints = 0
+      let mut conflict = 0
+      for f in r.findings {
+        if f.code == "E_CHECK_PARAM" {
+          param = param + 1
+          assert_eq(f.level, "error")
+          assert_eq(f.line, 1)
+        } else if f.code == "E_CHECK_INT" {
+          ints = ints + 1
+          assert_eq(f.line, 2)
+        } else if f.code == "E_CHECK_CONFLICT" {
+          conflict = conflict + 1
+        }
+      }
+      assert_eq(param, 1)
+      assert_eq(ints, 1)
+      assert_eq(conflict, 1)
+      assert_false(r.ok())
+    }
+  }
+}
+
+///|
+/// A well-formed gate must stay clean (no false positives from R257).
+test "lint leaves a valid @check spec alone (R257)" {
+  let src = "--@after ods.a\n--@check dep wait(interval=5, timeout=60) need=ods.a\nSELECT 1 FROM ods.a WHERE dt='1';\n"
+  match @core.scan(src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "SELECT 1 FROM ods.a WHERE dt='1';\n")
+      for f in r.findings {
+        assert_false(f.code.has_prefix("E_CHECK"))
+      }
+    }
+  }
+}
+
+///|
+/// R259: `E_SAVE_LOOP_FIXED` must test the loop's iteration BINDING. The paren
+/// canonical form `--@loop months(m)` binds `m`, so `out/m_${m}.parquet` is a
+/// per-iteration path and must not be an error; the old rule looked for
+/// `${months}` (the loop name), rejecting the correct file and letting the
+/// overwrite-same-file form through.
+test "lint E_SAVE_LOOP_FIXED follows the paren loop variable, not the loop name (R259)" {
+  // (a) 正确写法:`${m}` 是循环变量 → 无 E_SAVE_LOOP_FIXED。
+  let ok_src = "--@loop months(m)\n--@save out/m_${m}.parquet\nSELECT 1 AS m;\n--}\n"
+  match @core.scan(ok_src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, ok_src)
+      let text = @analyze.render_lint_text(r)
+      assert_true(!text.contains("E_SAVE_LOOP_FIXED"))
+    }
+  }
+  // (b) 固定路径(每轮覆盖同一文件)→ 必须报错,且消息点名 `${m}`。
+  let bad_src = "--@loop months(m)\n--@save out/fixed.parquet\nSELECT 1 AS m;\n--}\n"
+  match @core.scan(bad_src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, bad_src)
+      let text = @analyze.render_lint_text(r)
+      assert_true(text.contains("E_SAVE_LOOP_FIXED"))
+      assert_true(text.contains("`m`"))
+    }
+  }
+  // (c) 只写 `${months}`(循环名)仍按固定路径处理——name 不是绑定变量。
+  let name_src = "--@loop months(m)\n--@save out/m_${months}.parquet\nSELECT 1 AS m;\n--}\n"
+  match @core.scan(name_src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, name_src)
+      assert_true(@analyze.render_lint_text(r).contains("E_SAVE_LOOP_FIXED"))
+    }
+  }
+  // (d) range 款 name 即绑定变量,存量写法不受影响。
+  let range_src = "--@loop i in 1..3\n--@save out/p_${i}.parquet\nSELECT ${i};\n--@endloop\n"
+  match @core.scan(range_src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, range_src)
+      assert_true(!@analyze.render_lint_text(r).contains("E_SAVE_LOOP_FIXED"))
+    }
+  }
+}
+
+///|
+/// R259: `--@block` (v2 core construct) and `--@render` are vsql annotations,
+/// so a file whose ONLY annotation is one of them is not "plain SQL". The old
+/// `W_MISSING_ANNOTATION` premise ("no vsql annotations found") was simply
+/// false for those two.
+test "lint W_MISSING_ANNOTATION counts --@block and --@render (R259)" {
+  let block_src = "--@block b1 {\nSELECT 1;\n--}\n"
+  match @core.scan(block_src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, block_src)
+      assert_true(
+        !@analyze.render_lint_text(r).contains("W_MISSING_ANNOTATION"),
+      )
+    }
+  }
+  let render_src = "--@render auto\nSELECT 1;\n"
+  match @core.scan(render_src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, render_src)
+      assert_true(
+        !@analyze.render_lint_text(r).contains("W_MISSING_ANNOTATION"),
+      )
+    }
+  }
+  // 真正的 plain SQL 仍然要报。
+  match @core.scan("SELECT 1;\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "SELECT 1;\n")
+      assert_true(@analyze.render_lint_text(r).contains("W_MISSING_ANNOTATION"))
     }
   }
 }

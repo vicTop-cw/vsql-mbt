@@ -73,6 +73,9 @@ pub fn DepsReport::DepsReport(
 /// - `FROM` / `JOIN` -> read edges.
 /// - `INSERT [OVERWRITE|INTO] [TABLE] <t>` -> write edge (kind `Insert`).
 /// - `CREATE TABLE [IF NOT EXISTS] <t>` -> write edge (kind `Create`).
+/// - `UPDATE <t>`, `DELETE FROM <t>`, `MERGE INTO <t>` -> write edges
+///   (kinds `Update` / `Delete` / `Merge`, R256); `MERGE ... USING <s>`
+///   also yields a read edge to `<s>`.
 /// - `PARTITION (col='v', ...)` -> partition specs of the write statement.
 /// - `full_table_scan` is true when the statement reads a table and its
 ///   WHERE clause applies no predicate on a partition-like column
@@ -155,6 +158,9 @@ pub fn kind_name(k : @core.DepKind) -> String {
     @core.Join => "read"
     @core.Insert => "write"
     @core.Create => "write"
+    @core.Update => "write"
+    @core.Delete => "write"
+    @core.Merge => "write"
   }
 }
 
@@ -169,10 +175,21 @@ fn extract_block_deps(
   let label = stmt_label(b.start_line)
   let mut reads : Array[DepEdge] = []
   let mut writes : Array[DepEdge] = []
+  // R255: a CTE alias is not a table. `WITH c AS (...) SELECT * FROM c`
+  // reported a phantom read edge to `c` (and a bogus `c` node/lineage).
+  let ctes = cte_names(tl)
+  // R256: `DELETE FROM t` is a WRITE, not a read. Its `FROM` token must not
+  // become a read edge, so the target is resolved first and the matching
+  // `from` hit is suppressed below.
+  let del = delete_target(b.text, tl)
+  let del_tbl = match del {
+    Some((t, _)) => t
+    None => ""
+  }
 
   for (pos, line_in_blk) in find_all_words_in(tl, "from") {
     let tbl = table_token(b.text[pos + 4:])
-    if !tbl.is_empty() {
+    if !tbl.is_empty() && !is_cte_name(tbl, ctes) && tbl != del_tbl {
       reads = add_edge(
         reads,
         label,
@@ -184,7 +201,7 @@ fn extract_block_deps(
   }
   for (pos, line_in_blk) in find_all_words_in(tl, "join") {
     let tbl = table_token(b.text[pos + 4:])
-    if !tbl.is_empty() {
+    if !tbl.is_empty() && !is_cte_name(tbl, ctes) {
       reads = add_edge(
         reads,
         label,
@@ -193,6 +210,20 @@ fn extract_block_deps(
         b.start_line + line_in_blk,
       )
     }
+  }
+  // R256: `MERGE INTO t USING s ON ...` reads `s` as its source.
+  match merge_source(b.text, tl) {
+    None => ()
+    Some((tbl, line_in_blk)) =>
+      if !tbl.is_empty() && !is_cte_name(tbl, ctes) {
+        reads = add_edge(
+          reads,
+          label,
+          tbl,
+          @core.DepKind::read(),
+          b.start_line + line_in_blk,
+        )
+      }
   }
   match insert_target(b.text, tl) {
     None => ()
@@ -216,7 +247,240 @@ fn extract_block_deps(
         b.start_line + line_in_blk,
       )
   }
+  match update_target(b.text, tl) {
+    None => ()
+    Some((tbl, line_in_blk)) =>
+      writes = add_edge(
+        writes,
+        label,
+        tbl,
+        @core.DepKind::update(),
+        b.start_line + line_in_blk,
+      )
+  }
+  match del {
+    None => ()
+    Some((tbl, line_in_blk)) =>
+      writes = add_edge(
+        writes,
+        label,
+        tbl,
+        @core.DepKind::delete(),
+        b.start_line + line_in_blk,
+      )
+  }
+  match merge_target(b.text, tl) {
+    None => ()
+    Some((tbl, line_in_blk)) =>
+      writes = add_edge(
+        writes,
+        label,
+        tbl,
+        @core.DepKind::merge(),
+        b.start_line + line_in_blk,
+      )
+  }
   (reads, writes)
+}
+
+///|
+/// Collects CTE alias names from a statement's leading `WITH ... AS (...)`
+/// clause (already-lowercased text). A CTE alias is NOT a table, so a
+/// `FROM <alias>` edge would be a phantom dependency (R255).
+fn cte_scan(tl : String) -> (Array[String], Int32) {
+  let out : Array[String] = []
+  let total = tl.length()
+  let mut cur : StringView = skip_ws(tl)
+  if !has_prefix_ci_word(cur, "with") {
+    return (out, 0)
+  }
+  cur = skip_ws(cur[4:])
+  let mut round : Int32 = 0
+  while round < 64 {
+    round = round + 1
+    if has_prefix_ci_word(cur, "recursive") {
+      cur = skip_ws(cur[9:])
+    }
+    let n0 = cur.length()
+    let mut i : Int32 = 0
+    if i < n0 && (cur[i] == 0x22 || cur[i] == 0x60) {
+      // 引号别名:整段消耗,`""` 转义。
+      let q = cur[i]
+      let mut j : Int32 = i + 1
+      let mut closed : Int32 = -1
+      while j < n0 {
+        if cur[j] == q {
+          if q == 0x22 && j + 1 < n0 && cur[j + 1] == 0x22 {
+            j = j + 2
+            continue
+          }
+          closed = j
+          j = j + 1
+          break
+        }
+        j = j + 1
+      }
+      if closed < 0 {
+        return (out, total - cur.length())
+      }
+      i = j
+    } else {
+      while i < n0 && is_ident_char(cur[i]) {
+        i = i + 1
+      }
+    }
+    if i == 0 {
+      return (out, total - cur.length())
+    }
+    let name = strip_ident_quotes(cur[0:i].to_owned())
+    cur = skip_ws(cur[i:])
+    // 可选列名清单 `name (c1, c2) AS (...)`。
+    if !cur.is_empty() && cur[0] == 0x28 {
+      match closing_paren_at(cur, 0) {
+        Some(c) => cur = skip_ws(cur[c + 1:])
+        None => return (out, total - cur.length())
+      }
+    }
+    if !has_prefix_ci_word(cur, "as") {
+      return (out, total - cur.length())
+    }
+    cur = skip_ws(cur[3:])
+    if cur.is_empty() || cur[0] != 0x28 {
+      return (out, total - cur.length())
+    }
+    let body_end = match closing_paren_at(cur, 0) {
+      Some(c) => c
+      None => return (out, total - cur.length())
+    }
+    out.push(name)
+    cur = skip_ws(cur[body_end + 1:])
+    if cur.is_empty() || cur[0] != 0x2C {
+      return (out, total - cur.length())
+    }
+    cur = skip_ws(cur[1:])
+  }
+  (out, total - cur.length())
+}
+
+///|
+/// CTE alias names only (thin wrapper over `cte_scan`).
+fn cte_names(tl : String) -> Array[String] {
+  let (names, _) = cte_scan(tl)
+  names
+}
+
+///|
+/// Char offset of the statement's leading keyword (after any `WITH ...` CTE
+/// clause), or -1 when it is not `kw`. Statement-head scoping is what keeps a
+/// nested `UPDATE` in `MERGE ... WHEN MATCHED THEN UPDATE SET ...` from being
+/// mistaken for an `UPDATE <table>` statement (R256).
+///
+/// Leading `--@...` directive lines and comments are skipped: a statement
+/// block keeps its directive lines (`--@check` / `--@loop ...`), so the head
+/// is the first actual SQL keyword, not the block's first word.
+fn lead_kw_pos(tl : String, kw : String) -> Int32 {
+  let mut p = skip_ws_comments(tl, 0)
+  if has_prefix_ci_word(tl[p:], "with") {
+    let (_, end) = cte_scan(tl[p:].to_owned())
+    if end > 0 {
+      p = skip_ws_comments(tl, p + end)
+    }
+  }
+  if has_prefix_ci_word(tl[p:], kw) {
+    p
+  } else {
+    -1
+  }
+}
+
+///|
+/// Offset of the first non-whitespace, non-comment char at/after `start`.
+/// Skips `--` line comments (which covers `--@...` directives) and `/* */`
+/// block comments.
+fn skip_ws_comments(tl : String, start : Int32) -> Int32 {
+  let n = tl.length()
+  let mut i = start
+  while i < n {
+    let c = tl[i]
+    if c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D {
+      i = i + 1
+    } else if c == 0x2D && i + 1 < n && tl[i + 1] == 0x2D {
+      while i < n && tl[i] != 0x0A {
+        i = i + 1
+      }
+    } else if c == 0x2F && i + 1 < n && tl[i + 1] == 0x2A {
+      i = i + 2
+      while i < n {
+        if tl[i] == 0x2A && i + 1 < n && tl[i + 1] == 0x2F {
+          i = i + 2
+          break
+        }
+        i = i + 1
+      }
+    } else {
+      break
+    }
+  }
+  i
+}
+
+///|
+/// 0-based line number of char `pos` inside `tl`.
+fn line_at(tl : String, pos : Int32) -> Int32 {
+  let mut line : Int32 = 0
+  let mut i : Int32 = 0
+  while i < pos && i < tl.length() {
+    if tl[i] == 0x0A {
+      line = line + 1
+    }
+    i = i + 1
+  }
+  line
+}
+
+///|
+/// Index of the `)` closing the `(` at `open_idx` (paren-balanced, single
+/// quotes skipped). `None` when unterminated.
+fn closing_paren_at(s : StringView, open_idx : Int32) -> Int32? {
+  let n = s.length()
+  let mut depth : Int32 = 0
+  let mut in_quote = false
+  let mut i : Int32 = open_idx
+  while i < n {
+    let c = s[i]
+    if in_quote {
+      if c == 0x27 {
+        if i + 1 < n && s[i + 1] == 0x27 {
+          i = i + 2
+          continue
+        }
+        in_quote = false
+      }
+    } else if c == 0x27 {
+      in_quote = true
+    } else if c == 0x28 {
+      depth = depth + 1
+    } else if c == 0x29 {
+      depth = depth - 1
+      if depth == 0 {
+        return Some(i)
+      }
+    }
+    i = i + 1
+  }
+  None
+}
+
+///|
+/// True when `tbl` names one of the statement's CTE aliases (case-insensitive).
+fn is_cte_name(tbl : String, ctes : Array[String]) -> Bool {
+  let lt = tbl.to_lower()
+  for c in ctes {
+    if c.to_lower() == lt {
+      return true
+    }
+  }
+  false
 }
 
 ///|
@@ -242,13 +506,88 @@ fn add_edge(
 /// Table name of an `INSERT [OVERWRITE|INTO] [TABLE] <t>` statement:
 /// (table, 0-based line in the block of the INSERT keyword).
 fn insert_target(text : String, tl : String) -> (String, Int32)? {
-  match find_word_in(tl, "insert") {
+  let pos = lead_kw_pos(tl, "insert")
+  if pos < 0 {
+    return None
+  }
+  let rest = skip_optional_kws(text[pos + 6:], ["OVERWRITE", "INTO", "TABLE"])
+  let tbl = table_token(rest)
+  if tbl.is_empty() {
+    None
+  } else {
+    Some((tbl, line_at(tl, pos)))
+  }
+}
+
+///|
+/// Table name of an `UPDATE <t> SET ...` statement:
+/// (table, 0-based line in the block of the UPDATE keyword).
+///
+/// R256: `UPDATE dwd.t SET ...` used to yield NO edge at all — the write
+/// target was invisible to plan/lineage/lint (silent lineage loss).
+fn update_target(text : String, tl : String) -> (String, Int32)? {
+  let pos = lead_kw_pos(tl, "update")
+  if pos < 0 {
+    return None
+  }
+  let tbl = table_token(text[pos + 6:])
+  if tbl.is_empty() {
+    None
+  } else {
+    Some((tbl, line_at(tl, pos)))
+  }
+}
+
+///|
+/// Table name of a `DELETE FROM <t>` statement:
+/// (table, 0-based line in the block of the DELETE keyword).
+///
+/// R256: `DELETE FROM dwd.t` used to be reported as a **read** edge (and a
+/// bogus `full_table_scan`), i.e. the wrong direction of the lineage.
+fn delete_target(text : String, tl : String) -> (String, Int32)? {
+  let pos = lead_kw_pos(tl, "delete")
+  if pos < 0 {
+    return None
+  }
+  let rest = skip_optional_kws(text[pos + 6:], ["FROM"])
+  let tbl = table_token(rest)
+  if tbl.is_empty() {
+    None
+  } else {
+    Some((tbl, line_at(tl, pos)))
+  }
+}
+
+///|
+/// Table name of a `MERGE [INTO] <t> ...` statement:
+/// (table, 0-based line in the block of the MERGE keyword).
+fn merge_target(text : String, tl : String) -> (String, Int32)? {
+  let pos = lead_kw_pos(tl, "merge")
+  if pos < 0 {
+    return None
+  }
+  let rest = skip_optional_kws(text[pos + 5:], ["INTO"])
+  let tbl = table_token(rest)
+  if tbl.is_empty() {
+    None
+  } else {
+    Some((tbl, line_at(tl, pos)))
+  }
+}
+
+///|
+/// Source table of a `MERGE INTO <t> USING <s> ...` statement:
+/// (table, 0-based line in the block of the USING keyword).
+fn merge_source(text : String, tl : String) -> (String, Int32)? {
+  // Only a MERGE statement has a `USING` source; bare `USING` elsewhere is
+  // not a table read.
+  if lead_kw_pos(tl, "merge") < 0 {
+    return None
+  }
+  match find_word_in(tl, "using") {
     None => None
     Some((pos, line_in_blk)) => {
-      let rest = skip_optional_kws(text[pos + 6:], [
-        "OVERWRITE", "INTO", "TABLE",
-      ])
-      let tbl = table_token(rest)
+      let tbl = table_token(text[pos + 5:])
       if tbl.is_empty() {
         None
       } else {
@@ -261,19 +600,19 @@ fn insert_target(text : String, tl : String) -> (String, Int32)? {
 ///|
 /// Table name of a `CREATE TABLE [IF NOT EXISTS] <t>` statement.
 fn create_target(text : String, tl : String) -> (String, Int32)? {
-  match find_word_in(tl, "create") {
-    None => None
-    Some((pos, line_in_blk)) => {
-      let rest = skip_optional_kws(text[pos + 6:], [
-        "TABLE", "OR", "REPLACE", "IF", "NOT", "EXISTS",
-      ])
-      let tbl = table_token(rest)
-      if tbl.is_empty() {
-        None
-      } else {
-        Some((tbl, line_in_blk))
-      }
-    }
+  let pos = lead_kw_pos(tl, "create")
+  if pos < 0 {
+    return None
+  }
+  let rest = skip_optional_kws(text[pos + 6:], [
+    "TABLE", "OR", "REPLACE", "IF", "NOT", "EXISTS", "EXTERNAL", "TEMPORARY", "TEMP",
+    "TRANSIENT", "GLOBAL", "LOCAL", "UNLOGGED", "MATERIALIZED", "VIEW",
+  ])
+  let tbl = table_token(rest)
+  if tbl.is_empty() {
+    None
+  } else {
+    Some((tbl, line_at(tl, pos)))
   }
 }
 
@@ -316,7 +655,7 @@ fn extract_partition_specs(
       Some(p) => {
         let paren_abs = pos + 9 + (text[pos + 9:].length() - after.length()) + p
         let inner = until_close(text, paren_abs)
-        for pair in inner.split(",") {
+        for pair in split_partition_pairs(inner) {
           let kv = pair.trim().to_owned()
           if kv.is_empty() {
             continue
@@ -341,13 +680,28 @@ fn extract_partition_specs(
 
 ///|
 /// Text between the opening paren at `open_pos` and its matching close.
+///
+/// R252: quote-aware and paren-balanced — a `)` inside a single-quoted
+/// partition value (`PARTITION (label='a)b')`) used to close the clause early,
+/// truncating the value to `label='a` and corrupting the reported partition.
 fn until_close(text : String, open_pos : Int32) -> StringView {
   let mut depth : Int32 = 0
   let mut i : Int32 = open_pos
   let n = text.length()
+  let mut in_quote = false
   while i < n {
     let c = text[i]
-    if c == 0x28 {
+    if in_quote {
+      if c == 0x27 {
+        if i + 1 < n && text[i + 1] == 0x27 {
+          i = i + 2
+          continue
+        }
+        in_quote = false
+      }
+    } else if c == 0x27 {
+      in_quote = true
+    } else if c == 0x28 {
       depth = depth + 1
     } else if c == 0x29 {
       depth = depth - 1
@@ -376,11 +730,48 @@ fn has_full_table_scan(tl : String, reads : Array[DepEdge]) -> Bool {
 ///|
 /// True when the (lowercased) WHERE-clause text predicates a partition-like
 /// column (`col = / < / > / <= / >= / <> / IN / BETWEEN`).
+///
+/// R256: string literals and comments are skipped — `WHERE b = 'dt = x'` and
+/// `WHERE /* dt = 'x' */ b = 1` used to fake a partition predicate (and so
+/// suppress a real `full_table_scan`).
 fn has_partition_predicate(where_text : StringView) -> Bool {
   let n = where_text.length()
   let mut i : Int32 = 0
   while i < n {
-    if is_ident_char(where_text[i]) {
+    let c = where_text[i]
+    if c == 0x27 { // ': skip a quoted literal (`''` escapes one quote)
+      i = i + 1
+      while i < n {
+        if where_text[i] == 0x27 {
+          if i + 1 < n && where_text[i + 1] == 0x27 {
+            i = i + 2
+            continue
+          }
+          i = i + 1
+          break
+        }
+        i = i + 1
+      }
+      continue
+    }
+    if c == 0x2F && i + 1 < n && where_text[i + 1] == 0x2A { // `/*`
+      i = i + 2
+      while i < n {
+        if where_text[i] == 0x2A && i + 1 < n && where_text[i + 1] == 0x2F {
+          i = i + 2
+          break
+        }
+        i = i + 1
+      }
+      continue
+    }
+    if c == 0x2D && i + 1 < n && where_text[i + 1] == 0x2D { // `--`
+      while i < n && where_text[i] != 0x0A {
+        i = i + 1
+      }
+      continue
+    }
+    if is_ident_char(c) {
       let s = i
       let mut j : Int32 = i
       while j < n && is_ident_char(where_text[j]) {
@@ -390,8 +781,8 @@ fn has_partition_predicate(where_text : StringView) -> Bool {
       if is_partition_like(word) {
         let rest = skip_ws(where_text[j:])
         if !rest.is_empty() {
-          let c = rest[0]
-          if c == 0x3D || c == 0x3C || c == 0x3E || c == 0x21 {
+          let rc = rest[0]
+          if rc == 0x3D || rc == 0x3C || rc == 0x3E || rc == 0x21 {
             return true
           }
           if has_prefix_ci_word(rest, "IN") ||
@@ -425,6 +816,12 @@ fn is_partition_like(col : String) -> Bool {
 /// Table identifier immediately after leading whitespace: allows dots,
 /// underscores and backtick quoting; backticks are stripped; a leading `(`
 /// (subquery) yields "".
+///
+/// R245: a backtick-quoted run is consumed as a whole (anything up to the
+/// closing backtick), so `` `表😀` `` keeps its name instead of being cut at
+/// the first non-ASCII unit. The old scan only accepted `is_tbl_char` units,
+/// which truncated `` `t😀x` `` to `t` — a silent dep/lineage corruption that
+/// could collide with a real table named `t`.
 fn table_token(s : StringView) -> String {
   let t = skip_ws(s)
   if t.is_empty() || t[0] == 0x28 {
@@ -434,13 +831,41 @@ fn table_token(s : StringView) -> String {
   let mut i : Int32 = 0
   while i < n {
     let c = t[i]
-    if is_tbl_char(c) {
+    if c == 0x60 { // '`': quoted run — next backtick closes it
+      let mut j : Int32 = i + 1
+      while j < n && t[j] != 0x60 {
+        j = j + 1
+      }
+      if j >= n {
+        return strip_ident_quotes(t[0:i].to_owned())
+      }
+      i = j + 1
+    } else if c == 0x22 { // '"': quoted identifier, `""` escapes one quote
+      let mut j : Int32 = i + 1
+      let mut closed : Int32 = -1
+      while j < n {
+        if t[j] == 0x22 {
+          if j + 1 < n && t[j + 1] == 0x22 {
+            j = j + 2
+            continue
+          }
+          closed = j
+          j = j + 1
+          break
+        }
+        j = j + 1
+      }
+      if closed < 0 {
+        return strip_ident_quotes(t[0:i].to_owned())
+      }
+      i = j
+    } else if is_tbl_char(c) {
       i = i + 1
     } else {
       break
     }
   }
-  strip_backticks(t[0:i].to_owned())
+  strip_ident_quotes(t[0:i].to_owned())
 }
 
 ///|
@@ -454,19 +879,74 @@ fn is_tbl_char(c : UInt16) -> Bool {
 }
 
 ///|
-/// Removes backtick quoting characters.
-fn strip_backticks(s : String) -> String {
+/// Removes backtick AND double-quote identifier quoting characters.
+///
+/// R255: PostgreSQL/Spark identifiers may be double-quoted (`FROM "ods"."t"`)
+/// and the old `table_token` stopped at the `"`, so a quoted table produced NO
+/// dependency edge at all (silent lineage loss). Runs are copied as whole
+/// substrings (non-BMP safe, same rule as R245).
+fn strip_ident_quotes(s : String) -> String {
   let out = StringBuilder()
   let n = s.length()
+  let mut start : Int32 = 0
   let mut i : Int32 = 0
   while i < n {
     let c = s[i]
-    if c != 0x60 {
-      out.write_stringview(s[i:i + 1])
+    if c == 0x60 || c == 0x22 {
+      if i > start {
+        out.write_stringview(s[start:i])
+      }
+      // 成对引号是转义(`""` -> `"`,` `` ` -> `` ` ``),只保留一个。
+      if i + 1 < n && s[i + 1] == c {
+        out.write_stringview(s[i:i + 1])
+        i = i + 2
+        start = i
+        continue
+      }
+      i = i + 1
+      start = i
+      continue
     }
     i = i + 1
   }
+  if n > start {
+    out.write_stringview(s[start:])
+  }
   out.to_string()
+}
+
+///|
+/// Splits a PARTITION clause body on top-level commas (R252).
+///
+/// A comma inside a single-quoted value belongs to the value: the old
+/// `inner.split(",")` cut `label='a,b'` into `label='a` and `b'`, so the
+/// reported partition was `label=''a'` — misleading for plan/lint consumers.
+fn split_partition_pairs(s : StringView) -> Array[String] {
+  let out : Array[String] = []
+  let n = s.length()
+  let mut start : Int32 = 0
+  let mut i : Int32 = 0
+  let mut in_quote = false
+  while i < n {
+    let c = s[i]
+    if in_quote {
+      if c == 0x27 {
+        if i + 1 < n && s[i + 1] == 0x27 {
+          i = i + 2
+          continue
+        }
+        in_quote = false
+      }
+    } else if c == 0x27 {
+      in_quote = true
+    } else if c == 0x2C {
+      out.push(s[start:i].to_owned())
+      start = i + 1
+    }
+    i = i + 1
+  }
+  out.push(s[start:].to_owned())
+  out
 }
 
 ///|
@@ -556,11 +1036,73 @@ fn find_all_words_in(tl : String, word : String) -> Array[(Int32, Int32)] {
   let first = word[0]
   let mut line : Int32 = 0
   let mut i : Int32 = 0
+  let mut in_quote = false
+  let mut in_dquote = false
+  let mut in_block = false
   while i + m <= n {
     let c = tl[i]
     if c == 0x0A {
       line = line + 1
       i = i + 1
+      continue
+    }
+    // R252: keywords inside a string literal or a `--` comment are data, not
+    // SQL structure. `SELECT 'from fake_tbl'` used to report a phantom read
+    // edge to `fake_tbl` and a bogus full_table_scan hit.
+    // R255: a double-quoted identifier (`SELECT "from" FROM t`) is data too.
+    // R256: `/* ... */` block comments are data as well — `SELECT /* from
+    // fake_tbl */ 1` used to emit a phantom read edge (and a block comment
+    // inside a WHERE clause could fake a partition predicate).
+    if in_block {
+      if c == 0x2A && i + 1 < n && tl[i + 1] == 0x2F {
+        in_block = false
+        i = i + 2
+        continue
+      }
+      i = i + 1
+      continue
+    }
+    if in_quote {
+      if c == 0x27 {
+        if i + 1 < n && tl[i + 1] == 0x27 {
+          i = i + 2
+          continue
+        }
+        in_quote = false
+      }
+      i = i + 1
+      continue
+    }
+    if in_dquote {
+      if c == 0x22 {
+        if i + 1 < n && tl[i + 1] == 0x22 {
+          i = i + 2
+          continue
+        }
+        in_dquote = false
+      }
+      i = i + 1
+      continue
+    }
+    if c == 0x27 {
+      in_quote = true
+      i = i + 1
+      continue
+    }
+    if c == 0x22 {
+      in_dquote = true
+      i = i + 1
+      continue
+    }
+    if c == 0x2F && i + 1 < n && tl[i + 1] == 0x2A {
+      in_block = true
+      i = i + 2
+      continue
+    }
+    if c == 0x2D && i + 1 < n && tl[i + 1] == 0x2D {
+      while i < n && tl[i] != 0x0A {
+        i = i + 1
+      }
       continue
     }
     if c == first && word_at(tl, i, word) {
