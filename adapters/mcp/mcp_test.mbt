@@ -105,13 +105,13 @@ test "mcp tools/call vsql_deps frame" {
 
 ///|
 test "mcp tools/call vsql_lint frame (ok report)" {
-  let params = "{\"name\":\"vsql_lint\",\"arguments\":{\"template\":\"--@var dt 2026-11-28\\nSELECT id FROM ods.orders WHERE dt = '${dt}';\\n\"}}"
+  let params = "{\"name\":\"vsql_lint\",\"arguments\":{\"template\":\"--@var {\\n  dt <- 2026-11-28;\\n--}\\nSELECT id FROM ods.orders WHERE dt = '${dt}';\\n\"}}"
   let got = @mcp.tools_call_response(8, params)
   // The fixture reads ods.orders without an --@after chain, so the lint
   // report carries W_UNCOVERED_DEP (S8); the frame omits `isError` when
   // the tool succeeds.
   let want = "{\"jsonrpc\":\"2.0\",\"id\":8,\"result\":{\"content\":[{\"type\":\"text\"," +
-    "\"text\":\"W:2 W_UNCOVERED_DEP table read but not covered by --@after chain: ods.orders\\n\"}]}}"
+    "\"text\":\"W:4 W_UNCOVERED_DEP table read but not covered by --@after chain: ods.orders\\n\"}]}}"
   assert_eq(got, want)
 }
 
@@ -198,6 +198,15 @@ test "mcp json escape" {
   assert_eq(@mcp.json_escape("a\nb"), "a\\nb")
   assert_eq(@mcp.json_escape("a\tb"), "a\\tb")
   assert_eq(@mcp.json_escape("ok"), "ok")
+}
+
+///|
+/// R248: non-BMP characters survive JSON escaping. The old unit-by-unit copy
+/// dropped them (`json_escape("表😀x")` returned `表x`), corrupting any tool
+/// result that carried an emoji identifier.
+test "mcp json escape keeps non-BMP characters (R248)" {
+  assert_eq(@mcp.json_escape("表😀x"), "表😀x")
+  assert_eq(@mcp.json_escape("😀\"q\""), "😀\\\"q\\\"")
 }
 
 ///|

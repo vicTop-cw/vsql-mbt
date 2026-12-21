@@ -37,7 +37,8 @@ pub fn vsql_emit(template : String, dialect : String) -> String {
     Ok(doc) =>
       match render_selfcontained(doc) {
         Err(e) => render_err(e)
-        Ok(r) => d.transform_statement(r)
+        // R251: statement-sequence transform (every `INSERT OVERWRITE`).
+        Ok(r) => @dialect.transform_document(d, r)
       }
   }
 }

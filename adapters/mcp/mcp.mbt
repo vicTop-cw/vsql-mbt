@@ -155,7 +155,9 @@ fn run_emit(
     Ok(d) =>
       match render_doc(d, args) {
         Err(e) => (true, render_error_text(e))
-        Ok(rendered) => (false, dialect.transform_statement(rendered))
+        // R251: statement-sequence transform — a multi-statement template
+        // rewrites EVERY `INSERT OVERWRITE`, not just the first one.
+        Ok(rendered) => (false, @dialect.transform_document(dialect, rendered))
       }
   }
 }
@@ -351,12 +353,15 @@ fn error_response(id : Int32, code : Int32, message : String) -> String {
 
 ///|
 /// Escapes a string for embedding inside a JSON string literal.
+///
+/// R248: iterate code points (`for ch in s`), not UTF-16 units. The old
+/// `s[i:i + 1]` copy split surrogate pairs, so a tool result containing a
+/// non-BMP character (e.g. an emoji table name) lost it on the way out:
+/// `json_escape("表😀x")` returned `表x`. Same defect class as R245/R246.
 pub fn json_escape(s : String) -> String {
   let out = StringBuilder()
-  let n = s.length()
-  let mut i : Int32 = 0
-  while i < n {
-    let c = s[i]
+  for ch in s {
+    let c = ch.to_int()
     if c == 0x22 {
       out.write_stringview("\\\"")
     } else if c == 0x5C {
@@ -375,9 +380,8 @@ pub fn json_escape(s : String) -> String {
       }
       out.write_stringview(code)
     } else {
-      out.write_stringview(s[i:i + 1])
+      out.write_char(ch)
     }
-    i = i + 1
   }
   out.to_string()
 }

@@ -201,6 +201,16 @@ fn main {
       die_usage("unknown subcommand: " + a0)
     }
   }
+  // R247: unknown flags / malformed flag values are usage errors, not
+  // silently ignored (see `cli_flag_error`).
+  match cli_flag_error(rest) {
+    Some(msg) => {
+      eprintln(msg)
+      eprintln(usage)
+      die_usage(msg)
+    }
+    None => ()
+  }
   let (template_path, out_path) = locate_template(rest)
   if template_path == None {
     eprintln(usage)
@@ -312,8 +322,11 @@ fn main {
       }
       // R198: reports scan errors structurally (no abort on scan), so it runs
       // on the raw text; the gate is exit 1 on error-level findings only.
+      // W7 (T0.3.2): severity overrides from the project.yaml next to the
+      // template (same load as the lint subcommand); empty table = plain gate.
+      let sev = load_project_severity(template_path)
       let report = filter_preflight_report(
-        @analyze.preflight(template_text),
+        @analyze.preflight_with_severity(template_text, sev),
         warn_ignore_rules(rest),
       )
       let ok = report.ok()
@@ -357,6 +370,17 @@ fn main {
         None => println(@emit.emit_plan(plan))
       }
     }
+    "emit-plan-db" => {
+      // W7（T0.3.1）：plan 同内容 sqlite 视图（§2 输出契约——apply 本脚本即得 plan.db）。
+      let doc = scan_or_die(template_text)
+      let render = render_or_die(doc, template_path)
+      let plan = @emit.build_plan(doc, render, template_path)
+      let sql = @emit.plan_to_sql(plan)
+      match out_path {
+        Some(p) => write_or_die(p, sql)
+        None => println(sql)
+      }
+    }
     "deps" => {
       let doc = scan_or_die(template_text)
       let render = render_or_die(doc, template_path)
@@ -380,8 +404,10 @@ fn main {
     "lint" => {
       let doc = scan_or_die(template_text)
       let render_for_lint = render_best_effort(doc, template_path)
+      // W7（T0.3.1）：同目录 project.yaml 的 lint 块 severity 覆盖（§5 配置校验 fail-closed）。
+      let sev = load_project_severity(template_path)
       let report = filter_lint_report(
-        @analyze.lint(doc, render_for_lint),
+        @analyze.lint_with_severity(doc, render_for_lint, sev),
         warn_ignore_rules(rest),
       )
       // R205: --json 结构化诊断输出（错误码+行号+级别，供 runner 解析）
@@ -428,6 +454,7 @@ fn main {
 fn is_known_command(a : String) -> Bool {
   a == "emit-sql" ||
   a == "emit-plan" ||
+  a == "emit-plan-db" ||
   a == "deps" ||
   a == "graph" ||
   a == "lint" ||
@@ -477,10 +504,31 @@ fn dialect_flag(rest : Array[String]) -> String {
 }
 
 ///|
+/// W7 (T0.3.1): loads the `lint:` severity block from the project.yaml next
+/// to the template. Missing/unreadable file yields an empty table (severity
+/// overrides are optional); a malformed config is a usage error (fail-closed
+/// per §13). Pure read + parse: no other IO.
+fn load_project_severity(template_path : String) -> Array[(String, String)] {
+  let cfg_path = join_path(dirname_of(template_path), "project.yaml")
+  let content = @xfs.read_file_to_string(cfg_path) catch { _ => [] }
+  match @core.parse_config(content) {
+    Err(m) => {
+      eprintln("error: project.yaml: " + m)
+      die_diag("project.yaml: " + m)
+    }
+    Ok(cfg) => cfg.lint_severity
+  }
+}
+
+///|
 /// Extracts the optional `--db <path>` flag (sqlite database for the `run`
 /// subcommand); None keeps the zero-execution passthrough behaviour.
+///
+/// Scans from index 0: `rest` is the argv after the subcommand, so the flag
+/// may be the very first argument (`run --db x.db t.vsql`). Starting at 1
+/// silently dropped a leading flag (R244).
 fn db_flag(rest : Array[String]) -> String? {
-  let mut i : Int32 = 1
+  let mut i : Int32 = 0
   while i < rest.length() - 1 {
     if rest[i] == "--db" {
       return Some(rest[i + 1])
@@ -493,8 +541,11 @@ fn db_flag(rest : Array[String]) -> String? {
 ///|
 /// Extracts the optional `--date YYYYMMDD` flag (explicit base date for
 /// date-expression evaluation; two-phase render, D3).
+///
+/// Scans from index 0 (see `db_flag`): `emit-sql --date 20261203 t.vsql`
+/// must honor the base instead of silently passing date expressions through.
 fn date_flag(rest : Array[String]) -> String? {
-  let mut i : Int32 = 1
+  let mut i : Int32 = 0
   while i < rest.length() - 1 {
     if rest[i] == "--date" {
       return Some(rest[i + 1])
@@ -506,9 +557,9 @@ fn date_flag(rest : Array[String]) -> String? {
 
 ///|
 /// Extracts the optional `--render-mode lenient|strict` flag (two-phase
-/// render, D3); default is lenient.
+/// render, D3); default is lenient. Scans from index 0 (see `db_flag`).
 fn render_mode_flag(rest : Array[String]) -> @core.RenderMode {
-  let mut i : Int32 = 1
+  let mut i : Int32 = 0
   while i < rest.length() - 1 {
     if rest[i] == "--render-mode" && rest[i + 1] == "strict" {
       return @core.strict_mode()
@@ -550,7 +601,16 @@ fn emit_sql_with_dialect(rendered : String, name : String) -> String {
         rendered,
       )
     "pg" =>
-      (@dialect.PostgresDialect() as &@dialect.Dialect).transform_statement(
+      // R250: the rewrite is statement-level, but the whole rendered document
+      // was handed to it at once — only the FIRST `INSERT OVERWRITE` matched
+      // the prefix, so any later one passed through as invalid PostgreSQL
+      // syntax. R251 moved the split+rewrite logic into
+      // `@dialect.transform_document`; R255 routes the CLI here too so a
+      // document with nothing to rewrite stays byte-identical (the local
+      // split/re-join used to drop the blank lines between statements and
+      // normalize the separator to a single `\n`).
+      @dialect.transform_document(
+        @dialect.PostgresDialect() as &@dialect.Dialect,
         rendered,
       )
     "mysql" =>
@@ -590,6 +650,56 @@ fn locate_template(rest : Array[String]) -> (String?, String?) {
     }
   }
   (tmpl, out)
+}
+
+///|
+/// Validates the flags in `rest` (argv after the subcommand) and returns a
+/// usage error message, or `None` when every flag is understood.
+///
+/// R247: flags used to be read opportunistically (`dialect_flag`,
+/// `date_flag`, `rest.contains("--expand-loops")`), so anything unrecognized
+/// was silently dropped — `emit-sql --dtae 20260101 t.vsql` emitted the
+/// unrendered template with exit 0, and `--render-mode strcit` fell back to
+/// lenient. That is the same fake-green class as the R198 unknown-subcommand
+/// gate, so it gets the same treatment: exit 2 instead of proceeding.
+fn cli_flag_error(rest : Array[String]) -> String? {
+  let mut i : Int32 = 0
+  while i < rest.length() {
+    let a = rest[i]
+    if !a.has_prefix("-") {
+      i = i + 1
+      continue
+    }
+    if a == "-o" ||
+      a == "--date" ||
+      a == "--db" ||
+      a == "--dialect" ||
+      a == "--render-mode" {
+      if i + 1 >= rest.length() {
+        return Some("missing value for " + a)
+      }
+      let v = rest[i + 1]
+      if a == "--date" && !@core.is_valid_base_date(v) {
+        return Some(
+          "invalid --date base: " + v + " (expected yyyyMMdd or yyyy-MM-dd)",
+        )
+      }
+      if a == "--render-mode" && v != "strict" && v != "lenient" {
+        return Some("invalid --render-mode: " + v + " (strict|lenient)")
+      }
+      i = i + 2
+    } else if a == "--expand-loops" ||
+      a == "--json" ||
+      a == "--ignore-warn" ||
+      a == "-h" ||
+      a == "--help" ||
+      a == "--version" {
+      i = i + 1
+    } else {
+      return Some("unknown option: " + a)
+    }
+  }
+  None
 }
 
 ///|
@@ -831,6 +941,18 @@ fn doctor_main() -> Bool {
     println("  [OK] emit-plan JSON (version=1)")
   } else {
     println("  [FAIL] emit-plan JSON or version")
+    ok = false
+  }
+
+  let plan_db_sql = @emit.plan_to_sql(
+    @emit.build_plan(doc, rendered, "doctor.vsql"),
+  )
+  if plan_db_sql.has_prefix("CREATE TABLE __plan_meta") &&
+    plan_db_sql.contains("INSERT INTO vars") &&
+    plan_db_sql.contains("CREATE TABLE segments") {
+    println("  [OK] emit-plan-db SQL (meta+vars+segments)")
+  } else {
+    println("  [FAIL] emit-plan-db SQL shape")
     ok = false
   }
 

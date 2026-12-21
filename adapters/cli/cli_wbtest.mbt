@@ -139,6 +139,29 @@ test "dialect_flag: accepted on either side of the template path" {
 }
 
 ///|
+/// R244: `rest` is argv *after* the subcommand, so a leading flag sits at
+/// index 0. The old helpers started at 1 and silently ignored it —
+/// `emit-sql --date 20261203 t.vsql` passed date expressions through as text,
+/// and `run --db x.db t.vsql` dropped the database.
+test "R244: leading value flags are honored at index 0" {
+  assert_eq(date_flag(["--date", "20261203", "t.vsql"]), Some("20261203"))
+  assert_eq(date_flag(["t.vsql", "--date", "20261203"]), Some("20261203"))
+  assert_eq(date_flag(["t.vsql"]), None)
+  assert_eq(db_flag(["--db", "x.db", "t.vsql"]), Some("x.db"))
+  assert_eq(db_flag(["t.vsql", "--db", "x.db"]), Some("x.db"))
+  assert_eq(db_flag(["t.vsql"]), None)
+  assert_true(
+    render_mode_flag(["--render-mode", "strict", "t.vsql"])
+    is @core.StrictExecute,
+  )
+  assert_true(
+    render_mode_flag(["t.vsql", "--render-mode", "strict"])
+    is @core.StrictExecute,
+  )
+  assert_true(render_mode_flag(["t.vsql"]) is @core.Lenient)
+}
+
+///|
 test "dialect normalization: spark/postgres/mysql and aliases" {
   assert_eq(normalize_dialect_name("spark"), Ok("spark"))
   assert_eq(normalize_dialect_name("postgres"), Ok("pg"))
@@ -161,9 +184,36 @@ test "emit-sql pipeline: postgres rewrites insert overwrite exactly" {
 }
 
 ///|
+test "emit-sql pipeline: postgres rewrites EVERY insert overwrite (R250)" {
+  // R250: 旧实现把整份渲染文本一次丢给 statement-level 重写,只有首条
+  // INSERT OVERWRITE 命中前缀,其余原样透传成非法 PG 语法。
+  let rendered = "INSERT OVERWRITE TABLE a PARTITION (dt='X') SELECT 1;\n" +
+    "INSERT OVERWRITE TABLE b PARTITION (dt='Y') SELECT 2;"
+  let expected = "DELETE FROM a WHERE dt='X';\nINSERT INTO a SELECT 1;\n" +
+    "DELETE FROM b WHERE dt='Y';\nINSERT INTO b SELECT 2;"
+  assert_eq(emit_sql_with_dialect(rendered, "postgres"), expected)
+}
+
+///|
 test "emit-sql pipeline: spark preserves insert overwrite" {
   let rendered = "INSERT OVERWRITE TABLE dwd.t SELECT 1;"
   assert_eq(emit_sql_with_dialect(rendered, "spark"), rendered)
+}
+
+///|
+test "emit-sql pipeline: postgres keeps identity for unchanged documents (R255)" {
+  // R255: the local split/re-join path normalized the separator to a single
+  // `\n`, so `emit-sql --dialect postgres` on a document with nothing to
+  // rewrite dropped the blank lines between statements. Identity must stay
+  // identity (same contract as `transform_document`).
+  let rendered = "SELECT 1;\n\nSELECT 2;\n"
+  assert_eq(emit_sql_with_dialect(rendered, "postgres"), rendered)
+  // 双引号标识符内的 `;` 不得切分(R255):PG 标识符可以合法含分号。
+  let quoted = "INSERT OVERWRITE TABLE t SELECT \"a;b\" FROM s;\nSELECT 2;"
+  assert_eq(
+    emit_sql_with_dialect(quoted, "postgres"),
+    "DELETE FROM t;\nINSERT INTO t SELECT \"a;b\" FROM s;\nSELECT 2;",
+  )
 }
 
 ///|
@@ -177,12 +227,31 @@ test "doctor: exact in-memory checks pass without sample files" {
 test "is_known_command: exact whitelist only" {
   for
     c in [
-      "emit-sql", "emit-plan", "deps", "graph", "lint", "dialect", "dialect-diff",
-      "preflight", "doctor", "run",
+      "emit-sql", "emit-plan", "emit-plan-db", "deps", "graph", "lint", "dialect",
+      "dialect-diff", "preflight", "doctor", "run",
     ] {
     assert_true(is_known_command(c))
   }
   assert_false(is_known_command("lnt"))
   assert_false(is_known_command("emit_sql"))
   assert_false(is_known_command(""))
+}
+
+///|
+/// R247: flag validation. Unrecognized flags and malformed values are usage
+/// errors — before, `--dtae` / `--render-mode strcit` / `--date 20261301`
+/// were silently ignored and the CLI produced unrendered output at exit 0.
+test "cli_flag_error: unknown flags and bad values are rejected (R247)" {
+  assert_eq(cli_flag_error(["t.vsql"]), None)
+  assert_true(cli_flag_error(["--expand-loops", "t.vsql"]) is None)
+  assert_eq(cli_flag_error(["--date", "20261203", "t.vsql"]), None)
+  assert_eq(cli_flag_error(["--date", "2026-12-03", "t.vsql"]), None)
+  assert_true(cli_flag_error(["--render-mode", "lenient", "t.vsql"]) is None)
+  assert_true(cli_flag_error(["--render-mode", "strict", "t.vsql"]) is None)
+  assert_true(cli_flag_error(["--dtae", "20261203", "t.vsql"]) is Some(_))
+  assert_true(cli_flag_error(["--nope", "t.vsql"]) is Some(_))
+  assert_true(cli_flag_error(["--render-mode", "strcit", "t.vsql"]) is Some(_))
+  assert_true(cli_flag_error(["--date", "20261301", "t.vsql"]) is Some(_))
+  assert_true(cli_flag_error(["--date"]) is Some(_))
+  assert_true(cli_flag_error(["-o"]) is Some(_))
 }
