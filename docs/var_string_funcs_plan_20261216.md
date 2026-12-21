@@ -78,3 +78,14 @@
 - `regex_replace` 编译期实现**未交付**——正则依赖各后端行为差异，延后单独立项（届时评估 core 内置 Regex）。
 - `like` 未实现——SQL LIKE 语义属执行引擎，编译期透传即可（维持 §2 排除裁定）。
 - `E_VAR_BAD_FUNC` 未落为 error 级诊断——实现取 lenient 回退透传（未知函数不阻断编译），与日期表达式 MissingBase 处置一致；strict 侧是否升级为 error 留待后续裁定。
+
+## 6. 实现现状（2026-12-17 巡检核对）
+
+- 已交付：R233 一级、R234 二级、R235 除 `regex_replace`/`like` 外的判断族与 `count`、R236 嵌套调用、R237 金样 365 + USAGE/GRAMMAR_NOTES。
+- **未交付**：`regex_replace`、`like`（§2/§5 曾列为三级）。它们与其余未知函数名一样走 lenient 原样透传；文档不再声称已实现，避免「文档即事实」漂移。
+- **裁定修正（E_VAR_BAD_FUNC → lenient 透传）**：§2/§3 的「未识别函数名 → `E_VAR_BAD_FUNC`」未落地，且不应落地——现网 `@var` 右值可引用 runtime 函数（如 `get_months(run_date, 3)`），编译期报错会阻断合法下沉。当前实现为**原样透传**，见 `GRAMMAR_NOTES §G`。
+- **嵌套深度**：未设 `E_VAR_DEEP` 硬上限；函数调用嵌套为结构性递归天然终止，仅变量自引用由深度闸门（>5 回退原值）兜底，防 `A <- upper(A)` 死循环。
+- 巡检修复（R238）：引号内右括号切参、`substr` 负长度/越界、自引用死循环；锁见 `core/strfunc_wbtest.mbt` / `core/strfunc_test.mbt`。
+- 巡检修复（R243）：`join` 参数顺序（逗号列表 + 目标分隔符）、`substr` 超大长度 Int32 回绕、`format`/`sprintf` 非 BMP 模板文本丢失；锁见 `core/strfunc_test.mbt`。
+- 巡检修复（R244）：结构化 check 的 `k=v` 选项改用整段切分（`--@check need=表😀` 不再截成 `表`，此前 §6 记为已知缺口）；锁见 `core/check_parse_test.mbt`。
+- 巡检修复（R249）：`length` / `substr` / `indexof` / `pad*` 由 UTF-16 码元坐标改为**字符（码点）坐标**——`length('😀')` = 1、`substr('😀abc','0','1')` = `😀`（此前切出孤立代理项后被静默丢弃为空串）、`indexof('😀a','a')` = 1、`pad('😀','3')` = `00😀`；锁见 `core/strfunc_test.mbt`，裁定见 GRAMMAR_NOTES §N。
