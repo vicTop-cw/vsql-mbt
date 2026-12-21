@@ -5,7 +5,7 @@
     {
       "name": "dt",
       "value": "2026-11-28",
-      "line": 1
+      "line": 2
     }
   ],
   "loops": [],
@@ -28,11 +28,11 @@
   "saves": [
     {
       "path": "out/a.sql",
-      "line": 2
+      "line": 4
     },
     {
       "path": "out/b.sql",
-      "line": 3
+      "line": 5
     }
   ],
   "segments": [

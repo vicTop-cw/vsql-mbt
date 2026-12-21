@@ -20,13 +20,6 @@
       "partitions": [],
       "full_table_scan": false,
       "text": "--@loop lp1(var, 'x')\nSELECT ${var};\n--@endloop"
-    },
-    {
-      "line": 3,
-      "deps": [],
-      "partitions": [],
-      "full_table_scan": false,
-      "text": "--@endloop"
     }
   ],
   "saves": [],

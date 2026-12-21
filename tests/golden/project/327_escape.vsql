@@ -1,2 +1,4 @@
---@var dt 2026-11-28
+--@var {
+  dt <- '2026-11-28';
+--}
 SELECT '$${dt}' AS lit, '$$' AS dollar, '{{dt}}' AS brace FROM dwh.e1;

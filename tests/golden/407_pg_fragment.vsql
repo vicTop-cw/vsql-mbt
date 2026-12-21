@@ -1,3 +1,5 @@
---@var schema ods
+--@var {
+  schema <- 'ods';
+--}
 --@include 407_frag.sql
 SELECT * FROM ${schema}.users;

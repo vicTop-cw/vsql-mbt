@@ -1,0 +1,3 @@
+SELECT 1;
+--@check result=off
+SELECT count(*) FROM t1;

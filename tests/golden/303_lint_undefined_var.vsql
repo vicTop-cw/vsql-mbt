@@ -1,2 +1,4 @@
---@var a 1
+--@var {
+  a <- '1';
+--}
 SELECT '${nope}' FROM dwh.l3 WHERE dt = '2026-11-28';

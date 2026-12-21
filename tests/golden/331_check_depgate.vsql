@@ -1,0 +1,3 @@
+SELECT 1;
+--@depgate need=20261112
+SELECT count(*) FROM t1;

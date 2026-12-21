@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "template": "tests/golden/332_check_resgate.vsql",
+  "vars": [],
+  "loops": [],
+  "checks": [
+    {
+      "rule": "",
+      "target": "",
+      "op": "",
+      "expected": "",
+      "spec": "result min=1",
+      "line": 2,
+      "mode": "result",
+      "opts": {
+        "min": "1"
+      }
+    }
+  ],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "SELECT 1;"
+    },
+    {
+      "line": 2,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "t1",
+          "line": 3
+        }
+      ],
+      "partitions": [],
+      "full_table_scan": true,
+      "text": "--@resgate min=1\nSELECT count(*) FROM t1;"
+    }
+  ],
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/332_check_resgate.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    },
+    {
+      "key": "tests/golden/332_check_resgate.vsql#2",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
+}

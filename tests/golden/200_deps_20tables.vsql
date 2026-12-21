@@ -1,5 +1,7 @@
---@var dt 2026-11-28
---@var schema dwh
+--@var {
+  dt <- '2026-11-28';
+  schema <- 'dwh';
+--}
 INSERT OVERWRITE TABLE ${schema}.t02 PARTITION (dt='${dt}')
 SELECT x FROM ${schema}.t01_src WHERE dt = '${dt}'
 

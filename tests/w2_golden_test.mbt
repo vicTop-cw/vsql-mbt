@@ -373,3 +373,84 @@ test "w2 golden 313 lint full scan multi" {
 test "w2 golden 314 lint var defined ok" {
   run_lint_golden("314_lint_var_defined_ok")
 }
+
+///|
+/// 331-336 check 语料归位（PLAN_ALIGN_CLIP S9 → PLAN_DAG D6）：
+/// 201-206 旧编号停用，六例金样落 tests/golden/（mode/opts 由 CLI emit-plan 生成）。
+test "w2 golden 331 check depgate" {
+  run_plan_golden("331_check_depgate")
+}
+
+///|
+test "w2 golden 332 check resgate" {
+  run_plan_golden("332_check_resgate")
+}
+
+///|
+test "w2 golden 333 check result off" {
+  run_plan_golden("333_check_result_off")
+}
+
+///|
+test "w2 golden 334 check assert meta" {
+  run_plan_golden("334_check_assert_meta")
+}
+
+///|
+test "w2 golden 335 check wait" {
+  run_plan_golden("335_check_wait")
+}
+
+///|
+test "w2 golden 336 check legacy" {
+  run_plan_golden("336_check_legacy")
+}
+
+///|
+/// T0.4.1: 再渲染幂等——同一 doc 两次 render 逐字节一致（W8 验收「两次渲染
+/// 逐字节一致」的对账片；render 是纯函数，确定性由 core.render 保证）。
+test "w8 rerender: two renders byte-identical" {
+  let doc = scan2("100_plan_basic")
+  let r1 = match @core.render(doc, resolve2) {
+    Ok(s) => s
+    Err(e) => abort("render 1: \{e.code}")
+  }
+  let r2 = match @core.render(doc, resolve2) {
+    Ok(s) => s
+    Err(e) => abort("render 2: \{e.code}")
+  }
+  assert_eq(r1, r2)
+}
+
+///|
+/// T0.4.1: emit-plan 双跑逐字节一致（plan.json 幂等——CLI emit-plan 的
+/// 确定性对账片，W8 验收「plan.json 幂等」）。
+test "w8 plan-idempotent: emit_plan byte-identical across builds" {
+  let doc = scan2("100_plan_basic")
+  let rendered = match @core.render(doc, resolve2) {
+    Ok(s) => s
+    Err(e) => abort("render: \{e.code}")
+  }
+  let p1 = @emit.emit_plan(@emit.build_plan(doc, rendered, "t.vsql"))
+  let p2 = @emit.emit_plan(@emit.build_plan(doc, rendered, "t.vsql"))
+  assert_eq(p1, p2)
+}
+
+///|
+/// T0.4.1: plan_to_sql 与 plan.json 同内容对账（§2 输出契约——plan.db 脚本
+/// 由同一 plan 派生，两视图一致；空 plan 的 meta-only 脚本已由 plan_db_test 覆盖）。
+test "w8 plan-sql: plan_to_sql derived from same plan as emit_plan" {
+  let doc = scan2("100_plan_basic")
+  let rendered = match @core.render(doc, resolve2) {
+    Ok(s) => s
+    Err(e) => abort("render: \{e.code}")
+  }
+  // R258: build_plan 的 template 参数必须就是被测的黄金模板路径——旧用例
+  // 传的是 "t.vsql" 却断言脚本里含 "tests/golden/100_plan_basic.vsql"，
+  // 任何实现都不可能满足（该用例此前从未被编进测试二进制，故长期假绿）。
+  let plan = @emit.build_plan(doc, rendered, "tests/golden/100_plan_basic.vsql")
+  let sql = @emit.plan_to_sql(plan)
+  // 两视图同源：plan.db 脚本必含 plan.json 的 template 与首个 vars 值。
+  assert_true(sql.contains("tests/golden/100_plan_basic.vsql"))
+  assert_true(sql.contains("INSERT INTO vars"))
+}

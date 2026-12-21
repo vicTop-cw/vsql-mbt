@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "template": "tests/golden/334_check_assert_meta.vsql",
+  "vars": [],
+  "loops": [],
+  "checks": [
+    {
+      "rule": "",
+      "target": "",
+      "op": "",
+      "expected": "",
+      "spec": "assert expect=>0 meta=1",
+      "line": 2,
+      "mode": "assert",
+      "opts": {
+        "expect": ">0"
+      }
+    }
+  ],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "SELECT 1;"
+    },
+    {
+      "line": 2,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "t1",
+          "line": 3
+        }
+      ],
+      "partitions": [],
+      "full_table_scan": true,
+      "text": "--@check assert expect=>0 meta=1\nSELECT count(*) FROM t1;"
+    }
+  ],
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/334_check_assert_meta.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    },
+    {
+      "key": "tests/golden/334_check_assert_meta.vsql#2",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
+}

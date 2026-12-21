@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "template": "tests/golden/336_check_legacy.vsql",
+  "vars": [],
+  "loops": [],
+  "checks": [
+    {
+      "rule": "",
+      "target": "rows_loaded",
+      "op": ">",
+      "expected": "0",
+      "spec": "rows_loaded > 0",
+      "line": 2,
+      "mode": "legacy",
+      "opts": {}
+    }
+  ],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "SELECT 1;"
+    },
+    {
+      "line": 2,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "t1",
+          "line": 3
+        }
+      ],
+      "partitions": [],
+      "full_table_scan": true,
+      "text": "--@check rows_loaded > 0\nSELECT count(*) FROM t1;"
+    }
+  ],
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/336_check_legacy.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    },
+    {
+      "key": "tests/golden/336_check_legacy.vsql#2",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
+}

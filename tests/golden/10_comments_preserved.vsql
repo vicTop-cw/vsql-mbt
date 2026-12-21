@@ -1,4 +1,6 @@
---@var dt 2026-11-28
+--@var {
+  dt <- '2026-11-28';
+--}
 -- line comment about the job
 /* block comment
    spanning lines */

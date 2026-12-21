@@ -1,0 +1,3 @@
+SELECT 1;
+--@check wait(interval=60, timeout=1200)
+SELECT count(*) FROM t1;

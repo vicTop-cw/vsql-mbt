@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "template": "tests/golden/333_check_result_off.vsql",
+  "vars": [],
+  "loops": [],
+  "checks": [
+    {
+      "rule": "",
+      "target": "",
+      "op": "",
+      "expected": "",
+      "spec": "result=off",
+      "line": 2,
+      "mode": "dep",
+      "opts": {
+        "result": "off"
+      }
+    }
+  ],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "SELECT 1;"
+    },
+    {
+      "line": 2,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "t1",
+          "line": 3
+        }
+      ],
+      "partitions": [],
+      "full_table_scan": true,
+      "text": "--@check result=off\nSELECT count(*) FROM t1;"
+    }
+  ],
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/333_check_result_off.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    },
+    {
+      "key": "tests/golden/333_check_result_off.vsql#2",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
+}

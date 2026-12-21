@@ -1,0 +1,3 @@
+SELECT 1;
+--@check assert expect=>0 meta=1
+SELECT count(*) FROM t1;

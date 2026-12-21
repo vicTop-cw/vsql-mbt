@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "template": "tests/golden/335_check_wait.vsql",
+  "vars": [],
+  "loops": [],
+  "checks": [
+    {
+      "rule": "",
+      "target": "",
+      "op": "",
+      "expected": "",
+      "spec": "wait(interval=60, timeout=1200)",
+      "line": 2,
+      "mode": "dep",
+      "opts": {
+        "wait": "interval=60,timeout=1200"
+      }
+    }
+  ],
+  "statements": [
+    {
+      "line": 1,
+      "deps": [],
+      "partitions": [],
+      "full_table_scan": false,
+      "text": "SELECT 1;"
+    },
+    {
+      "line": 2,
+      "deps": [
+        {
+          "kind": "read",
+          "table": "t1",
+          "line": 3
+        }
+      ],
+      "partitions": [],
+      "full_table_scan": true,
+      "text": "--@check wait(interval=60, timeout=1200)\nSELECT count(*) FROM t1;"
+    }
+  ],
+  "saves": [],
+  "segments": [
+    {
+      "key": "tests/golden/335_check_wait.vsql#1",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    },
+    {
+      "key": "tests/golden/335_check_wait.vsql#2",
+      "transforms": [],
+      "sinks": [],
+      "dialect": ""
+    }
+  ]
+}

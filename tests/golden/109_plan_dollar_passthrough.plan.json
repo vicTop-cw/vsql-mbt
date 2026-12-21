@@ -5,7 +5,7 @@
     {
       "name": "dt",
       "value": "2026-11-28",
-      "line": 1
+      "line": 2
     }
   ],
   "loops": [],
@@ -22,7 +22,7 @@
       ],
       "partitions": [],
       "full_table_scan": false,
-      "text": "SELECT $5 AS usd, '2026-11-28' AS p FROM dwh.d1 WHERE dt = '2026-11-28';\nSELECT '${x' AS raw;"
+      "text": "SELECT $5 AS usd, '2026-11-28' AS p FROM dwh.d1 WHERE dt = '2026-11-28';"
     },
     {
       "line": 2,
@@ -42,4 +42,3 @@
     }
   ]
 }
-

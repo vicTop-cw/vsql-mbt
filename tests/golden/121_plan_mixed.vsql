@@ -1,5 +1,7 @@
---@var dt 2026-11-28
---@var schema dwh
+--@var {
+  dt <- '2026-11-28';
+  schema <- 'dwh';
+--}
 --@check rows_loaded > 0
 --@save 'out/mixed.sql'
 --@loop i in 1..2

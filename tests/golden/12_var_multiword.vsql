@@ -1,3 +1,5 @@
---@var message hello world
---@var empty_like x y z
+--@var {
+  message <- 'hello world';
+  empty_like <- 'x y z';
+--}
 SELECT '${message}', '${empty_like}';

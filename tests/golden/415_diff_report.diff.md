@@ -33,12 +33,14 @@ vsql template placeholders are named `${name}` and are consumed at render time i
 
 ## 4. Same template, both dialects
 
-`transform_statement` rewrites Spark `INSERT OVERWRITE TABLE` into the PostgreSQL equivalent (DELETE + INSERT overwrite semantics), so the postgres emit below differs from spark accordingly. Escaping / placeholders / type mapping differences live above.
+The PostgreSQL transform rewrites every Spark `INSERT OVERWRITE TABLE` statement in the document (DELETE + INSERT overwrite semantics, applied per statement via `transform_document`), so the postgres emit below differs from spark accordingly. Escaping / placeholders / type mapping differences live above.
 
 Template:
 
 ```vsql
---@var dt 2026-11-28
+--@var {
+  dt <- '2026-11-28';
+--}
 INSERT OVERWRITE TABLE dwh.orders_daily PARTITION (dt='${dt}')
 SELECT id FROM ods.orders WHERE dt = '${dt}';
 

@@ -1,3 +1,5 @@
---@var dt 2026-11-28
+--@var {
+  dt <- '2026-11-28';
+--}
 --@endloop
 SELECT x FROM dwh.l2 WHERE dt = '${dt}';

@@ -1,3 +1,5 @@
---@var schema dwh
+--@var {
+  schema <- 'dwh';
+--}
 --@include 08_frag.sql
 SELECT 'done';

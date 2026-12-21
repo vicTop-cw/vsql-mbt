@@ -1,2 +1,4 @@
---@var dt 2026-11-28
+--@var {
+  dt <- '2026-11-28';
+--}
 SELECT `col1`, `col2` FROM `dwh`.`qt1` WHERE dt = '${dt}';

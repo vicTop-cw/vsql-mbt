@@ -1,2 +1,4 @@
---@var dt 2026-11-28
+--@var {
+  dt <- '2026-11-28';
+--}
 DELETE FROM dwh.l6 WHERE 1 = 1;

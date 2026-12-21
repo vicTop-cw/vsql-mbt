@@ -1,3 +1,5 @@
 --@note this is unknown
---@var dt 2026-11-28
+--@var {
+  dt <- '2026-11-28';
+--}
 SELECT x FROM dwh.u1 WHERE dt = '${dt}';

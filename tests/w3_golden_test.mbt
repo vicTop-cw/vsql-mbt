@@ -218,3 +218,61 @@ test "emit dot: dependency graph (W8 second format)" {
     dot, "digraph G {\n  rankdir=LR;\n  \"ods_orders\" [label=\"ods.orders\"];\n  \"dwd_orders_daily\" [label=\"dwd.orders_daily\"];\n  \"ods_orders\" -> \"dwd_orders_daily\";\n}\n",
   )
 }
+
+///|
+/// R258: `a.b` and `a_b` are two different tables that sanitize to the same
+/// DOT id. `emit_dot` used to dedup nodes by the *sanitized* id, so the pair
+/// collapsed into one node (`a_b`) plus a `a_b -> a_b` self-loop: one table
+/// disappeared and the graph lied. It now shares `emit_mermaid`'s two-pass
+/// collision resolution (colliding ids get a hash suffix).
+test "emit dot: colliding sanitized ids keep both nodes (R258)" {
+  let report = @analyze.extract_deps("INSERT INTO `a.b` SELECT * FROM `a_b`;\n")
+  let dot = @emit.emit_dot(report)
+  assert_true(dot.contains("[label=\"a_b\"]"))
+  assert_true(dot.contains("[label=\"a.b\"]"))
+  // 两个节点各带唯一前缀 id；不再自环。
+  assert_false(dot.contains("\"a_b\" -> \"a_b\""))
+}
+
+///|
+/// R258: a table name carrying a double quote (PG/Spark `"a""b"` folds to
+/// `a"b`) must not break the DOT/Mermaid document. Both renderers used to
+/// paste the label verbatim — `label="a"b"` and `["a"b"]` are unparseable.
+test "emit dot/mermaid: quote in table name is escaped (R258)" {
+  let report = @analyze.extract_deps(
+    "INSERT INTO dst SELECT * FROM \"a\"\"b\";\n",
+  )
+  let dot = @emit.emit_dot(report)
+  assert_true(dot.contains("[label=\"a\\\"b\"]"))
+  let mmd = @emit.emit_mermaid(report)
+  assert_true(mmd.contains("[\"a#quot;b\"]"))
+}
+
+///|
+/// T0.3.2: preflight severity overrides — W_UNCOVERED_DEP upgraded to error
+/// flips the gate (E: prefix => ok()==false). Empty severity = plain gate.
+test "w3 preflight severity: W->E upgrade flips the gate" {
+  let input = "SELECT x FROM dwh.dim;\n"
+  let plain = @analyze.preflight(input)
+  assert_true(plain.ok())
+  let upgraded = @analyze.preflight_with_severity(input, [
+    ("W_UNCOVERED_DEP", "error"),
+  ])
+  assert_false(upgraded.ok())
+  let mut has_e = false
+  for f in upgraded.findings {
+    if f.code == "W_UNCOVERED_DEP" && f.level == "error" {
+      has_e = true
+    }
+  }
+  assert_true(has_e)
+}
+
+///|
+/// T0.3.2: empty severity table yields the plain preflight result (no-op).
+test "w3 preflight severity: empty table is a no-op" {
+  let input = "SELECT x FROM dwh.dim;\n"
+  let plain = @analyze.preflight(input)
+  let noop = @analyze.preflight_with_severity(input, [])
+  assert_eq(noop.ok(), plain.ok())
+}

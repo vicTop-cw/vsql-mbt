@@ -5,12 +5,12 @@
     {
       "name": "dt",
       "value": "2026-11-28",
-      "line": 1
+      "line": 2
     },
     {
       "name": "schema",
       "value": "dwh",
-      "line": 2
+      "line": 3
     }
   ],
   "loops": [
@@ -18,8 +18,8 @@
       "name": "i",
       "start": "1",
       "end": "2",
-      "line": 5,
-      "end_line": 8,
+      "line": 7,
+      "end_line": 10,
       "mode": "static"
     }
   ],
@@ -30,7 +30,7 @@
       "op": ">",
       "expected": "0",
       "spec": "rows_loaded > 0",
-      "line": 3,
+      "line": 5,
       "mode": "legacy",
       "opts": {}
     }
@@ -63,7 +63,7 @@
   "saves": [
     {
       "path": "out/mixed.sql",
-      "line": 4
+      "line": 6
     }
   ],
   "segments": [
@@ -75,4 +75,3 @@
     }
   ]
 }
-
