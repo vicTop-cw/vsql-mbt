@@ -384,27 +384,28 @@ pub fn first_code(codes : Array[String]) -> String {
 
 ///|
 /// Splits `s` on whitespace into non-empty tokens.
+///
+/// R244: tokens are cut as whole substrings. The old per-character rebuild
+/// (`s[i:i + 1]`) split surrogate pairs, so an option value holding a
+/// non-BMP character (`--@check need=表😀`) was silently truncated to `表`
+/// in `plan.json` (same family as BUG-12/15).
 fn split_words(s : String) -> Array[String] {
   let out : Array[String] = []
-  let mut cur = StringBuilder()
   let n = s.length()
+  let mut start = 0
   let mut i : Int32 = 0
   while i < n {
     let c = s[i]
     if c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D {
-      let t = cur.to_string()
-      if !t.is_empty() {
-        out.push(t)
+      if i > start {
+        out.push(s[start:i].to_owned())
       }
-      cur = StringBuilder()
-    } else {
-      cur.write_stringview(s[i:i + 1])
+      start = i + 1
     }
     i = i + 1
   }
-  let t = cur.to_string()
-  if !t.is_empty() {
-    out.push(t)
+  if n > start {
+    out.push(s[start:].to_owned())
   }
   out
 }

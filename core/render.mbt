@@ -573,6 +573,11 @@ pub fn expand_loops(
                   while k <= ev {
                     let mut m = i + 1
                     while m < j {
+                      // R258: 迭代体必须继承调用层的 mode/base。旧实现只传
+                      // 前六个位置参数(默认值 Lenient/None),于是静态展开的
+                      // 循环体里 `--date` 基准被丢弃(`{run_date}` 原样透传)、
+                      // `--render-mode strict` 也不再报未绑定变量——同一份文件
+                      // 的循环内/外渲染口径分叉。
                       match
                         render_seg_into(
                           segs[m],
@@ -581,6 +586,8 @@ pub fn expand_loops(
                           name,
                           k.to_string(),
                           parts,
+                          mode~,
+                          base~,
                         ) {
                         Err(e) => return Err(e)
                         Ok(_) => ()

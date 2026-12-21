@@ -109,17 +109,29 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
               ),
             )
           }
-          segments.push(BlockStart(name, line_no, line))
-          block_open = true
-          block_line = line_no
           if trimmed.has_suffix("--}") {
-            // Inline form: `--@block name { stmt; stmt --}`
-            let body = trimmed[brace + 1:trimmed.length() - 3].trim().to_owned()
+            // Inline form: `--@block name { stmt; stmt --}`.
+            //
+            // R254: `brace` indexes `rest` (= `trimmed[8:]`), so the body must
+            // be sliced from `rest` too. Slicing `trimmed` at `brace + 1`
+            // dropped the 8-char `--@block` prefix and rendered garbage
+            // (`lock b1 { SET x = 1;`) as SQL — plan got 3 ghost statements
+            // and a duplicated source line. The region is also normalized to
+            // header / body / `--}` so render emits each piece once.
+            let body = rest[brace + 1:rest.length() - 3].trim().to_owned()
+            let header = match line.find("{") {
+              Some(p) => line[0:p + 1].to_owned()
+              None => trimmed[0:8 + brace + 1].to_owned()
+            }
+            segments.push(BlockStart(name, line_no, header))
             if !body.is_empty() {
               segments.push(Raw(body, line_no))
             }
-            segments.push(BlockEnd(line, line_no))
-            block_open = false
+            segments.push(BlockEnd("--}", line_no))
+          } else {
+            segments.push(BlockStart(name, line_no, line))
+            block_open = true
+            block_line = line_no
           }
         }
       }
@@ -136,7 +148,24 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
           ),
         )
       }
-      let rest_raw = trimmed[7:].trim().to_owned()
+      // R254: inline body form `--@loop … { stmt; … --}`. Without this the
+      // body was folded into `end` (`2 { SELECT …; --}`) — a literal range
+      // was misread as non-literal (mode=dynamic), `end_line` stayed -1, and
+      // the loop never got a loop segment at all. Mirror the inline
+      // `--@block` normalization: header / body / `--}`, one node.
+      let mut inline_body = ""
+      let mut header = trimmed
+      if trimmed.has_suffix("--}") {
+        match trimmed.find("{") {
+          Some(bp) => {
+            inline_body = trimmed[bp + 1:trimmed.length() - 3].trim().to_owned()
+            header = trimmed[0:bp + 1].to_owned()
+          }
+          None => ()
+        }
+      }
+      let inline_loop = header.length() < trimmed.length()
+      let rest_raw = header[7:].trim().to_owned()
       // v2 块式头部（`--@loop ... {`，由统一的 `--}` 收尾）里的 `{` 只是
       // 块开启符，不属于范围/参数文本——先剥掉，否则 `1..2 {` 会被当成
       // 非字面量 end 而误降级为 dynamic（`--expand-loops` 因此失效）。
@@ -252,14 +281,36 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
             ),
           )
         }
-        open_stack.push(loops.length())
+        if !inline_loop {
+          open_stack.push(loops.length())
+        }
         // paren 款无字面量范围 → mode=dynamic(§2.2)。
         loops.push(
           LoopSpec(
-            final_name, "", "", line_no, -1, pwid, "dynamic", var_name, sep,
+            final_name,
+            "",
+            "",
+            line_no,
+            if inline_loop {
+              line_no
+            } else {
+              -1
+            },
+            pwid,
+            "dynamic",
+            var_name,
+            sep,
           ),
         )
-        segments.push(LoopStart(final_name, "", "", line_no, line))
+        if inline_loop {
+          segments.push(LoopStart(final_name, "", "", line_no, header))
+          if !inline_body.is_empty() {
+            segments.push(Raw(inline_body, line_no))
+          }
+          segments.push(LoopEnd("--}", line_no))
+        } else {
+          segments.push(LoopStart(final_name, "", "", line_no, line))
+        }
       } else {
         // range 形态:mbt 私有扩展(非三方规范,§4 速查)。
         let (name, range_full) = split_once_str(rest, " in ")
@@ -322,21 +373,35 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
             ),
           )
         }
-        open_stack.push(loops.length())
+        if !inline_loop {
+          open_stack.push(loops.length())
+        }
         loops.push(
           LoopSpec(
             name,
             start,
             end,
             line_no,
-            -1,
+            if inline_loop {
+              line_no
+            } else {
+              -1
+            },
             pwid,
             loop_mode(start, end),
             "",
             "",
           ),
         )
-        segments.push(LoopStart(name, start, end, line_no, line))
+        if inline_loop {
+          segments.push(LoopStart(name, start, end, line_no, header))
+          if !inline_body.is_empty() {
+            segments.push(Raw(inline_body, line_no))
+          }
+          segments.push(LoopEnd("--}", line_no))
+        } else {
+          segments.push(LoopStart(name, start, end, line_no, line))
+        }
       }
     } else if is_annotation(trimmed, "--@endloop") {
       if open_stack.length() > 0 {
@@ -657,11 +722,17 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
       // Unified block terminator (W6): closes the open `--@block`, else the
       // open `--@loop` (both `--@endloop` and `--}` are accepted for loops).
       let body = trimmed[0:trimmed.length() - 3].trim().to_owned()
-      if !body.is_empty() {
+      let has_body = !body.is_empty()
+      if has_body {
         segments.push(Raw(body, line_no))
       }
+      // R254: SQL before the terminator (`SELECT 2; --}`) is pushed as its own
+      // Raw, so the terminator segment must carry only `--}`. Using the whole
+      // source line here rendered the SQL twice — the statement ran twice
+      // downstream.
+      let term_raw = if has_body { "--}" } else { line }
       if block_open {
-        segments.push(BlockEnd(line, line_no))
+        segments.push(BlockEnd(term_raw, line_no))
         block_open = false
       } else if open_stack.length() > 0 {
         let idx : Int32 = open_stack[open_stack.length() - 1]
@@ -678,7 +749,7 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
           l.loop_var,
           l.sep,
         )
-        segments.push(LoopEnd(line, line_no))
+        segments.push(LoopEnd(term_raw, line_no))
       } else {
         return Err(
           VsqlError(
@@ -751,19 +822,34 @@ fn has_non_var_segment(segs : Array[Segment]) -> Bool {
 }
 
 ///|
-/// Splits on `;` (naive; used for the one-line `--@var { a <- 'x'; b <- 'y' --}` form).
+/// Splits on top-level `;` — used for the one-line `--@var { a <- 'x'; b <- 'y' --}`
+/// form and for multi-line block bodies.
+///
+/// R242: `;` inside a single-quoted literal does NOT split (`A <- 'x;y'` stays
+/// one entry), and the pieces are cut as whole substrings. The old
+/// per-character rebuild (`s[i:i + 1]`) split surrogate pairs, so non-BMP
+/// characters (emoji, rare CJK) were silently dropped from `--@var` values.
 fn split_semis(s : String) -> Array[String] {
   let out : Array[String] = []
-  let mut cur = StringBuilder()
-  for i = 0; i < s.length(); i = i + 1 {
-    if s[i] == 0x3B {
-      out.push(cur.to_string())
-      cur = StringBuilder()
-    } else {
-      cur.write_stringview(s[i:i + 1])
+  let len = s.length()
+  let mut start = 0
+  let mut in_quote = false
+  let mut i = 0
+  while i < len {
+    let c = s[i].to_int()
+    if in_quote {
+      if c == 0x27 { // '
+        in_quote = false
+      }
+    } else if c == 0x27 {
+      in_quote = true
+    } else if c == 0x3B { // ;
+      out.push(s[start:i].to_owned())
+      start = i + 1
     }
+    i = i + 1
   }
-  out.push(cur.to_string())
+  out.push(s[start:].to_owned())
   out
 }
 
@@ -917,28 +1003,40 @@ fn apply_var_entries(
 /// Splits `s` on every **top-level** `,` (commas inside `[...]` belong to a
 /// segment list and are kept; no trimming — callers trim). Required for
 /// `--@after c.vsql#[1,3,5]`.
+///
+/// R248: runs between separators are copied as whole substrings. The old
+/// per-unit rebuild (`write_stringview(s[i:i + 1])`) split surrogate pairs, so
+/// `--@after 表😀.vsql#1` lost the emoji and resolved to `表.vsql` — a silent
+/// cross-file dependency pointing at a file that does not exist.
 fn split_comma(s : String) -> Array[String] {
   let out : Array[String] = []
-  let mut cur = StringBuilder()
+  let mut sb = StringBuilder()
   let mut depth : Int32 = 0
-  for i = 0; i < s.length(); i = i + 1 {
+  let mut seg : Int32 = 0
+  let n = s.length()
+  let mut i : Int32 = 0
+  while i < n {
     let c = s[i]
     if c == 0x5B {
       depth = depth + 1
-      cur.write_stringview(s[i:i + 1])
     } else if c == 0x5D {
       if depth > 0 {
         depth = depth - 1
       }
-      cur.write_stringview(s[i:i + 1])
     } else if c == 0x2C && depth == 0 {
-      out.push(cur.to_string())
-      cur = StringBuilder()
-    } else {
-      cur.write_stringview(s[i:i + 1])
+      if i > seg {
+        sb.write_stringview(s[seg:i])
+      }
+      out.push(sb.to_string())
+      sb = StringBuilder()
+      seg = i + 1
     }
+    i = i + 1
   }
-  out.push(cur.to_string())
+  if n > seg {
+    sb.write_stringview(s[seg:])
+  }
+  out.push(sb.to_string())
   out
 }
 
@@ -1527,27 +1625,110 @@ pub fn is_ident(s : String) -> Bool {
 /// Loop expansion strategy (§2.2): a literal range of ≤100 instances is
 /// static; >100 auto-downgrades to dynamic without an error; non-literal
 /// ranges are dynamic by definition.
+///
+/// R242: the instance count is computed in Int64. The old Int32 arithmetic
+/// wrapped — `0..4294967296` counted as 1 instance and was marked `static`,
+/// so `--expand-loops` would try to expand ~4.3 billion iterations. Static
+/// expansion also requires both bounds to fit Int32 (the iterator is Int32).
 fn loop_mode(start : String, end : String) -> String {
-  match (parse_int_lit(start), parse_int_lit(end)) {
-    (Some(s), Some(e)) => if e - s + 1 <= 100 { "static" } else { "dynamic" }
-    _ => "dynamic"
+  let fits_int32 = parse_int_lit(start) is Some(_) &&
+    parse_int_lit(end) is Some(_)
+  match loop_instance_count(start, end) {
+    Some(c) => if fits_int32 && c <= 100L { "static" } else { "dynamic" }
+    None => "dynamic"
   }
 }
 
 ///|
-/// Parses a non-negative decimal integer literal; `None` otherwise.
+/// Number of instances of a literal `start..end` range (`end - start + 1`),
+/// computed in Int64 so literal bounds up to ±10^18 cannot wrap. Returns
+/// `None` when either bound is not a decimal integer literal or has more
+/// than 18 digits (callers must then fall back to `dynamic`, and lint must
+/// treat the range as over the cap).
+pub fn loop_instance_count(start : String, end : String) -> Int64? {
+  match (parse_loop_bound(start), parse_loop_bound(end)) {
+    (Some(s), Some(e)) => Some(e - s + 1L)
+    _ => None
+  }
+}
+
+///|
+/// True when `s` has decimal integer literal shape: an optional leading `-`
+/// followed by at least one digit and nothing else.
+pub fn is_loop_bound_literal(s : String) -> Bool {
+  let n = s.length()
+  if n == 0 {
+    return false
+  }
+  let mut i = 0
+  if s[0] == 0x2D { // '-'
+    if n == 1 {
+      return false
+    }
+    i = 1
+  }
+  while i < n {
+    let c = s[i].to_int()
+    if c < 0x30 || c > 0x39 {
+      return false
+    }
+    i = i + 1
+  }
+  true
+}
+
+///|
+/// Overflow-safe decimal parse to Int64 (optional `-`). More than 18 digits
+/// returns `None` — 10^18 < 2^63, so accepted values can never wrap in the
+/// `end - start + 1` arithmetic done by `loop_instance_count`.
+fn parse_loop_bound(s : String) -> Int64? {
+  if !is_loop_bound_literal(s) {
+    return None
+  }
+  let mut i = 0
+  let mut neg = false
+  if s[0] == 0x2D {
+    neg = true
+    i = 1
+  }
+  if s.length() - i > 18 {
+    return None
+  }
+  let mut v = 0L
+  while i < s.length() {
+    v = v * 10L + (s[i].to_int() - 0x30).to_int64()
+    i = i + 1
+  }
+  Some(if neg { -v } else { v })
+}
+
+///|
+/// Parses a non-negative decimal integer literal that fits Int32; `None`
+/// otherwise.
+///
+/// R244: the old body accumulated into Int32 without an overflow check, so a
+/// long literal wrapped (`4294967297` -> `1`). `loop_mode` then saw a
+/// "fits Int32" bound and marked the range `static`, and `expand_loops`
+/// iterated the wrapped value — `--@loop i in 4294967297..4294967297
+/// --expand-loops` silently emitted `1` instead of downgrading to dynamic.
 fn parse_int_lit(s : String) -> Int32? {
   if s.is_empty() {
     return None
   }
   let mut n = 0
   let mut i = 0
+  let limit = 2147483647
   while i < s.length() {
     let c = s[i].to_int()
     if c < 0x30 || c > 0x39 {
       return None
     }
-    n = n * 10 + (c - 0x30)
+    let d = c - 0x30
+    // Compare before multiplying so the accumulator itself never wraps.
+    if n > (limit - d) / 10 {
+      return None
+    }
+    n = n * 10 + d
     i = i + 1
   }
   Some(n)

@@ -16,6 +16,37 @@ test "datefmt: basic variables" {
 }
 
 ///|
+/// R248: `civil_from_days` used `yoe / 36524` where the leap-correction term
+/// needs `yoe / 100`, so every base date with year-of-era >= 100 decoded up to
+/// three days early (`19991231` -> `19991228`). The 2026 fixtures sit at
+/// year-of-era 26 and masked it.
+test "datefmt: historical bases decode to the right day (R248)" {
+  assert_eq(@core.eval_date_expr("run_date", Some("19991231")), Ok("19991231"))
+  assert_eq(@core.eval_date_expr("run_date", Some("20000101")), Ok("20000101"))
+  assert_eq(@core.eval_date_expr("run_date", Some("20000301")), Ok("20000301"))
+  assert_eq(@core.eval_date_expr("run_date", Some("19600101")), Ok("19600101"))
+  assert_eq(
+    @core.eval_date_expr("run_date+1", Some("19991231")),
+    Ok("20000101"),
+  )
+}
+
+///|
+/// R248: pre-1970 bases have a negative day number, and `%` truncates toward
+/// zero — `(z + 3) % 7` went negative, so `run_week` failed and
+/// `run_week_begin` / `run_week_end` anchored on the wrong weekday
+/// (1969-12-27 Saturday yielded 1969-12-28 as "Monday").
+test "datefmt: ISO week arithmetic is correct before 1970 (R248)" {
+  let base : String? = Some("19691227")
+  assert_eq(@core.eval_date_expr("run_date-1", base), Ok("19691226"))
+  assert_eq(@core.eval_date_expr("run_week_begin", base), Ok("19691222"))
+  assert_eq(@core.eval_date_expr("run_week_end", base), Ok("19691228"))
+  assert_eq(@core.eval_date_expr("run_week+0", base), Ok("19691227"))
+  assert_eq(@core.eval_date_expr("run_week+0&3", base), Ok("19691224"))
+  assert_eq(@core.eval_date_expr("run_week+0&7", base), Ok("19691228"))
+}
+
+///|
 test "datefmt: single date offsets" {
   let base : String? = Some("20261203")
   assert_eq(@core.eval_date_expr("run_date-1", base), Ok("20261202"))
@@ -56,6 +87,21 @@ test "datefmt: invalid expressions" {
   assert_true(@core.eval_date_expr("run_month", base) is Err(_))
   // not a date expression at all
   assert_true(@core.is_date_expr("SELECT 1") is false)
+}
+
+///|
+/// R244: offsets that overflow Int32 must be rejected, not wrapped. The
+/// unchecked parser turned `4294967297` into `1`, so `run_date+4294967297`
+/// silently rendered the same date as `run_date+1`.
+test "datefmt: overflowing offset/count is rejected (R244)" {
+  let base : String? = Some("20261203")
+  assert_true(@core.eval_date_expr("run_date+4294967297", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_date-4294967297", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_month+2147483648", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_days>4294967297", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_days>1&4294967297", base) is Err(_))
+  // 边界值与普通值仍照常求值。
+  assert_eq(@core.eval_date_expr("run_date+1", base), Ok("20261204"))
 }
 
 ///|
@@ -152,4 +198,20 @@ test "datefmt: bugfind 第二批边界语料" {
   // w 边界: 周一起始(20261130)与周日结束(20261206)
   assert_eq(@core.eval_date_expr("run_week_begin", base), Ok("20261130"))
   assert_eq(@core.eval_date_expr("run_week_end", base), Ok("20261206"))
+}
+
+///|
+/// R247: the CLI gate for `--date` relies on this validator. It must accept
+/// the two documented forms and reject impossible / malformed bases (which
+/// used to slip through and leave `${run_date}` unrendered at exit 0).
+test "datefmt: is_valid_base_date accepts documented forms only (R247)" {
+  assert_true(@core.is_valid_base_date("20261203"))
+  assert_true(@core.is_valid_base_date("2026-12-03"))
+  assert_true(@core.is_valid_base_date("20240229")) // leap day
+  assert_false(@core.is_valid_base_date("20261301")) // month 13
+  assert_false(@core.is_valid_base_date("20260230")) // Feb 30
+  assert_false(@core.is_valid_base_date("2026123")) // 7 digits
+  assert_false(@core.is_valid_base_date("2026/12/03"))
+  assert_false(@core.is_valid_base_date(""))
+  assert_false(@core.is_valid_base_date("abcd1234"))
 }

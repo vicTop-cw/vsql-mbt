@@ -238,6 +238,28 @@ test "--@after parses the four forms (W6)" {
 }
 
 ///|
+/// R248: `--@after` targets must keep non-BMP characters. `split_comma` used
+/// to rebuild each run one UTF-16 unit at a time, so `表😀.vsql` degraded to
+/// `表.vsql` — a dependency on a file that does not exist.
+test "--@after keeps non-BMP characters in targets and segment lists (R248)" {
+  match
+    @core.scan(
+      "--@after 表😀.vsql#[1,3]\n--@after 库😀/a.vsql, b😀.vsql#2\nSELECT 1;\n",
+    ) {
+    Err(e) => abort("unexpected scan error: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.afters.length(), 3)
+      assert_eq(doc.afters[0].file, "表😀.vsql")
+      assert_eq(doc.afters[0].segs.length(), 2)
+      assert_eq(doc.afters[0].segs[1], "3")
+      assert_eq(doc.afters[1].file, "库😀/a.vsql")
+      assert_eq(doc.afters[2].file, "b😀.vsql")
+      assert_eq(doc.afters[2].segs[0], "2")
+    }
+  }
+}
+
+///|
 test "--@after rejects malformed targets (W6)" {
   assert_true(@core.scan("--@after\nSELECT 1;\n") is Err(_))
   assert_true(@core.scan("--@after a.vsql#\nSELECT 1;\n") is Err(_))
@@ -548,6 +570,52 @@ test "block: inline form on one line (W6)" {
 }
 
 ///|
+/// R254: the inline form must render its body, not garbage. `brace` indexed
+/// `rest` (= `trimmed[8:]`) but the body was sliced from `trimmed`, so the
+/// 8-char `--@block` prefix was dropped and `lock prep { …` leaked into the
+/// rendered SQL (plan got ghost statements); the header line was also emitted
+/// three times (header + body + terminator all on one source line).
+test "block: inline form renders the body once (R254)" {
+  match @core.scan("--@block prep { SET a=1; SET b=2; --}\nSELECT 1;\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) =>
+      match @core.render(doc, fn(_ : String) { Err("no fragments") }) {
+        Err(e) => abort("render: \{e.code}")
+        Ok(text) =>
+          assert_eq(
+            text, "--@block prep {\nSET a=1; SET b=2;\n--}\nSELECT 1;\n",
+          )
+      }
+  }
+}
+
+///|
+/// R254: the inline loop form (`--@loop … { body --}`) must be one loop node
+/// with a literal range. Before the fix the body was folded into `end`
+/// (`2 { SELECT … --}`), so a literal range was misread as `mode=dynamic`,
+/// `end_line` stayed -1, and no loop segment was produced at all.
+test "block loop: inline body keeps a literal range and one loop node (R254)" {
+  match @core.scan("--@loop i in 1..2 { SELECT '${i}'; --}\nSELECT 9;\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) => {
+      assert_eq(doc.loops.length(), 1)
+      assert_eq(doc.loops[0].end, "2")
+      assert_eq(doc.loops[0].mode, "static")
+      assert_eq(doc.loops[0].end_line, 1)
+      assert_eq(doc.doc_segs.length(), 2)
+      assert_eq(doc.doc_segs[0].kind, "loop")
+      match @core.render(doc, fn(_ : String) { Err("no fragments") }) {
+        Err(e) => abort("render: \{e.code}")
+        Ok(text) =>
+          assert_eq(
+            text, "--@loop i in 1..2 {\nSELECT '${i}';\n--}\nSELECT 9;\n",
+          )
+      }
+    }
+  }
+}
+
+///|
 test "block: a loop may be closed by the unified --} (W6)" {
   match @core.scan("--@loop i in 1..2 {\nSELECT 1;\n--}\n") {
     Err(e) => abort("scan: \{e.code}")
@@ -775,6 +843,51 @@ test "expand_loops: static expands N iterations with loop var bound" {
 }
 
 ///|
+/// R258: the iteration body must inherit the caller's render mode/base.
+///
+/// `expand_loops` used to call its per-segment helper with only the positional
+/// arguments, so the defaults (`Lenient`, `base=None`) applied inside every
+/// statically expanded iteration: `--date` was silently dropped
+/// (`{run_date}` stayed literal in the body while rendering outside the loop)
+/// and `--render-mode strict` no longer rejected an unbound `${x}` there.
+test "expand_loops: static body inherits --date base (R258)" {
+  match
+    @core.scan(
+      "--@loop i in 1..2\nSELECT '${i}' AS n, '{run_date}' AS d;\n--@endloop\n",
+    ) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      let base : String? = Some("20261231")
+      match @core.expand_loops(doc, resolve, base~) {
+        Err(e) => abort("unexpected: \{e.code}")
+        Ok(s) =>
+          assert_eq(
+            s, "SELECT '1' AS n, '20261231' AS d;\nSELECT '2' AS n, '20261231' AS d;\n",
+          )
+      }
+    }
+  }
+}
+
+///|
+/// R258 (second half): strict-mode rejection also applies inside a static
+/// loop body — an unbound `${x}` must be `E_VAR_UNDEFINED`, not a silent
+/// pass-through.
+test "expand_loops: strict mode rejects unbound var in loop body (R258)" {
+  match @core.scan("--@loop i in 1..2\nSELECT ${nope};\n--@endloop\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      match @core.expand_loops(doc, resolve, mode=@core.strict_mode()) {
+        Ok(s) => abort("expected E_VAR_UNDEFINED, got: " + s)
+        Err(e) => assert_eq(e.code, "E_VAR_UNDEFINED")
+      }
+    }
+  }
+}
+
+///|
 test "expand_loops: dynamic keeps verbatim passthrough" {
   // >100 自动降级 dynamic:--@loop 行与 body 原样透传。
   match @core.scan("--@loop i in 1..300\nSELECT 1;\n--@endloop\n") {
@@ -796,6 +909,29 @@ test "expand_loops: dynamic keeps verbatim passthrough" {
         Err(e) => abort("unexpected: \{e.code}")
         Ok(s) =>
           assert_eq(s, "--@loop i in ${a}..${b}\nSELECT 1;\n--@endloop\n")
+      }
+    }
+  }
+}
+
+///|
+/// R244: an Int32-overflowing bound is dynamic, so `expand_loops` must pass
+/// the block through verbatim. The pre-fix parser wrapped the bound to `1`
+/// and emitted `SELECT '1'` — a silently wrong iteration value.
+test "expand_loops: Int32-overflowing bound stays verbatim (R244)" {
+  match
+    @core.scan(
+      "--@loop i in 4294967297..4294967297\nSELECT '${i}';\n--@endloop\n",
+    ) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      match @core.expand_loops(doc, resolve) {
+        Err(e) => abort("unexpected: \{e.code}")
+        Ok(s) =>
+          assert_eq(
+            s, "--@loop i in 4294967297..4294967297\nSELECT '${i}';\n--@endloop\n",
+          )
       }
     }
   }
@@ -882,6 +1018,29 @@ test "split_statements: top-level semicolons, quotes and comments (W2)" {
   // 空输入。
   assert_eq(@core.split_statements("").length(), 0)
   assert_eq(@core.split_statements("  ;\n ; ").length(), 0)
+}
+
+///|
+test "split_statements: double-quoted identifiers and block comments (R255)" {
+  // 双引号标识符(含 "" 转义)内分号不切:PG/Spark 标识符可以合法含 `;`。
+  assert_eq(@core.split_statements("SELECT \"a;b\", \"c\"\";d\" FROM t;"), [
+    "SELECT \"a;b\", \"c\"\";d\" FROM t;",
+  ])
+  // 跨行块注释内分号不切。
+  assert_eq(@core.split_statements("/* a;b\n c;d */ SELECT 1;"), [
+    "/* a;b\n c;d */ SELECT 1;",
+  ])
+  // 混合:两条语句,第一条同时含双引号标识符与块注释。
+  assert_eq(
+    @core.split_statements(
+      "INSERT OVERWRITE TABLE t SELECT \"a;b\" /* x;y */ FROM s;\nSELECT 2;",
+    ),
+    ["INSERT OVERWRITE TABLE t SELECT \"a;b\" /* x;y */ FROM s;", "SELECT 2;"],
+  )
+  // 块注释结束后仍能正常切分(状态复位)。
+  assert_eq(@core.split_statements("/* c */ SELECT 1; SELECT 2;"), [
+    "/* c */ SELECT 1;", "SELECT 2;",
+  ])
 }
 
 ///|
@@ -1274,6 +1433,10 @@ test "render guard: render_sites 边界语料(转义/字面量/三形态)" {
     ("{a}b}", true), // 第一个 } 截断: a 计入
     ("unterminated {", false),
     ("", false),
+    // BUG-55: 单花括号日期算术渲染层会求值, 守卫必须计入
+    ("{run_date-1}", true),
+    ("{run_date}", true),
+    ("{run_date+7}", true),
   ]
   for (text, expect_ref) in cases {
     let refs = @core.render_sites(text)
@@ -1286,6 +1449,34 @@ test "render guard: render_sites 边界语料(转义/字面量/三形态)" {
   // 去重断言: {a}${a} 只一个 a
   let dedup = @core.render_sites("{a}${a}")
   assert_eq(dedup.length(), 1)
+}
+
+///|
+test "render guard: 单花括号日期算术也受 --@render none 约束(R259)" {
+  // BUG-55: 渲染层对 `{run_date-1}` 真求值(见下), 守卫却曾按 is_ident 放行。
+  let doc = match @core.scan("--@render none\nSELECT '{run_date-1}' AS d;\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(d) => d
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  match @core.render(doc, resolve) {
+    Err(e) => {
+      assert_eq(e.code, "E_RENDER_GUARD")
+      assert_true(e.message.contains("run_date-1"))
+    }
+    Ok(_) => abort("expected E_RENDER_GUARD")
+  }
+  // 对照: 同一段换成 auto 时渲染层确实替换(证明上面不是空断言)
+  let doc_auto = match
+    @core.scan("--@render auto\nSELECT '{run_date-1}' AS d;\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(d) => d
+  }
+  let rendered = match @core.render(doc_auto, resolve, base=Some("20260101")) {
+    Ok(r) => r
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  assert_eq(rendered, "SELECT '20251231' AS d;\n")
 }
 
 ///|
@@ -1405,4 +1596,23 @@ test "render: lenient 未绑定占位符透传(场景3 抽象层正向)" {
     Err(e) => abort("render: \{e.code}")
   }
   assert_eq(rendered, "SELECT dwd.${env} FROM t WHERE b='${batch_id}';\n")
+}
+
+///|
+/// R254: SQL before the unified terminator (`SELECT 2; --}`) is one statement,
+/// not two. The terminator segment used to carry the whole source line on top
+/// of the extracted body, so render emitted the statement twice and it ran
+/// twice downstream.
+test "block: SQL before --} is rendered once (R254)" {
+  match @core.scan("--@block b {\nSET x = 1;\nSELECT 2; --}\nSELECT 9;\n") {
+    Err(e) => abort("scan: \{e.code}")
+    Ok(doc) =>
+      match @core.render(doc, fn(_ : String) { Err("no fragments") }) {
+        Err(e) => abort("render: \{e.code}")
+        Ok(text) =>
+          assert_eq(
+            text, "--@block b {\nSET x = 1;\nSELECT 2;\n--}\nSELECT 9;\n",
+          )
+      }
+  }
 }

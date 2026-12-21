@@ -23,6 +23,18 @@ pub fn is_date_expr(expr : String) -> Bool {
 }
 
 ///|
+/// True when `s` is a valid base date (`yyyyMMdd` or `yyyy-MM-dd`, same
+/// formats `eval_date_expr` accepts).
+///
+/// R247: the CLI validates `--date` with this. Before, a malformed base was
+/// carried silently into the renderer, where `InvalidExpr` degraded to the
+/// lenient pass-through — `emit-sql --date 20261301 t.vsql` printed the raw
+/// `${run_date}` with exit 0 instead of rejecting the bad flag.
+pub fn is_valid_base_date(s : String) -> Bool {
+  parse_base(s) is Ok(_)
+}
+
+///|
 /// Loose probe: `run_` + a known date stem, without validating ranges.
 /// Used by the renderer to distinguish "shape looks like a date expression
 /// but is invalid" (`E_DATE_EXPR`) from "not a date expression at all".
@@ -388,7 +400,12 @@ fn take_signed(s : String) -> (Bool, Int32, String) {
     if i == start {
       return (false, 0, s)
     }
-    let v = parse_int(s[start:i].to_owned())
+    let v = match parse_int_checked(s[start:i].to_owned()) {
+      Some(n) => n
+      // R244: 越界字面量按「不匹配」处理（不消费），让调用方判 InvalidExpr，
+      // 而不是拿回绕后的值算出一个错日期。
+      None => return (false, 0, s)
+    }
     (true, if s[0] == 0x2D { -v } else { v }, s[i:].to_owned())
   } else {
     (false, 0, s)
@@ -405,7 +422,11 @@ fn take_int(s : String) -> (Int32, String) {
   if i == 0 {
     (0, s)
   } else {
-    (parse_int(s[0:i].to_owned()), s[i:].to_owned())
+    match parse_int_checked(s[0:i].to_owned()) {
+      Some(v) => (v, s[i:].to_owned())
+      // R244: 越界计数不消费，交由调用方判非法（count==0 / 残留文本）。
+      None => (0, s)
+    }
   }
 }
 
@@ -433,6 +454,33 @@ fn parse_int(s : String) -> Int32 {
   n
 }
 
+///|
+/// R244: overflow-checked decimal parse for date offsets/counts. `None` when a
+/// digit is non-numeric or the value exceeds Int32 — the unchecked `parse_int`
+/// wrapped (`run_date+4294967297` was treated as `+1`), silently emitting a
+/// wrong date instead of rejecting the expression.
+fn parse_int_checked(s : String) -> Int32? {
+  if s.is_empty() {
+    return None
+  }
+  let mut n = 0
+  let mut i = 0
+  let limit = 2147483647
+  while i < s.length() {
+    let c = s[i].to_int()
+    if c < 0x30 || c > 0x39 {
+      return None
+    }
+    let d = c - 0x30
+    if n > (limit - d) / 10 {
+      return None
+    }
+    n = n * 10 + d
+    i = i + 1
+  }
+  Some(n)
+}
+
 // ── civil calendar (Howard Hinnant algorithm, zero-dependency) ──
 
 ///|
@@ -447,13 +495,19 @@ fn days_from_civil(y : Int32, m : Int32, d : Int32) -> Int32 {
 }
 
 ///|
+/// R248: `doy` subtracts the leap-count correction `yoe/4 - yoe/100`. The
+/// divisor was `36524` instead of `100`, so for any `yoe >= 100` (about every
+/// date before 2000-03-01, e.g. year-of-era 300..399) the correction was
+/// skipped and the result landed up to three days early: base 19991231
+/// returned 19991228, 19600101 returned 19591229. The 2026-era tests never
+/// noticed because `yoe = 26` makes both divisors zero.
 fn civil_from_days(z : Int32) -> (Int32, Int32, Int32) {
   let z = z + 719468
   let era = (if z >= 0 { z } else { z - 146096 }) / 146097
   let doe = z - era * 146097
   let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
   let y = yoe + era * 400
-  let doy = doe - (365 * yoe + yoe / 4 - yoe / 36524)
+  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
   let mp = (5 * doy + 2) / 153
   let d = doy - (153 * mp + 2) / 5 + 1
   let m = if mp < 10 { mp + 3 } else { mp - 9 }
@@ -477,8 +531,16 @@ fn days_in_month(y : Int32, m : Int32) -> Int32 {
 
 ///|
 /// ISO weekday (Monday = 1 .. Sunday = 7).
+///
+/// R248: `%` truncates toward zero, so `z + 3` negative (any base date before
+/// 1969-12-29) yielded 0 or a negative weekday: `run_week` failed as
+/// `InvalidExpr` and `run_week_begin` / `run_week_end` computed from a
+/// non-Monday anchor (1969-12-27 Saturday produced Sunday 12-28 as "Monday").
+/// Normalise the remainder into 0..6 before adding 1.
 fn iso_week(z : Int32) -> Int32 {
-  (z + 3) % 7 + 1
+  let r = (z + 3) % 7
+  let n = if r < 0 { r + 7 } else { r }
+  n + 1
 }
 
 ///|
@@ -488,22 +550,51 @@ fn add_months(y : Int32, m : Int32, off : Int32) -> (Int32, Int32) {
 }
 
 ///|
+/// True when every unit of `s` is an ASCII decimal digit (non-empty).
+fn all_digits(s : StringView) -> Bool {
+  if s.length() == 0 {
+    return false
+  }
+  for i = 0; i < s.length(); i = i + 1 {
+    let c = s[i].to_int()
+    if c < 0x30 || c > 0x39 {
+      return false
+    }
+  }
+  true
+}
+
+///|
 fn parse_base(s : String) -> Result[(Int32, Int32, Int32), DateExprError] {
   // accepts yyyyMMdd and yyyy-MM-dd
-  if s.length() == 8 {
-    let y = parse_int(s[0:4].to_owned())
-    let m = parse_int(s[4:6].to_owned())
-    let d = parse_int(s[6:8].to_owned())
-    if y > 0 && m >= 1 && m <= 12 && d >= 1 && d <= days_in_month(y, m) {
-      return Ok((y, m, d))
+  //
+  // R247: the digits and the two `-` separators are verified. Taking
+  // `s[5:7]` / `s[8:10]` on trust meant `2026/12/03` (and any other 10-char
+  // string whose slices happened to parse as numbers) was accepted as a base
+  // date, so a malformed `--date` silently produced dates from garbage.
+  let n = s.length()
+  if n == 8 {
+    if all_digits(s) {
+      let y = parse_int(s[0:4].to_owned())
+      let m = parse_int(s[4:6].to_owned())
+      let d = parse_int(s[6:8].to_owned())
+      if y > 0 && m >= 1 && m <= 12 && d >= 1 && d <= days_in_month(y, m) {
+        return Ok((y, m, d))
+      }
     }
     Err(InvalidExpr)
-  } else if s.length() == 10 {
-    let y = parse_int(s[0:4].to_owned())
-    let m = parse_int(s[5:7].to_owned())
-    let d = parse_int(s[8:10].to_owned())
-    if y > 0 && m >= 1 && m <= 12 && d >= 1 && d <= days_in_month(y, m) {
-      return Ok((y, m, d))
+  } else if n == 10 {
+    if s[4] == 0x2D &&
+      s[7] == 0x2D &&
+      all_digits(s[0:4]) &&
+      all_digits(s[5:7]) &&
+      all_digits(s[8:10]) {
+      let y = parse_int(s[0:4].to_owned())
+      let m = parse_int(s[5:7].to_owned())
+      let d = parse_int(s[8:10].to_owned())
+      if y > 0 && m >= 1 && m <= 12 && d >= 1 && d <= days_in_month(y, m) {
+        return Ok((y, m, d))
+      }
     }
     Err(InvalidExpr)
   } else {

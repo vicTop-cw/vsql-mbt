@@ -99,3 +99,109 @@ test "eval_str_func: error paths" {
     Ok(_) => abort("badarg should fail")
   }
 }
+
+///|
+test "eval_str_func: join uses the supplied separator (R243)" {
+  // 回归锁（BUG-13）：旧实现按 args[1] 切分、再用逗号拼回，
+  // `join('a,b', ';')` 返回 "a,b"（分隔符被吞）。
+  match @core.eval_str_func("join", ["a,b", ";"]) {
+    Ok(v) => assert_eq(v, "a;b")
+    Err(_) => abort("join separator failed")
+  }
+  // 与 split 的逗号列表语义配套：逗号列表 + 目标分隔符。
+  match @core.eval_str_func("join", ["x,y", "|"]) {
+    Ok(v) => assert_eq(v, "x|y")
+    Err(_) => abort("join comma list failed")
+  }
+}
+
+///|
+test "eval_str_func: substr clamps an extreme length (R243)" {
+  // 回归锁（BUG-14）：长度取 Int32 最大值时 `st + n` 回绕成负数，
+  // 旧实现返回空串；应钳到串尾返回 "bc"。
+  match @core.eval_str_func("substr", ["abc", "1", "2147483647"]) {
+    Ok(v) => assert_eq(v, "bc")
+    Err(_) => abort("substr extreme length should clamp")
+  }
+  match @core.eval_str_func("substr", ["abc", "0", "2147483647"]) {
+    Ok(v) => assert_eq(v, "abc")
+    Err(_) => abort("substr extreme length at 0 should clamp")
+  }
+}
+
+///|
+test "eval_str_func: format keeps non-BMP template text (R243)" {
+  // 回归锁（BUG-15）：模板逐字符复制会把 emoji 拆成孤立码元后丢弃，
+  // `format('😀{0}', 'x')` 旧实现只输出 "x"。
+  match @core.eval_str_func("format", ["😀{0}", "x"]) {
+    Ok(v) => assert_eq(v, "😀x")
+    Err(_) => abort("format non-BMP prefix failed")
+  }
+  // 无占位符/未闭合 `{` 时也应原样保留非 BMP 文本。
+  match @core.eval_str_func("sprintf", ["a😀b", "x"]) {
+    Ok(v) => assert_eq(v, "a😀b")
+    Err(_) => abort("format non-BMP passthrough failed")
+  }
+  match @core.eval_str_func("format", ["😀{0", "x"]) {
+    Ok(v) => assert_eq(v, "😀{0")
+    Err(_) => abort("format unmatched brace failed")
+  }
+}
+
+///|
+test "eval_str_func: int args reject overflow instead of wrapping" {
+  // 回归锁（BUG-9）：旧 str_parse_int 直接累乘，4294967297 回绕成 1，
+  // repeat('ab','4294967297') 静默产出 "ab"（错值且无告警）。
+  match @core.eval_str_func("repeat", ["ab", "4294967297"]) {
+    Err(e) => assert_true(e is @core.StrFuncError::BadArg(_, _))
+    Ok(v) => abort("overflowing count should be BadArg, got: " + v)
+  }
+  match @core.eval_str_func("repeat", ["ab", "2147483648"]) {
+    Err(e) => assert_true(e is @core.StrFuncError::BadArg(_, _))
+    Ok(v) => abort("2^31 count should be BadArg, got: " + v)
+  }
+  // 边界内仍正常：2147483647 太大不实际构造，用 3 验证读数未误伤。
+  match @core.eval_str_func("repeat", ["ab", "3"]) {
+    Ok(v) => assert_eq(v, "ababab")
+    Err(_) => abort("repeat 3 should still work")
+  }
+}
+
+///|
+/// R249: 字符串函数以「字符(Unicode 码点)」为坐标，与文档 §2 的
+/// 「length = 字符长度」一致。旧实现按 UTF-16 码元计数/切片：length('😀') = 2，
+/// substr('😀abc','0','1') 切出孤立代理项后被静默丢弃（空串），非 BMP 数据被无声截断。
+test "eval_str_func: non-BMP uses code points (R249)" {
+  match @core.eval_str_func("length", ["😀"]) {
+    Ok(v) => assert_eq(v, "1")
+    Err(_) => abort("length non-BMP failed")
+  }
+  match @core.eval_str_func("length", ["a😀b"]) {
+    Ok(v) => assert_eq(v, "3")
+    Err(_) => abort("length mixed non-BMP failed")
+  }
+  match @core.eval_str_func("substr", ["😀abc", "0", "1"]) {
+    Ok(v) => assert_eq(v, "😀")
+    Err(_) => abort("substr first code point failed")
+  }
+  match @core.eval_str_func("substr", ["😀abc", "1"]) {
+    Ok(v) => assert_eq(v, "abc")
+    Err(_) => abort("substr after non-BMP failed")
+  }
+  match @core.eval_str_func("substr", ["a😀", "-1"]) {
+    Ok(v) => assert_eq(v, "😀")
+    Err(_) => abort("substr negative start with non-BMP failed")
+  }
+  match @core.eval_str_func("indexof", ["😀a", "a"]) {
+    Ok(v) => assert_eq(v, "1")
+    Err(_) => abort("indexof char index failed")
+  }
+  match @core.eval_str_func("pad", ["😀", "3"]) {
+    Ok(v) => assert_eq(v, "00😀")
+    Err(_) => abort("pad char width failed")
+  }
+  match @core.eval_str_func("pad_right", ["😀", "2"]) {
+    Ok(v) => assert_eq(v, "😀0")
+    Err(_) => abort("pad_right char width failed")
+  }
+}

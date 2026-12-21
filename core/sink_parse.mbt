@@ -43,6 +43,19 @@ pub fn parse_sink_spec(
     Some(p) => {
       let endpoint = spec[0:p].trim().to_lower().to_owned()
       let rest = spec[p + 1:].trim().to_owned()
+      // R259: 空 endpoint (`--@sink :foo`) 一并拒绝——注释与文法都写死了
+      // `endpoint:target` 两段式，但旧实现只判了 target 非空，`--@sink :foo`
+      // 于是带着空 endpoint 静默通过 lint（plan 里 sink 端点为空，执行器
+      // 拿到一条无从分派的 sink）。端点白名单本身仍是开放透传（R197）。
+      if endpoint.is_empty() {
+        return Err(
+          VsqlError(
+            "E_SINK_UNKNOWN",
+            line,
+            "--@sink requires `endpoint:target`: " + spec,
+          ),
+        )
+      }
       // R197: endpoint 白名单放宽为结构化透传——hive|pg|mail|parquet 之外
       // 的扩展 endpoint（xlsx/task 等）由执行器消费，编译器只保留元数据。
       // 仅拒绝空 endpoint（缺 `endpoint:target` 形态在下方处理）。

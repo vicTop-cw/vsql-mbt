@@ -56,7 +56,10 @@ pub fn render_sites(text : String) -> Array[String] {
       }
       let inner = slice_text(text, i + 1, end)
       let t = inner.trim().to_owned()
-      if is_ident(t) {
+      // 单花括号形态:标识符是占位符;日期算术(`{run_date-1}`)渲染层同样
+      // 会求值(substitute_vars 的 is_date_expr 分支),故也必须计入——
+      // 否则 `--@render none` 对「实际会被替换」的段静默通过(BUG-55)。
+      if is_ident(t) || is_date_expr(t) {
         push_ref(refs, seen, t)
       }
       i = end + 1

@@ -28,12 +28,20 @@ pub fn PartitionSpec::PartitionSpec(
 /// - `From` / `Join`: read sources.
 /// - `Insert`: write target (`INSERT INTO` / `INSERT OVERWRITE`).
 /// - `Create`: write target (`CREATE TABLE [IF NOT EXISTS]`).
+/// - `Update` / `Delete` / `Merge`: write targets of the DML statements
+///   (`UPDATE t SET ...`, `DELETE FROM t`, `MERGE INTO t USING s ...`).
+///   R256: these used to be invisible or misread as reads; `kind_name` still
+///   renders every write kind as `"write"`, so the plan JSON contract is
+///   unchanged (additive only).
 #derive(Eq)
 pub enum DepKind {
   From
   Join
   Insert
   Create
+  Update
+  Delete
+  Merge
 }
 
 ///|
@@ -236,4 +244,22 @@ pub fn DepKind::insert() -> DepKind {
 /// Create-side dependency kind (CREATE TABLE).
 pub fn DepKind::create() -> DepKind {
   Create
+}
+
+///|
+/// Update-side dependency kind (`UPDATE <t>` write target).
+pub fn DepKind::update() -> DepKind {
+  Update
+}
+
+///|
+/// Delete-side dependency kind (`DELETE FROM <t>` write target).
+pub fn DepKind::delete() -> DepKind {
+  Delete
+}
+
+///|
+/// Merge-side dependency kind (`MERGE INTO <t>` write target).
+pub fn DepKind::merge() -> DepKind {
+  Merge
 }

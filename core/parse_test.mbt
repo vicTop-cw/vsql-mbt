@@ -91,6 +91,14 @@ test "parse_sink_spec: four endpoints, params and enums" {
   assert_true(@core.parse_sink_spec("hive:dw.t1 algo=gzip", 1) is Err(_)) // hive 不允许 algo
   assert_true(@core.parse_sink_spec("parquet:/p mode=append", 1) is Err(_)) // parquet 无参数
   assert_true(@core.parse_sink_spec("mail:res", 1) is Err(_)) // mail 缺 name
+  // R259: 空 endpoint（`--@sink :foo`）也是非法形态——文法写死 `endpoint:target`，
+  // 旧实现只判 target 非空，空端点带着一条无从分派的 sink 静默进了 plan。
+  assert_true(@core.parse_sink_spec(":foo", 1) is Err(_))
+  assert_true(@core.parse_sink_spec("  : foo", 1) is Err(_))
+  match @core.parse_sink_spec(":foo", 1) {
+    Ok(_) => abort("空 endpoint 必须被拒绝")
+    Err(e) => assert_eq(e.code, "E_SINK_UNKNOWN")
+  }
 }
 
 ///|

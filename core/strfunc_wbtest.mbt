@@ -32,3 +32,16 @@ test "str func expr: unbalanced parens rejected" {
     Ok(v) => abort("unbalanced should fail: got " + v)
   }
 }
+
+///|
+test "str func expr: self-referential var terminates (depth guard)" {
+  // R238 回归锁：A <- upper(A) 旧实现每次递归都传 depth=0，深度闸门永不生效，
+  // 无限递归。修复后应有界返回（此处只断言「能返回 Ok」，不以具体值为契约）。
+  let vars : Array[(String, VarDef)] = [
+    ("A", VarDef::with_kind("A", "upper(A)", 1, "expr", "", "sql")),
+  ]
+  match eval_str_func_expr("upper(A)", vars) {
+    Ok(_) => assert_true(true)
+    Err(_) => abort("cyclic var should not error (lenient fallback expected)")
+  }
+}

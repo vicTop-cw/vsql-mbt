@@ -72,7 +72,9 @@ pub fn eval_str_func(
       if args.length() != 1 {
         return Err(ArgCount(name, 1))
       }
-      let r = args[0].length().to_string()
+      // R249: 文档裁定的语义是「字符长度」(码点数)，旧实现取 UTF-16 码元数
+      // (`length('😀')` = 2)。与 substr/indexof 改按码点后保持同一坐标系。
+      let r = args[0].char_length().to_string()
       return Ok(r)
     }
     "replace" => {
@@ -110,13 +112,20 @@ pub fn eval_str_func(
         return Err(ArgCount(name, 1))
       }
       // 模板填充：{0}/{1} 位号替换（对齐 vools formatEx 简化版）
+      // R243: 模板文本按整段复制——旧实现逐字符 `tmpl[i:i+1]` 重建，
+      // 非 BMP 字符（emoji）会被拆成孤立码元后静默丢失
+      // （`format('😀{0}','x')` 只输出 `x`）。
       let tmpl = args[0]
       let sb = StringBuilder()
       let mut i = 0
+      let mut seg = 0
       let len = tmpl.length()
       while i < len {
         let c = tmpl[i].to_int()
         if c == 123 { // '{'
+          if i > seg {
+            sb.write_stringview(tmpl[seg:i])
+          }
           let mut j = i + 1
           while j < len && tmpl[j].to_int() != 125 {
             j = j + 1
@@ -130,14 +139,19 @@ pub fn eval_str_func(
               _ => sb.write_string("{" + idx_str + "}")
             }
             i = j + 1
+            seg = i
           } else {
-            sb.write_stringview(tmpl[i:i + 1])
-            i = i + 1
+            // 未闭合 `{`：其余文本原样保留（含非 BMP）。
+            sb.write_stringview(tmpl[i:])
+            i = len
+            seg = len
           }
         } else {
-          sb.write_stringview(tmpl[i:i + 1])
           i = i + 1
         }
+      }
+      if seg < len {
+        sb.write_stringview(tmpl[seg:])
       }
       let r = sb.to_string()
       return Ok(r)
@@ -146,9 +160,11 @@ pub fn eval_str_func(
       if args.length() != 2 {
         return Err(ArgCount(name, 2))
       }
-      // args[0] 为逗号分隔列表字符串，args[1] 为分隔符
-      let parts = split_by(args[0], args[1])
-      let r = join_with(parts, ",")
+      // args[0] 是 `split` 产出的逗号分隔列表，args[1] 是目标分隔符：
+      // `join('a,b', ';')` → `a;b`。旧实现把两参数用反（按 args[1] 切分、
+      // 再用逗号拼回），任何分隔符都被静默还原成逗号（R243）。
+      let parts = split_by(args[0], ",")
+      let r = join_with(parts, args[1])
       return Ok(r)
     }
     "pad" | "pad_left" => {
@@ -161,7 +177,8 @@ pub fn eval_str_func(
         None => return Err(BadArg(name, "width must be an integer"))
       }
       let s = args[0]
-      let sl = s.length()
+      // R249: 宽度按字符(码点)计，与 length 同坐标系；码元数会让 emoji 多占宽度。
+      let sl = s.char_length()
       if sl >= w {
         return Ok(s)
       } else {
@@ -187,7 +204,8 @@ pub fn eval_str_func(
         None => return Err(BadArg(name, "width must be an integer"))
       }
       let s = args[0]
-      let sl = s.length()
+      // R249: 宽度按字符(码点)计，见 pad 分支。
+      let sl = s.char_length()
       if sl >= w {
         return Ok(s)
       } else {
@@ -227,7 +245,11 @@ pub fn eval_str_func(
         return Err(ArgCount(name, 2))
       }
       let s = args[0]
-      let sl = s.length()
+      // R249: start/length 以字符(码点)为坐标。旧实现按 UTF-16 码元切片，
+      // `substr('😀abc','0','1')` 切出孤立高代理项后被静默丢弃（返回空串），
+      // `substr('😀abc','1')` 也拿到半个代理项；非 BMP 数据被无声截断。
+      let cps = s.to_array()
+      let sl = cps.length()
       let ps = str_parse_int(args[1])
       let start = match ps {
         Some(v) => v
@@ -252,9 +274,19 @@ pub fn eval_str_func(
       }
       // 缺省长度以「有效起点」为基准，旧实现用原始 start，起点越界时算出负长。
       let n = if n < 0 { sl - st } else { n }
+      // R243: 先把长度钳到「起点到串尾」的余量再求和——`st + n` 在 n 取
+      // Int32 最大值（2147483647）时会回绕成负数，越界终点判定失效，
+      // `substr('abc','1','2147483647')` 静默返回空串而非 "bc"。
+      let remaining = sl - st
+      let n = if n > remaining { remaining } else { n }
       let en = st + n
-      let en = if en > sl { sl } else { en }
-      let r = s[st:en].to_owned()
+      let sb = StringBuilder()
+      let mut k = st
+      while k < en {
+        sb.write_char(cps[k])
+        k = k + 1
+      }
+      let r = sb.to_string()
       return Ok(r)
     }
     // === R235: 提取与判断（返回 "true"/"false" 或计数） ===
@@ -295,7 +327,9 @@ pub fn eval_str_func(
       }
       let idx = args[0].find(args[1])
       let r = match idx {
-        Some(v) => v.to_string()
+        // R249: `find` 返回 UTF-16 码元偏移；对外统一为字符(码点)下标，
+        // 与 length/substr 同坐标系（`indexof('😀a','a')` = 1，不是 2）。
+        Some(v) => args[0][0:v].char_length().to_string()
         None => "-1"
       }
       return Ok(r)
@@ -377,7 +411,9 @@ fn join_with(parts : Array[String], sep : String) -> String {
 }
 
 ///|
-/// 解析整数字符串（支持负号，失败返回 None）
+/// 解析整数字符串（支持负号，失败或越界返回 None）。
+/// R239：加 Int32 越界判定——旧实现直接累乘，`4294967297` 会回绕成 1，
+/// 于是 `repeat('ab','4294967297')` 静默产出 `ab`（错值且无告警）。
 fn str_parse_int(s : String) -> Int32? {
   let len = s.length()
   if len == 0 {
@@ -391,10 +427,18 @@ fn str_parse_int(s : String) -> Int32? {
   }
   let mut val = 0
   let mut has_digit = false
+  // 幅值上限取 Int32 正向边界（负号侧同样按幅值判，`-2147483648` 这类
+  // 边界本身对宽度/计数无意义，一并按越界拒绝，避免回绕成负值）。
+  let limit = 2147483647
   while i < len {
     let c = s[i].to_int()
     if c >= 48 && c <= 57 {
-      val = val * 10 + (c - 48)
+      let d = c - 48
+      // val * 10 + d > limit ⇒ 越界（先比再乘，避免自身回绕）。
+      if val > (limit - d) / 10 {
+        return None
+      }
+      val = val * 10 + d
       has_digit = true
     } else {
       return None
@@ -445,6 +489,7 @@ fn eval_str_func_nested(
   name : String,
   raw_args : Array[String],
   vars : Array[(String, VarDef)],
+  depth : Int32,
 ) -> Result[String, StrFuncError] {
   // 先按顶层逗号切分原始参数字符串
   let resolved : Array[String] = []
@@ -457,13 +502,14 @@ fn eval_str_func_nested(
     } else if t.length() >= 3 && t[t.length() - 1] == 0x29 && t.contains("(") {
       // 嵌套函数调用：整个参数是完整调用表达式，递归求值
       // （勿切内层——内层可能是字面量，如 trim(' x ') 的 ' x '）
-      match eval_str_func_expr(t, vars) {
+      match eval_str_func_expr(t, vars, depth=depth + 1) {
         Ok(v) => resolved.push(v)
         Err(e) => return Err(e)
       }
     } else if is_ident(t) && find_var(vars, t) is Some(def) {
       // 嵌套变量引用：递归求值（防循环，深度限 5）
-      resolved.push(resolve_var_value(def, vars, 0))
+      // R238: 深度必须真递增——旧实现每次传 0（自引用 A <- upper(A) 无限递归）。
+      resolved.push(resolve_var_value(def, vars, depth + 1))
     } else {
       resolved.push(t)
     }
@@ -484,7 +530,7 @@ fn resolve_var_value(
   if def.kind == "expr" &&
     def.value.contains("(") &&
     def.value[def.value.length() - 1:] == ")" {
-    match eval_str_func_expr(def.value, vars) {
+    match eval_str_func_expr(def.value, vars, depth=depth + 1) {
       Ok(v) => v
       Err(_) => def.value.to_string()
     }
@@ -494,10 +540,12 @@ fn resolve_var_value(
 }
 
 ///|
-/// R236: 解析 `func(args)` 表达式字符串并求值（嵌套支持）
+/// R236: 解析 `func(args)` 表达式字符串并求值（嵌套支持）。
+/// `depth` 为变量引用求值深度（R238：自引用防死循环），外部调用可缺省 0。
 fn eval_str_func_expr(
   expr : String,
   vars : Array[(String, VarDef)],
+  depth~ : Int32 = 0,
 ) -> Result[String, StrFuncError] {
   let e = expr.trim().to_owned()
   // R238: 从左往右找顶层（引号外、深度 0）的首个 '(' —— 即函数名后的开括号。
@@ -534,7 +582,7 @@ fn eval_str_func_expr(
   } else {
     split_top_commas(args_str)
   }
-  eval_str_func_nested(name, args, vars)
+  eval_str_func_nested(name, args, vars, depth)
 }
 
 ///|

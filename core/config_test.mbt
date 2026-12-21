@@ -96,3 +96,225 @@ test "resolve_run_dialect: unregistered dialect is E_RUN_CONFIG" {
       }
   }
 }
+
+///|
+/// 边界四问（T0r2.4.1）之空输入深化：纯注释文档 → sqlite 缺省可用。
+test "config boundary: comment-only content defaults to sqlite" {
+  let c = @core.parse_config("# only comments\n# no effective lines\n")
+  match c {
+    Err(m) => abort("parse_config: \{m}")
+    Ok(cfg) => {
+      assert_eq(cfg.dialect, "sqlite")
+      assert_eq(cfg.dialects.length(), 1)
+    }
+  }
+}
+
+///|
+/// 边界四问（T0r2.4.1）之极值：大量方言注册（50 条）→ 全部注册且保序、sqlite 预注册。
+test "config boundary: many dialects registered in order" {
+  let sb = StringBuilder()
+  sb.write_string("dialects:\n")
+  for i in 0..<50 {
+    sb.write_string("  pg\{i}:\n")
+  }
+  let c = @core.parse_config(sb.to_string())
+  match c {
+    Err(m) => abort("parse_config: \{m}")
+    Ok(cfg) => {
+      assert_eq(cfg.dialects.length(), 51)
+      assert_true(@core.has_dialect(cfg, "pg0"))
+      assert_true(@core.has_dialect(cfg, "pg49"))
+    }
+  }
+}
+
+///|
+/// 边界四问（T0r2.4.1）之非法输入：dialect 键空值 → E_RUN_CONFIG fail-closed。
+test "config boundary: empty dialect value is E_RUN_CONFIG" {
+  match @core.parse_config("dialect:\n") {
+    Err(m) => assert_true(m.contains("E_RUN_CONFIG"))
+    Ok(_) => abort("expected E_RUN_CONFIG for empty dialect value")
+  }
+}
+
+///|
+/// R257: section heads are key+empty-value, not an exact whole-line match.
+/// `dialects:   # runtime registry` (inline comment) and `dialects :`
+/// (YAML allows a space before the colon) used to fall through to
+/// "unknown top-level key, ignored" — the indented entries were dropped and
+/// `resolve_run_dialect` then rejected a dialect the file did register.
+test "config: dialects header tolerates inline comment (R257)" {
+  let c = @core.parse_config(
+    "# project\ndialects:   # runtime registry\n  pg:\n    host: x\n",
+  )
+  match c {
+    Err(m) => abort("parse_config: \{m}")
+    Ok(cfg) => {
+      assert_true(@core.has_dialect(cfg, "pg"))
+      assert_true(@core.resolve_run_dialect(cfg, "pg") is Ok(_))
+    }
+  }
+}
+
+///|
+test "config: space before colon on dialects header keeps registry (R257)" {
+  let c = @core.parse_config("dialects :\n  pg:\n    host: x\n")
+  match c {
+    Err(m) => abort("parse_config: \{m}")
+    Ok(cfg) => assert_true(@core.has_dialect(cfg, "pg"))
+  }
+}
+
+///|
+test "config: lint header tolerates inline comment (R257)" {
+  let c = @core.parse_config(
+    "lint:  # severity overrides\n  W_DANGEROUS: error\n",
+  )
+  match c {
+    Err(m) => abort("parse_config: \{m}")
+    Ok(cfg) => assert_eq(cfg.lint_severity.length(), 1)
+  }
+}
+
+///|
+/// A non-empty value on a section head is outside the schema. Silently
+/// ignoring it is a false green (`dialects: pg` looks registered but
+/// registers nothing), so it is fail-closed like other malformed lines.
+test "config: inline section value is E_RUN_CONFIG (fail-closed, R257)" {
+  match @core.parse_config("dialects: pg\n") {
+    Err(m) => assert_true(m.contains("E_RUN_CONFIG"))
+    Ok(_) => abort("expected E_RUN_CONFIG for inline dialects value")
+  }
+  match @core.parse_config("lint: W_DANGEROUS: error\n") {
+    Err(m) => assert_true(m.contains("E_RUN_CONFIG"))
+    Ok(_) => abort("expected E_RUN_CONFIG for inline lint value")
+  }
+}
+
+///|
+/// 深化（T0r2.4.2）：lint 块 severity 解析——W_* 升 error / 降 warning，保序。
+test "config lint: severity upgrades and downgrades keep order" {
+  let c = @core.parse_config(
+    "lint:\n  W_UNCOVERED_DEP: error\n  W_FULL_TABLE_SCAN: warning\n  W_DANGEROUS: error\n",
+  )
+  match c {
+    Err(m) => abort("parse_config: \{m}")
+    Ok(cfg) => {
+      assert_eq(cfg.lint_severity.length(), 3)
+      assert_eq(cfg.lint_severity[0].0, "W_UNCOVERED_DEP")
+      assert_eq(cfg.lint_severity[0].1, "error")
+      assert_eq(cfg.lint_severity[1].0, "W_FULL_TABLE_SCAN")
+      assert_eq(cfg.lint_severity[1].1, "warning")
+      assert_eq(cfg.lint_severity[2].1, "error")
+    }
+  }
+}
+
+///|
+/// R259: lint 块内非法 level 由「静默忽略」改为 fail-closed。旧实现把
+/// `W_DANGEROUS: Error`（大小写错）整条丢掉，门禁仍是 warning —— 用户以为
+/// 升级了 severity，实际假绿（与 BUG-48 同族）。契约变更后此用例改判。
+test "config lint: invalid level is E_RUN_CONFIG (fail-closed, R259)" {
+  match @core.parse_config("lint:\n  W_UNCOVERED_DEP: critical\n") {
+    Err(m) => assert_true(m.contains("E_RUN_CONFIG"))
+    Ok(_) => abort("expected E_RUN_CONFIG for bad severity level")
+  }
+  // 大小写/拼写错同样拒（这是唯一能防假绿的位置）
+  match @core.parse_config("lint:\n  W_DANGEROUS: Error\n") {
+    Err(m) => assert_true(m.contains("E_RUN_CONFIG"))
+    Ok(_) => abort("expected E_RUN_CONFIG for capitalized level")
+  }
+  // 空 level 也拒
+  match @core.parse_config("lint:\n  W_DANGEROUS:\n") {
+    Err(m) => assert_true(m.contains("E_RUN_CONFIG"))
+    Ok(_) => abort("expected E_RUN_CONFIG for empty level")
+  }
+  // 缺冒号的行同样拒（不再静默跳过）
+  match @core.parse_config("lint:\n  W_DANGEROUS error\n") {
+    Err(m) => assert_true(m.contains("E_RUN_CONFIG"))
+    Ok(_) => abort("expected E_RUN_CONFIG for line without colon")
+  }
+}
+
+///|
+/// R259: level 行尾注释先剥再判（`area: error  # note` 是合法写法），
+/// 不能因为带了注释就被拒或被静默丢弃。
+test "config lint: inline comment after level is stripped (R259)" {
+  let c = @core.parse_config("lint:\n  W_DANGEROUS: error  # gate\n")
+  match c {
+    Err(m) => abort("parse_config: \{m}")
+    Ok(cfg) => {
+      assert_eq(cfg.lint_severity.length(), 1)
+      assert_eq(cfg.lint_severity[0].1, "error")
+    }
+  }
+}
+
+///|
+/// 深化（T0r2.4.2）：dialect 下深缩进字段明细（path:/host: 等）被跳过，不注册为方言。
+test "config dialects: nested field details are skipped" {
+  let c = @core.parse_config(
+    "dialects:\n  pg:\n    host: localhost\n    port: 5432\n  mysql:\n    path: ./mysql.db\n",
+  )
+  match c {
+    Err(m) => abort("parse_config: \{m}")
+    Ok(cfg) => {
+      assert_eq(cfg.dialects.length(), 3)
+      assert_true(@core.has_dialect(cfg, "pg"))
+      assert_true(@core.has_dialect(cfg, "mysql"))
+      assert_true(!@core.has_dialect(cfg, "host"))
+      assert_true(!@core.has_dialect(cfg, "port"))
+      assert_true(!@core.has_dialect(cfg, "path"))
+    }
+  }
+}
+
+///|
+/// 凭据引用（T0r2.4.3）：dialect 内 `*_ref` 收进 credential_refs，
+/// env:/file: 前缀合法、保序、键名 `<dialect>.<key>`。
+test "config creds: env/file refs collected in order" {
+  let c = @core.parse_config(
+    "dialects:\n  pg:\n    host: 127.0.0.1\n    user: v\n    password_ref: env:VSQL_PG_PW\n  mysql:\n    user: v\n    password_ref: file:~/.vsql/mysql.pw\n",
+  )
+  match c {
+    Err(m) => abort("parse_config: \{m}")
+    Ok(cfg) => {
+      assert_eq(cfg.credential_refs.length(), 2)
+      assert_eq(cfg.credential_refs[0].0, "pg.password_ref")
+      assert_eq(cfg.credential_refs[0].1, "env:VSQL_PG_PW")
+      assert_eq(cfg.credential_refs[1].0, "mysql.password_ref")
+      assert_eq(cfg.credential_refs[1].1, "file:~/.vsql/mysql.pw")
+    }
+  }
+}
+
+///|
+/// 凭据引用（T0r2.4.3）之非法输入：明文（无前缀）→ E_RUN_CONFIG fail-closed。
+test "config creds: plaintext credential is E_RUN_CONFIG" {
+  match @core.parse_config("dialects:\n  pg:\n    password_ref: hunter2\n") {
+    Err(m) => assert_true(m.contains("E_RUN_CONFIG"))
+    Ok(_) => abort("expected E_RUN_CONFIG for plaintext credential ref")
+  }
+}
+
+///|
+/// 凭据引用（T0r2.4.3）之边界：空值（env:/file: 后无内容）→ E_RUN_CONFIG。
+test "config creds: empty ref value is E_RUN_CONFIG" {
+  match @core.parse_config("dialects:\n  pg:\n    password_ref: env:\n") {
+    Err(m) => assert_true(m.contains("E_RUN_CONFIG"))
+    Ok(_) => abort("expected E_RUN_CONFIG for empty ref value")
+  }
+}
+
+///|
+/// 凭据引用（T0r2.4.3）之空输入：无 *_ref 的合法配置 → 空 credential_refs。
+test "config creds: config without refs yields empty list" {
+  let c = @core.parse_config(
+    "dialects:\n  sqlite:\n    path: ./.vsql/vars.db\n",
+  )
+  match c {
+    Err(m) => abort("parse_config: \{m}")
+    Ok(cfg) => assert_eq(cfg.credential_refs.length(), 0)
+  }
+}
