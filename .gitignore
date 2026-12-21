@@ -9,6 +9,10 @@ out/
 # 多 agent 并行编辑用的 git worktree 沙箱（本地空间，不入库）
 .worktrees/
 
+# 巡检运行态产物（探针/变异备份/交付摘要/pidfile）：本地状态，不入库
+temp/
+.devco_patrol.pid
+
 # FIST-Mbt 编排台账（ns 私有库 + 运行日志）：本地状态，不入库（W5 清盘）
 .fist-mbt/
 *.db
