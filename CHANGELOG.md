@@ -2,31 +2,16 @@
 
 本项目遵循语义化版本。mooncakes.io 的发布版本与仓库 tag 一一对应：`vX.Y.Z` tag 指向该版本实际发布时的提交。
 
-## [0.1.3] - 2026-12-16
+## [0.1.4] - 2026-12-21
 
-### CLI 加固（R160/R161/R187）
+`v0.1.3` 之后到本轮发布前的全部仓库变更（R242–R259 巡检修复 + W6/W7/W8 功能面）。
 
-- `preflight` 与 `dialect-diff` 补齐 `--dialect` 校验：未知方言显式返回 `E_DIALECT_UNSUPPORTED` 并非 0 退出（与 `emit-sql` 对齐，不再静默忽略）。
-- `doctor` 新增 `@sql`/`@save` 注解扫描样例检查（`annotations scan`）。
-- 文档：README 增补子项目自治契约与 cli.js Node 兼容承诺。
+### W7/W8 功能面（2026-12-21）
 
-### 子项目
-
-- `examples/realworld/scenario5-file-runtime`：xlsx/csv 数据文件 → 装载 SQL + plan.json 消费执行（独立 moon.mod，拷走即编译，不随本包发布）。
-
-## [0.1.2] - 2026-12-15
-
-### 验收修正 R147
-
-- 修复 `emit-sql --dialect postgres` 仍固定走 Spark 的问题；`emit-sql` 与 `dialect` 共用严格选择逻辑，未知方言返回 `E_DIALECT_UNSUPPORTED` 并非 0 退出。
-- `--dialect` 支持模板路径前后的任意位置；`postgres` 与 `pg` 均可用。
-- `doctor` 改为纯内存精确自检：Spark 原样输出、PG DELETE+INSERT、plan JSON version=1、lint `E_LOOP_UNCLOSED`；不再覆盖或删除当前目录的固定样例文件。
-- CI 必需检查固定为 Ubuntu + MoonBit 0.1.20261126 的 check、格式、JS 构建、JS/native 测试和 CLI doctor；musl-static 改为手动实验任务。
-- 文档统一为两个编译器方言的离线编译/静态检查范围；p3、Linux 静态包、多数据库执行和完整 JVM runtime 不进入本期验收承诺。
-
-## [Unreleased]
-
-`v0.1.1` 发布之后、R147 之前的仓库变更，尚未全部发布到 mooncakes.io。
+- **`emit-plan-db` 子命令**：plan 同内容 sqlite 视图（`__plan_meta`/`vars`/`loops`/`checks`/`statements`/`saves`/`segments` 七表脚本，§2 输出契约——apply 即得 plan.db）。
+- **lint/preflight severity 接线**：模板同目录 `project.yaml` 的 `lint:` 块升降级（`W_UNCOVERED_DEP: error` 后 `lint`/`preflight` 退出 1）；非法 level（`Error`/`err`/空值/缺冒号）一律 `E_RUN_CONFIG` fail-closed。
+- **`credential_refs` 凭据引用解析**：dialect 内 `*_ref` 收集（键名 `<dialect>.<key>` 保序）+ `env:`/`file:` 前缀校验（明文/空值 `E_RUN_CONFIG`）——§13 凭据只引用约束首次进 parse_config。
+- **CLI 加固**：`emit-plan-db` 入 `is_known_command` 白名单 + doctor 自检项（meta+vars+segments 三锚点）；R247 flag 白名单延续。
 
 ### 巡检修复（2026-12-21，R259）
 
@@ -148,6 +133,29 @@
 - **验收脚本** `runtime/jvm/acceptance/run_all.ps1`：补 `-SqlServerPassword`（此前 sqlserver 分支读取未声明变量，永远跑不起来）与 `-SparkCli`；补 spark 分支（此前落入 unknown dialect）；Oracle 驱动改从 Maven Central 获取（此前硬编码本机 `E:\Oracle\sqlcl\lib\ojdbc11.jar`）；仅在真的要跑 oracle 时才要求 Oracle 密码
 - **文档**：README / 验收指南 / AGENTS 的方言口径统一为"编译器方言 2 个 + 执行目标 4 类 JDBC + Spark CLI"；写死的金样数字（112）改为实测可复算口径（134 个 `.vsql` 输入、124 条 golden 用例）；README 状态段更新到 2026-12-11
 - **申报材料入库** `docs/competition/`：项目申报书（对外提交件）、项目立项卡、初审缺口诊断报告
+
+
+## [0.1.3] - 2026-12-16
+
+### CLI 加固（R160/R161/R187）
+
+- `preflight` 与 `dialect-diff` 补齐 `--dialect` 校验：未知方言显式返回 `E_DIALECT_UNSUPPORTED` 并非 0 退出（与 `emit-sql` 对齐，不再静默忽略）。
+- `doctor` 新增 `@sql`/`@save` 注解扫描样例检查（`annotations scan`）。
+- 文档：README 增补子项目自治契约与 cli.js Node 兼容承诺。
+
+### 子项目
+
+- `examples/realworld/scenario5-file-runtime`：xlsx/csv 数据文件 → 装载 SQL + plan.json 消费执行（独立 moon.mod，拷走即编译，不随本包发布）。
+
+## [0.1.2] - 2026-12-15
+
+### 验收修正 R147
+
+- 修复 `emit-sql --dialect postgres` 仍固定走 Spark 的问题；`emit-sql` 与 `dialect` 共用严格选择逻辑，未知方言返回 `E_DIALECT_UNSUPPORTED` 并非 0 退出。
+- `--dialect` 支持模板路径前后的任意位置；`postgres` 与 `pg` 均可用。
+- `doctor` 改为纯内存精确自检：Spark 原样输出、PG DELETE+INSERT、plan JSON version=1、lint `E_LOOP_UNCLOSED`；不再覆盖或删除当前目录的固定样例文件。
+- CI 必需检查固定为 Ubuntu + MoonBit 0.1.20261126 的 check、格式、JS 构建、JS/native 测试和 CLI doctor；musl-static 改为手动实验任务。
+- 文档统一为两个编译器方言的离线编译/静态检查范围；p3、Linux 静态包、多数据库执行和完整 JVM runtime 不进入本期验收承诺。
 
 ## [0.1.1] - 2026-12-10
 

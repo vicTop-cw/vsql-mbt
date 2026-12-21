@@ -123,6 +123,18 @@ vsql emit-plan <template.vsql> [-o plan.json]
 
 ---
 
+## 2.1 `emit-plan-db` — plan 同内容 sqlite 视图
+
+```sh
+vsql emit-plan-db <template.vsql> [-o plan.sql]
+```
+
+- 输出确定性 SQL 脚本（`CREATE TABLE` + `INSERT`），物化 `__plan_meta` / `vars` / `loops` / `checks` / `statements` / `saves` / `segments` 七表——任何 sqlite runner apply 该文本即得 `plan.db`。
+- 与 `emit-plan` 同源：同一 `build_plan` 派生，两视图一致（§2 输出契约）。
+- 字符串值按单引号翻倍转义；表序与列序固定（可复现）。
+
+---
+
 ## 3. `deps` — 表级依赖报告
 
 ```sh
