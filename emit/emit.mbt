@@ -20,7 +20,9 @@ pub fn EmitResult::EmitResult(
 /// Emits a scanned document to target-dialect SQL.
 ///
 /// Pipeline: `render` (variable substitution, fragment inlining,
-/// pass-through) -> `Dialect.transform_statement`.
+/// pass-through) -> `@dialect.transform_document` (R257: document-level, so
+/// every statement in the rendered text is transformed -- never only the
+/// first one).
 /// `resolve_fragment` loads `--@sql` fragment content; core stays
 /// IO-free, the adapter supplies the loader.
 pub fn emit_sql(
@@ -30,6 +32,7 @@ pub fn emit_sql(
 ) -> Result[EmitResult, @core.VsqlError] {
   match @core.render(doc, resolve_fragment) {
     Err(e) => Err(e)
-    Ok(text) => Ok(EmitResult(dialect.transform_statement(text), doc.saves))
+    Ok(text) =>
+      Ok(EmitResult(@dialect.transform_document(dialect, text), doc.saves))
   }
 }

@@ -25,10 +25,16 @@ pub fn build_plan(
   let checks = check_plans(doc)
   let var_defs = var_defs_of(doc)
   let lines = @analyze.split_sql_lines(rendered)
+  // R253: plan-side paths stay POSIX-shaped (AGENTS §7.2). The CLI used to
+  // copy the raw argv here, so `emit-plan temp\p.vsql` wrote
+  // `"template": "temp\\p.vsql"` on Windows — the same invocation then hashed
+  // and compared differently from Linux, breaking the byte-identical plan
+  // contract (`segments[].key` inherits the same string).
+  let template = posix_path(template)
 
   let stmts : Array[@core.Stmt] = []
   for ds in deps.statements {
-    let text = stmt_text(lines, ds.start_line)
+    let text = stmt_text(lines, ds.start_line, ds.end_line)
     stmts.push(
       @core.Stmt(
         text,
@@ -273,27 +279,27 @@ fn is_check_op(op : String) -> Bool {
 
 ///|
 /// Splits a check spec into whitespace-separated tokens.
+///
+/// R242: tokens are cut as whole substrings — the old per-character rebuild
+/// split surrogate pairs, so a legacy check target holding an emoji
+/// (`--@check 表😀 > 0`) lost its non-BMP characters in `plan.json`.
 fn split_words(s : String) -> Array[String] {
   let out : Array[String] = []
-  let mut cur = StringBuilder()
   let n = s.length()
+  let mut start = 0
   let mut i : Int32 = 0
   while i < n {
     let c = s[i]
     if c == 0x20 || c == 0x09 {
-      let t = cur.to_string()
-      if !t.is_empty() {
-        out.push(t)
+      if i > start {
+        out.push(s[start:i].to_owned())
       }
-      cur = StringBuilder()
-    } else {
-      cur.write_stringview(s[i:i + 1])
+      start = i + 1
     }
     i = i + 1
   }
-  let t = cur.to_string()
-  if !t.is_empty() {
-    out.push(t)
+  if n > start {
+    out.push(s[start:].to_owned())
   }
   out
 }
@@ -314,19 +320,20 @@ fn join_words(parts : Array[String], sep : String) -> String {
 }
 
 ///|
-/// Extracts the statement text starting at 1-based line `n`: non-blank lines
-/// up to the next blank line (or end of document). Line numbers are
-/// contiguous, so the scan starts at index `n - 1` (O(k), not O(n)).
-fn stmt_text(lines : Array[@analyze.SqlLine], n : Int32) -> String {
+/// Extracts the statement text in the 1-based line range `[n, end]`: every
+/// non-blank line inside the block, blank separators dropped. Bounding by the
+/// block's own end line (instead of "until the next blank line") keeps a
+/// v2 block/loop node whose body contains a blank line from being truncated
+/// and from duplicating the following statement's text.
+fn stmt_text(lines : Array[@analyze.SqlLine], n : Int32, end : Int32) -> String {
   let parts : Array[String] = []
   let mut i : Int32 = n - 1
   while i < lines.length() {
     let t = lines[i].text
-    if t.trim().is_empty() {
-      if parts.length() > 0 {
-        break
-      }
-    } else {
+    if lines[i].line > end {
+      break
+    }
+    if !t.trim().is_empty() {
       parts.push(t)
     }
     i = i + 1
@@ -372,4 +379,34 @@ fn opts_to_json(opts : Array[(String, String)]) -> @json.Json {
 /// Builds a JSON object from an ordered pair list.
 fn obj(pairs : Array[(String, @json.Json)]) -> @json.Json {
   @json.Json::object(Map(pairs))
+}
+
+///|
+/// Rewrites Windows path separators to `/` (R253).
+///
+/// Plan paths are POSIX-shaped by contract (AGENTS §7.2): the same template
+/// must produce the same `plan.json` bytes on every OS, so `\` is not carried
+/// into `template` / `segments[].key`. Everything else is left untouched.
+fn posix_path(p : String) -> String {
+  if !p.contains("\\") {
+    return p
+  }
+  let sb = StringBuilder()
+  let n = p.length()
+  let mut start = 0
+  let mut i = 0
+  while i < n {
+    if p[i] == 0x5C {
+      if i > start {
+        sb.write_stringview(p[start:i])
+      }
+      sb.write_string("/")
+      start = i + 1
+    }
+    i = i + 1
+  }
+  if n > start {
+    sb.write_stringview(p[start:])
+  }
+  sb.to_string()
 }

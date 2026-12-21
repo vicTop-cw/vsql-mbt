@@ -67,3 +67,25 @@ test "emit_sql missing fragment error" {
     }
   }
 }
+
+///|
+test "emit_sql rewrites every insert overwrite (R257)" {
+  match
+    @core.scan(
+      "INSERT OVERWRITE TABLE t1 SELECT 1;\nINSERT OVERWRITE TABLE t2 SELECT 2;\n",
+    ) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      let dialect = @dialect.PostgresDialect() as &@dialect.Dialect
+      match @emit.emit_sql(doc, dialect, resolve) {
+        Err(e) => abort("unexpected: \{e.code}")
+        Ok(r) => {
+          assert_false(r.sql.contains("INSERT OVERWRITE"))
+          assert_true(r.sql.contains("DELETE FROM t1;"))
+          assert_true(r.sql.contains("DELETE FROM t2;"))
+        }
+      }
+    }
+  }
+}

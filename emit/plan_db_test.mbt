@@ -37,3 +37,21 @@ test "plan_to_sql: single quotes escaped by doubling" {
   // 模板原始值经 scan 剥外层引号后为 it''s,落库时单引号再翻倍。
   assert_true(json.contains("'it''''s'"))
 }
+
+///|
+/// T0.3.3: severity 空表 no-op 对账（W7 边界审视——severity 覆盖是 opt-in，
+/// 空表 = plain preflight/lint 直通，不引入任何 level 变化）。
+test "plan severity: empty table is a no-op (W7 boundary)" {
+  let doc = @core.scan("SELECT x FROM dwh.dim;\n")
+  match doc {
+    Ok(d) => {
+      let rendered = @core.pass_through_text(d)
+      let plain = @analyze.lint(d, rendered)
+      let noop = @analyze.lint_with_severity(d, rendered, [])
+      assert_eq(noop.errors, plain.errors)
+      assert_eq(noop.warnings, plain.warnings)
+      assert_eq(noop.findings.length(), plain.findings.length())
+    }
+    Err(e) => abort("scan: \{e.code}")
+  }
+}

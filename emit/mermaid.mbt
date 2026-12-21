@@ -48,10 +48,37 @@ pub fn emit_mermaid(deps : @analyze.DepsReport) -> String {
     }
   }
   for (id, label) in nodes {
-    sb.write_stringview("  " + id + "[\"" + label + "\"]\n")
+    sb.write_stringview(
+      "  " + id + "[\"" + mermaid_label_escape(label) + "\"]\n",
+    )
   }
   for (a, b) in edges {
     sb.write_stringview("  " + a + " --> " + b + "\n")
+  }
+  sb.to_string()
+}
+
+///|
+/// Escapes a mermaid node label for the quoted `["..."]` form (R258).
+///
+/// A dependency table name may legally carry a double quote (PG/Spark
+/// identifier `"a""b"` folds to `a"b`), and the label used to be written
+/// verbatim — `a_b["a"b"]` is not parseable mermaid, so the whole graph
+/// silently broke. Mermaid's own escape for a quote inside a quoted label
+/// is the `#quot;` entity; backslashes are not reassembled by mermaid, so
+/// nothing else needs escaping.
+fn mermaid_label_escape(label : String) -> String {
+  if !label.contains("\"") {
+    return label
+  }
+  let sb = StringBuilder()
+  let n = label.length()
+  for i = 0; i < n; i = i + 1 {
+    if label[i] == 0x22 {
+      sb.write_string("#quot;")
+    } else {
+      sb.write_stringview(label[i:i + 1])
+    }
   }
   sb.to_string()
 }
@@ -130,23 +157,6 @@ fn mermaid_node_id_base(table : String) -> String {
 }
 
 ///|
-/// Appends `(id, label)` for `table` if not already present (first-seen order).
-fn add_node(
-  nodes : Array[(String, String)],
-  table : String,
-) -> Array[(String, String)] {
-  let id = mermaid_node_id(table)
-  for (nid, _l) in nodes {
-    if nid == id {
-      return nodes
-    }
-  }
-  let out = nodes
-  out.push((id, table))
-  out
-}
-
-///|
 /// Appends an edge `(a, b)` if not already present.
 fn add_edge(
   edges : Array[(String, String)],
@@ -161,29 +171,6 @@ fn add_edge(
   let out = edges
   out.push((a, b))
   out
-}
-
-///|
-/// Sanitizes a table name into a mermaid node id: non-identifier characters
-/// (e.g. dots) become underscores.
-fn mermaid_node_id(table : String) -> String {
-  let sb = StringBuilder()
-  let n = table.length()
-  let mut i : Int32 = 0
-  while i < n {
-    let c = table[i]
-    let ok = (c >= 0x41 && c <= 0x5A) ||
-      (c >= 0x61 && c <= 0x7A) ||
-      (c >= 0x30 && c <= 0x39) ||
-      c == 0x5F
-    if ok {
-      sb.write_stringview(table[i:i + 1])
-    } else {
-      sb.write_stringview("_")
-    }
-    i = i + 1
-  }
-  sb.to_string()
 }
 
 ///|

@@ -69,6 +69,15 @@ test "check_plans parses target op expected" {
 }
 
 ///|
+test "R242: legacy check target keeps non-BMP characters" {
+  let doc = doc_of("--@check 表😀 > 0\n")
+  let checks = @emit.check_plans(doc)
+  assert_eq(checks[0].target, "表😀")
+  assert_eq(checks[0].op, ">")
+  assert_eq(checks[0].expected, "0")
+}
+
+///|
 test "check_plans keeps opaque specs whole" {
   let doc = doc_of("--@check something weird\n")
   let checks = @emit.check_plans(doc)
@@ -110,4 +119,20 @@ test "plan_to_json: 纯 @var 无语句模板 -> statements=[] (bugfind 第四批
   assert_true(json.contains("\"name\":\"dt\""))
   // 无 statement 的 plan 仍合法(消费方按空计划处理, 不得崩)
   assert_false(json.contains("\"text\""))
+}
+
+///|
+/// R253: Windows separators in the template path are normalized to `/` so the
+/// plan bytes are the same on every OS (AGENTS §7.2). `segments[].key`
+/// inherits the same normalized template string.
+test "plan paths are POSIX-shaped (R253)" {
+  let doc = doc_of("SELECT 1;\n")
+  let plan = @emit.build_plan(doc, "SELECT 1;\n", "tests\\golden\\x.vsql")
+  let json = @emit.plan_to_json(plan).stringify()
+  assert_eq(plan.template, "tests/golden/x.vsql")
+  assert_true(json.contains("\"template\":\"tests/golden/x.vsql\""))
+  assert_true(json.contains("\"key\":\"tests/golden/x.vsql#1\""))
+  // Linux-shaped input is passed through unchanged.
+  let plan2 = @emit.build_plan(doc, "SELECT 1;\n", "tests/golden/x.vsql")
+  assert_eq(plan2.template, "tests/golden/x.vsql")
 }

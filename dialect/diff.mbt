@@ -86,7 +86,7 @@ pub fn render_diff_report(template : String) -> String {
   sb.write_stringview("\n")
   sb.write_stringview("## 4. Same template, both dialects\n\n")
   sb.write_stringview(
-    "`transform_statement` rewrites Spark `INSERT OVERWRITE TABLE` into the PostgreSQL equivalent (DELETE + INSERT overwrite semantics), so the postgres emit below differs from spark accordingly. Escaping / placeholders / type mapping differences live above.\n\n",
+    "The PostgreSQL transform rewrites every Spark `INSERT OVERWRITE TABLE` statement in the document (DELETE + INSERT overwrite semantics, applied per statement via `transform_document`), so the postgres emit below differs from spark accordingly. Escaping / placeholders / type mapping differences live above.\n\n",
   )
   sb.write_stringview("Template:\n\n```vsql\n")
   sb.write_stringview(template)
@@ -112,7 +112,7 @@ fn render_under(
     Ok(doc) =>
       match @core.render(doc, resolve) {
         Err(e) => "render error: [" + e.code + "] line " + e.line.to_string()
-        Ok(text) => dialect.transform_statement(text)
+        Ok(text) => transform_document(dialect, text)
       }
   }
 }

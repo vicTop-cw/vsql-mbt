@@ -119,7 +119,9 @@ pub fn render_dialect(
         }
         if has_renderer {
           match select_dialect(renderer_name) {
-            Ok(d) => parts.push(d.transform_statement(substituted))
+            // R251: a segment may hold several top-level statements — rewrite
+            // each one instead of only the first.
+            Ok(d) => parts.push(transform_document(d, substituted))
             Err(_) => parts.push(substituted)
           }
         } else {

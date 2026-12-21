@@ -70,6 +70,53 @@ pub impl Dialect for PostgresDialect with fn transform_statement(
 }
 
 ///|
+/// Document-level transform for a dialect (R251).
+///
+/// `transform_statement` is statement-level, but the MCP/playground adapters
+/// hand it the WHOLE rendered document. For PostgreSQL that meant only the
+/// first `INSERT OVERWRITE` was rewritten and a later one passed through as
+/// invalid PostgreSQL syntax (the same class as R250 in the CLI). Split into
+/// top-level statements and rewrite each; documents where nothing changes are
+/// returned byte-identically (identity stays identity).
+pub fn transform_document(d : &Dialect, text : String) -> String {
+  if d.name() != "postgres" {
+    return d.transform_statement(text)
+  }
+  let stmts = @core.split_statements(text)
+  if stmts.length() <= 1 {
+    return rewrite_insert_overwrite(text)
+  }
+  let parts : Array[String] = []
+  let mut changed = false
+  for s in stmts {
+    let r = rewrite_insert_overwrite(s)
+    if r != s {
+      changed = true
+    }
+    parts.push(r)
+  }
+  if !changed {
+    return text
+  }
+  let sb = StringBuilder()
+  let mut first = true
+  for p in parts {
+    if first {
+      first = false
+    } else {
+      sb.write_string("\n")
+    }
+    sb.write_string(p)
+  }
+  let body = sb.to_string()
+  if text.has_suffix("\n") {
+    body + "\n"
+  } else {
+    body
+  }
+}
+
+///|
 /// Rewrites Spark `INSERT OVERWRITE TABLE <table> [PARTITION (col = val)]`
 /// into the PostgreSQL equivalent: `DELETE FROM <table> [WHERE col = val]`
 /// followed by `INSERT INTO <table> ...` (the remainder, verbatim).
@@ -80,36 +127,75 @@ pub impl Dialect for PostgresDialect with fn transform_statement(
 ///   statement pass through unchanged (identity) — PostgreSQL has no
 ///   equivalent for a filesystem write.
 pub fn rewrite_insert_overwrite(stmt : String) -> String {
-  let low = stmt.to_lower()
+  // R257: leading comment / blank lines must not hide the statement. A Spark
+  // job almost always documents the load right above it (`-- refresh daily`),
+  // and the prefix check used to look at the raw head of the chunk, so ANY
+  // comment above `INSERT OVERWRITE TABLE` silently disabled the rewrite and
+  // the Spark statement leaked into PostgreSQL output (exit 0).
+  let (lead, core) = split_leading_trivia(stmt)
+  let low = core.to_lower()
   let prefix = "insert overwrite table "
   if !low.has_prefix(prefix) {
     return stmt
   }
   let body_start = prefix.length()
   // table name: up to the first ASCII space
-  let n = stmt.length()
+  let n = core.length()
   let mut i = body_start
-  while i < n && stmt[i].to_int() != 32 {
+  while i < n && core[i].to_int() != 32 {
     i += 1
   }
-  let table = stmt[body_start:i].to_owned()
+  let table = core[body_start:i].to_owned()
   let mut where_clause = ""
   // optional PARTITION (col = val) — single-column Spark style
   // (i points at the space right after the table name)
-  let low_after_table = low[i:]
-  if low_after_table.has_prefix(" partition ") {
-    match (low_after_table.find("("), low_after_table.find(")")) {
-      (Some(o), Some(c)) if c > o => {
-        let part = low_after_table[o + 1:c].to_owned().trim().to_owned()
-        where_clause = " WHERE " + part
-        i = i + c + 1
-      }
-      _ => return stmt
-    }
+  //
+  // R250: the partition clause is sliced from the ORIGINAL `stmt`, not the
+  // lowercased `low`. Taking it from `low` silently lowercased the column
+  // and literal (`PARTITION (region='EU-West')` -> `WHERE region='eu-west'`),
+  // so the DELETE targeted the wrong partition. The matching `)` is found
+  // quote-aware via `closing_paren` — the old `find(")")` stopped at a `)`
+  // inside a quoted literal (`PARTITION (label='a)b')`), emitting a truncated
+  // `WHERE label='a` and corrupting the whole rewrite.
+  // Skip the whitespace after the table name before testing `PARTITION`:
+  // `TABLE t  PARTITION (...)` (two spaces) used to miss the single-space
+  // prefix check and drop the predicate entirely.
+  let mut j = i
+  while j < n && is_space_code(core[j].to_int()) {
+    j += 1
   }
-  let select_body = stmt[i:].to_owned()
-  // 规范形式: 去掉 SELECT 段开头的行首空白(fixture 的 SELECT 常在新行)
+  let tail = core[j:]
+  let tail_low = tail.to_lower()
+  if tail_low.has_prefix("partition") {
+    match tail.find("(") {
+      Some(o) =>
+        match closing_paren(tail, o) {
+          Some(c) => {
+            let part = tail[o + 1:c].trim().to_owned()
+            // R257: multi-column partitions are legal Spark
+            // (`PARTITION (dt='x', region='EU')`). Pasting the raw pair list
+            // into `WHERE` produced `WHERE dt='x', region='EU'` — invalid
+            // SQL. Split on top-level commas and join with ` AND `.
+            let conds : Array[String] = []
+            for p in split_top_level_commas(part) {
+              let t = p.trim().to_owned()
+              if !t.is_empty() {
+                conds.push(t)
+              }
+            }
+            where_clause = " WHERE " + conds.join(" AND ")
+            i = j + c + 1
+          }
+          None => return stmt
+        }
+      None => return stmt
+    }
+  } else {
+    i = j
+  }
+  let select_body = core[i:].to_owned()
   let sb = StringBuilder()
+  sb.write_stringview(lead)
   sb.write_string("DELETE FROM ")
   sb.write_string(table)
   sb.write_string(where_clause)
@@ -118,6 +204,133 @@ pub fn rewrite_insert_overwrite(stmt : String) -> String {
   sb.write_string(" ")
   sb.write_string(select_body.trim().to_owned())
   sb.to_string()
+}
+
+///|
+/// Splits `stmt` into (leading trivia, code). Leading trivia is the exact
+/// prefix made of blank lines, `--` line comments and `/* ... */` block
+/// comments; `code` starts at the first real statement line (R257).
+fn split_leading_trivia(s : String) -> (String, String) {
+  let n = s.length()
+  let mut i = 0
+  while i < n {
+    let mut e = i
+    while e < n && s[e].to_int() != 0x0A {
+      e = e + 1
+    }
+    let t = s[i:e].trim()
+    let next = if e < n { e + 1 } else { e }
+    if t.is_empty() || t.has_prefix("--") {
+      i = next
+      continue
+    }
+    if t.has_prefix("/*") {
+      if t.has_suffix("*/") {
+        i = next
+        continue
+      }
+      // Multi-line block comment: scan to its `*/`, then to end of line.
+      let mut k = i
+      let mut closed = false
+      while k + 1 < n {
+        if s[k].to_int() == 0x2A && s[k + 1].to_int() == 0x2F {
+          closed = true
+          k = k + 2
+          break
+        }
+        k = k + 1
+      }
+      if !closed {
+        break
+      }
+      let mut m = k
+      while m < n && s[m].to_int() != 0x0A {
+        m = m + 1
+      }
+      i = if m < n { m + 1 } else { m }
+      continue
+    }
+    break
+  }
+  (s[0:i].to_owned(), s[i:].to_owned())
+}
+
+///|
+fn is_space_code(c : Int32) -> Bool {
+  c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D
+}
+
+///|
+/// Splits on top-level commas (quote- and paren-aware; `''` escape honoured).
+/// Used for the Spark multi-column `PARTITION (...)` pair list (R257).
+fn split_top_level_commas(s : String) -> Array[String] {
+  let out : Array[String] = []
+  let n = s.length()
+  let mut start = 0
+  let mut depth : Int32 = 0
+  let mut in_quote = false
+  let mut i = 0
+  while i < n {
+    let c = s[i].to_int()
+    if in_quote {
+      if c == 0x27 {
+        if i + 1 < n && s[i + 1].to_int() == 0x27 {
+          i = i + 2
+          continue
+        }
+        in_quote = false
+      }
+    } else if c == 0x27 {
+      in_quote = true
+    } else if c == 0x28 {
+      depth = depth + 1
+    } else if c == 0x29 {
+      depth = depth - 1
+    } else if c == 0x2C && depth == 0 {
+      out.push(s[start:i].to_owned())
+      start = i + 1
+      i = i + 1
+      continue
+    }
+    i = i + 1
+  }
+  out.push(s[start:].to_owned())
+  out
+}
+
+///|
+/// Returns the index of the `)` that closes the `(` at `open_idx`, counting
+/// nested parentheses and skipping `)` inside single-quoted literals (with
+/// `''` escape). `None` when unterminated. Used by the PARTITION rewrite so a
+/// `)` inside a quoted partition value does not truncate the clause.
+fn closing_paren(s : StringView, open_idx : Int32) -> Int32? {
+  let n = s.length()
+  let mut i = open_idx
+  let mut depth : Int32 = 0
+  let mut in_quote = false
+  while i < n {
+    let c = s[i].to_int()
+    if in_quote {
+      if c == 0x27 {
+        if i + 1 < n && s[i + 1].to_int() == 0x27 {
+          i = i + 2
+          continue
+        }
+        in_quote = false
+      }
+    } else if c == 0x27 {
+      in_quote = true
+    } else if c == 0x28 {
+      depth = depth + 1
+    } else if c == 0x29 {
+      depth = depth - 1
+      if depth == 0 {
+        return Some(i)
+      }
+    }
+    i = i + 1
+  }
+  None
 }
 
 ///|

@@ -132,3 +132,142 @@ test "rewrite_insert_overwrite: 边界语料(Clip 对拍)" {
   let s6 = "INSERT OVERWRITE TABLE dwd.t1 PARTITION (dt SELECT * FROM s;"
   assert_eq(@dialect.rewrite_insert_overwrite(s6), s6)
 }
+
+///|
+test "rewrite_insert_overwrite: PARTITION literal keeps case (R250)" {
+  // R250: 旧实现从 stmt.to_lower() 切片 PARTITION 子句,DELETE 的 WHERE
+  // 被整体小写化 → PARTITION (region='EU-West') 变成 WHERE region='eu-west',
+  // 删除落错分区。必须从原始文本切片,保留列名与字面量大小写。
+  let s1 = "INSERT OVERWRITE TABLE dwd.t PARTITION (Region='EU-West') SELECT 1;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(s1),
+    "DELETE FROM dwd.t WHERE Region='EU-West';\nINSERT INTO dwd.t SELECT 1;",
+  )
+  let s2 = "INSERT OVERWRITE TABLE dwd.t PARTITION (dt='2026-11-28') SELECT 1;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(s2),
+    "DELETE FROM dwd.t WHERE dt='2026-11-28';\nINSERT INTO dwd.t SELECT 1;",
+  )
+}
+
+///|
+test "rewrite_insert_overwrite: quoted ) inside PARTITION value (R250)" {
+  // R250: 旧实现取首个 ')' 作闭合,引号内的 ')' 会截断子句——
+  // PARTITION (label='a)b') 产出 WHERE label='a 并让后续 INSERT 前半截断,
+  // 整条重写损坏。改为引号感知 + 括号配对的闭合定位。
+  let s1 = "INSERT OVERWRITE TABLE t PARTITION (label='a)b') SELECT 1;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(s1),
+    "DELETE FROM t WHERE label='a)b';\nINSERT INTO t SELECT 1;",
+  )
+  // 引号内 '' 转义不误判闭合。
+  let s2 = "INSERT OVERWRITE TABLE t PARTITION (p='x'')y') SELECT 2;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(s2),
+    "DELETE FROM t WHERE p='x'')y';\nINSERT INTO t SELECT 2;",
+  )
+}
+
+///|
+test "transform_document: every INSERT OVERWRITE in a multi-stmt document (R251)" {
+  // R251: MCP / playground handed the whole rendered document to the
+  // statement-level transform, so only the FIRST `INSERT OVERWRITE` matched
+  // the prefix and a later one leaked through as invalid PostgreSQL syntax.
+  let d = @dialect.PostgresDialect() as &@dialect.Dialect
+  let doc = "INSERT OVERWRITE TABLE t1 SELECT a FROM s1;\nINSERT OVERWRITE TABLE t2 PARTITION (dt='2026-12-01') SELECT c FROM s2;\n"
+  assert_eq(
+    @dialect.transform_document(d, doc),
+    "DELETE FROM t1;\nINSERT INTO t1 SELECT a FROM s1;\nDELETE FROM t2 WHERE dt='2026-12-01';\nINSERT INTO t2 SELECT c FROM s2;\n",
+  )
+}
+
+///|
+test "transform_document: unchanged document is byte-identical (R251)" {
+  // Identity must stay identity: a document with no `INSERT OVERWRITE` is
+  // returned verbatim (trailing newline and blank lines included), so spark /
+  // mysql / plain-postgres pass-through keeps its exact bytes.
+  let d = @dialect.PostgresDialect() as &@dialect.Dialect
+  let doc = "SELECT 1;\n\nSELECT 2;\n"
+  assert_eq(@dialect.transform_document(d, doc), doc)
+  // Single statement also keeps the old single-statement path.
+  let one = "INSERT OVERWRITE TABLE t SELECT 1;"
+  assert_eq(
+    @dialect.transform_document(d, one),
+    "DELETE FROM t;\nINSERT INTO t SELECT 1;",
+  )
+  // Non-postgres dialects go straight through unchanged.
+  let spark = @dialect.SparkDialect() as &@dialect.Dialect
+  assert_eq(@dialect.transform_document(spark, doc), doc)
+}
+
+///|
+test "transform_document: quoted ident / block comment semicolons do not split (R255)" {
+  // R255: core.split_statements only understood single quotes and `--`
+  // comments, so a `;` inside a double-quoted identifier (`"a;b"`) or a
+  // `/* ... */` block comment split the statement — the rewritten document
+  // had a line break injected mid-identifier and an unrewritten tail.
+  let d = @dialect.PostgresDialect() as &@dialect.Dialect
+  let doc = "INSERT OVERWRITE TABLE t1 SELECT \"a;b\" /* x;y */ FROM s1;\nSELECT 2;\n"
+  assert_eq(
+    @dialect.transform_document(d, doc),
+    "DELETE FROM t1;\nINSERT INTO t1 SELECT \"a;b\" /* x;y */ FROM s1;\nSELECT 2;\n",
+  )
+}
+
+///|
+test "rewrite_insert_overwrite: multi-column PARTITION joins with AND (R257)" {
+  // R257: `PARTITION (dt='x', region='EU')` is legal Spark. The rewrite pasted
+  // the raw pair list into WHERE, emitting `WHERE dt='x', region='EU'` --
+  // invalid SQL, silently (exit 0).
+  let s = "INSERT OVERWRITE TABLE dwd.t PARTITION (dt='2026-11-28', Region='EU-West') SELECT 1;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(s),
+    "DELETE FROM dwd.t WHERE dt='2026-11-28' AND Region='EU-West';\nINSERT INTO dwd.t SELECT 1;",
+  )
+  // a comma inside a quoted value is data, not a separator
+  let q = "INSERT OVERWRITE TABLE t PARTITION (label='a,b', dt='1') SELECT 1;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(q),
+    "DELETE FROM t WHERE label='a,b' AND dt='1';\nINSERT INTO t SELECT 1;",
+  )
+  // double space after the table name still finds PARTITION
+  let sp = "INSERT OVERWRITE TABLE t  PARTITION (dt='1') SELECT 1;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(sp),
+    "DELETE FROM t WHERE dt='1';\nINSERT INTO t SELECT 1;",
+  )
+}
+
+///|
+test "rewrite_insert_overwrite: leading comment does not disable rewrite (R257)" {
+  // R257: the prefix check looked at the raw head of the chunk, so any comment
+  // above the statement (the normal way to document a load) silently disabled
+  // the rewrite and leaked Spark syntax into PostgreSQL output.
+  let s = "-- refresh daily\n-- second line\nINSERT OVERWRITE TABLE dwd.t PARTITION (dt='1') SELECT 1;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(s),
+    "-- refresh daily\n-- second line\nDELETE FROM dwd.t WHERE dt='1';\nINSERT INTO dwd.t SELECT 1;",
+  )
+  let b = "/* load */\nINSERT OVERWRITE TABLE t SELECT 1;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(b),
+    "/* load */\nDELETE FROM t;\nINSERT INTO t SELECT 1;",
+  )
+  // comment-only text is not an INSERT: identity
+  let only = "-- nothing here\n"
+  assert_eq(@dialect.rewrite_insert_overwrite(only), only)
+}
+
+///|
+test "dialect diff report rewrites EVERY insert overwrite (R257)" {
+  // The report's postgres block used the statement-level transform on the whole
+  // document, so a second INSERT OVERWRITE showed up as Spark syntax in a
+  // section that claims to be the postgres emit.
+  let doc = "INSERT OVERWRITE TABLE t1 SELECT 1;\nINSERT OVERWRITE TABLE t2 SELECT 2;\n"
+  let report = @dialect.render_diff_report(doc)
+  assert_true(report.contains("DELETE FROM t1;"))
+  assert_true(report.contains("DELETE FROM t2;"))
+  // t2 appears in the template block and in the spark emit only (2 hits = 3
+  // split parts); a statement-level transform leaked a third hit.
+  assert_eq(report.split("INSERT OVERWRITE TABLE t2").count(), 3)
+}
