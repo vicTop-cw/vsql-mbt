@@ -389,6 +389,42 @@ test "lint no duplicate extraction for ${X} form" {
 }
 
 ///|
+/// R265: a pg dollar-quoted literal (`$tag$ … $tag$`) is a string, not a
+/// variable. The old extractor took the opening tag for a bare `$X` and also
+/// re-scanned the body, so `SELECT $tag$ hi $tag$;` produced TWO identical
+/// `W_VAR_UNBOUND variable \`tag\`` warnings for one literal.
+test "lint: pg 美元引用 $tag$…$tag$ 不报 W_VAR_UNBOUND (R265)" {
+  let src = "SELECT $tag$ hi $tag$;\n"
+  match @core.scan(src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, src)
+      let mut count = 0
+      for f in r.findings {
+        if f.code == "W_VAR_UNBOUND" {
+          count = count + 1
+        }
+      }
+      assert_eq(count, 0)
+    }
+  }
+  // the bare `$X` advisory itself is untouched (no closing tag -> still a ref)
+  match @core.scan("--@var a 1\nSELECT $nope;\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "SELECT $nope;\n")
+      let mut found = false
+      for f in r.findings {
+        if f.code == "W_VAR_UNBOUND" && f.message.contains("nope") {
+          found = true
+        }
+      }
+      assert_true(found)
+    }
+  }
+}
+
+///|
 /// R257: `core.parse_check_spec` records `E_CHECK_PARAM` / `E_CHECK_INT` /
 /// `E_CHECK_CONFLICT` on `CheckSpec.codes`, and its module docs promise they
 /// are surfaced by lint/preflight -- but nothing consumed them, so a typo'd
@@ -518,6 +554,58 @@ test "lint W_MISSING_ANNOTATION counts --@block and --@render (R259)" {
     Ok(doc) => {
       let r = @analyze.lint(doc, "SELECT 1;\n")
       assert_true(@analyze.render_lint_text(r).contains("W_MISSING_ANNOTATION"))
+    }
+  }
+}
+
+///|
+/// R264: `--@sink` / `--@transform` parameters are whitespace-separated, and
+/// `<TAB>` is whitespace (`is_annotation` already accepts `--@sink<TAB>…`).
+/// Both parsers split on `" "` only, so a tab-separated spec glued its
+/// parameters onto the head token and every parameter check disappeared:
+/// `--@sink pg:t<TAB>mode=bogus` was `ok` (target `t<TAB>mode=bogus`, mode
+/// unset) while the space-separated spelling of the same input raised
+/// `E_SINK_MODE`.
+fn first_lint_code(src : String) -> String {
+  match @core.scan(src) {
+    Err(_) => "SCAN_ERROR"
+    Ok(doc) => {
+      let r = @analyze.lint(doc, src)
+      if r.findings.length() == 0 {
+        ""
+      } else {
+        r.findings[0].code
+      }
+    }
+  }
+}
+
+///|
+test "R264: tab-separated sink and transform params are validated" {
+  // space-separated controls (the pre-R264 behaviour)
+  assert_eq(
+    first_lint_code("--@sink pg:t mode=bogus\nSELECT 1;\n"),
+    "E_SINK_MODE",
+  )
+  assert_eq(
+    first_lint_code("--@transform col=a bogus=1\nSELECT 1;\n"),
+    "E_TRANSFORM_PARAM",
+  )
+  // tab-separated spellings must reach the same verdicts
+  assert_eq(
+    first_lint_code("--@sink pg:t\tmode=bogus\nSELECT 1;\n"),
+    "E_SINK_MODE",
+  )
+  assert_eq(
+    first_lint_code("--@transform col=a\tbogus=1\nSELECT 1;\n"),
+    "E_TRANSFORM_PARAM",
+  )
+  // and a legal tab-separated spec stays clean
+  match @core.scan("--@sink pg:t\tmode=append\nSELECT 1;\n") {
+    Err(e) => abort("unexpected scan error: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "--@sink pg:t\tmode=append\nSELECT 1;\n")
+      assert_eq(r.errors, 0)
     }
   }
 }

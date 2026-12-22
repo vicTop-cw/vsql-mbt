@@ -271,3 +271,19 @@ test "dialect diff report rewrites EVERY insert overwrite (R257)" {
   // split parts); a statement-level transform leaked a third hit.
   assert_eq(report.split("INSERT OVERWRITE TABLE t2").count(), 3)
 }
+
+///|
+/// R263: the diff report embeds the template verbatim inside a fenced block,
+/// while both emits come out of `@core.scan` (BOM stripped, CRLF folded). The
+/// raw-text path used to print U+FEFF right after ```vsql and CRLF-authored
+/// templates produced a report with mixed line endings — prerequisite
+/// contamination the scan boundary already rejects, missed here.
+test "dialect diff report normalizes BOM and CRLF in the template block (R263)" {
+  let bom : String = "\u{FEFF}"
+  let report = @dialect.render_diff_report(
+    bom + "INSERT OVERWRITE TABLE t1 SELECT 1;\r\n",
+  )
+  assert_false(report.contains(bom))
+  assert_false(report.contains("\r"))
+  assert_true(report.contains("```vsql\nINSERT OVERWRITE TABLE t1 SELECT 1;"))
+}

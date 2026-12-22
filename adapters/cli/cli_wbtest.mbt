@@ -242,16 +242,165 @@ test "is_known_command: exact whitelist only" {
 /// errors — before, `--dtae` / `--render-mode strcit` / `--date 20261301`
 /// were silently ignored and the CLI produced unrendered output at exit 0.
 test "cli_flag_error: unknown flags and bad values are rejected (R247)" {
-  assert_eq(cli_flag_error(["t.vsql"]), None)
-  assert_true(cli_flag_error(["--expand-loops", "t.vsql"]) is None)
-  assert_eq(cli_flag_error(["--date", "20261203", "t.vsql"]), None)
-  assert_eq(cli_flag_error(["--date", "2026-12-03", "t.vsql"]), None)
-  assert_true(cli_flag_error(["--render-mode", "lenient", "t.vsql"]) is None)
-  assert_true(cli_flag_error(["--render-mode", "strict", "t.vsql"]) is None)
-  assert_true(cli_flag_error(["--dtae", "20261203", "t.vsql"]) is Some(_))
-  assert_true(cli_flag_error(["--nope", "t.vsql"]) is Some(_))
-  assert_true(cli_flag_error(["--render-mode", "strcit", "t.vsql"]) is Some(_))
-  assert_true(cli_flag_error(["--date", "20261301", "t.vsql"]) is Some(_))
-  assert_true(cli_flag_error(["--date"]) is Some(_))
-  assert_true(cli_flag_error(["-o"]) is Some(_))
+  assert_eq(cli_flag_error("emit-sql", ["t.vsql"]), None)
+  assert_true(cli_flag_error("emit-sql", ["--expand-loops", "t.vsql"]) is None)
+  assert_eq(cli_flag_error("emit-sql", ["--date", "20261203", "t.vsql"]), None)
+  assert_eq(
+    cli_flag_error("emit-sql", ["--date", "2026-12-03", "t.vsql"]),
+    None,
+  )
+  assert_true(
+    cli_flag_error("emit-sql", ["--render-mode", "lenient", "t.vsql"]) is None,
+  )
+  assert_true(
+    cli_flag_error("emit-sql", ["--render-mode", "strict", "t.vsql"]) is None,
+  )
+  assert_true(
+    cli_flag_error("emit-sql", ["--dtae", "20261203", "t.vsql"]) is Some(_),
+  )
+  assert_true(cli_flag_error("emit-sql", ["--nope", "t.vsql"]) is Some(_))
+  assert_true(
+    cli_flag_error("emit-sql", ["--render-mode", "strcit", "t.vsql"]) is Some(_),
+  )
+  assert_true(
+    cli_flag_error("emit-sql", ["--date", "20261301", "t.vsql"]) is Some(_),
+  )
+  assert_true(cli_flag_error("emit-sql", ["--date"]) is Some(_))
+  assert_true(cli_flag_error("emit-sql", ["-o"]) is Some(_))
+}
+
+///|
+/// R260: a flag the subcommand never reads is a usage error, not a silent
+/// no-op. `emit-plan --expand-loops` / `emit-sql --db x` / `deps --json` all
+/// used to be accepted with unchanged output (fake green).
+test "cli_flag_error: flags are gated per subcommand (R260)" {
+  // honoured combinations stay accepted
+  assert_true(cli_flag_error("run", ["--db", "x.db", "t.vsql"]) is None)
+  assert_true(cli_flag_error("run", ["--date", "20261203", "t.vsql"]) is None)
+  assert_true(
+    cli_flag_error("dialect", ["--date", "20261203", "t.vsql"]) is None,
+  )
+  assert_true(
+    cli_flag_error("emit-plan", ["--render-mode", "strict", "t.vsql"]) is None,
+  )
+  assert_true(cli_flag_error("deps", ["--date", "20261203", "t.vsql"]) is None)
+  assert_true(cli_flag_error("graph", ["--date", "20261203", "t.vsql"]) is None)
+  assert_true(cli_flag_error("lint", ["--json", "t.vsql"]) is None)
+  assert_true(
+    cli_flag_error("preflight", ["--ignore-warn", "W_X", "t.vsql"]) is None,
+  )
+  assert_true(cli_flag_error("dialect-diff", ["-o", "r.md", "t.vsql"]) is None)
+  // now rejected
+  assert_true(
+    cli_flag_error("emit-plan", ["--expand-loops", "t.vsql"]) is Some(_),
+  )
+  assert_true(cli_flag_error("emit-sql", ["--db", "x.db", "t.vsql"]) is Some(_))
+  assert_true(cli_flag_error("deps", ["--json", "t.vsql"]) is Some(_))
+  assert_true(
+    cli_flag_error("emit-sql", ["--ignore-warn", "W_X", "t.vsql"]) is Some(_),
+  )
+  assert_true(cli_flag_error("run", ["--expand-loops", "t.vsql"]) is Some(_))
+}
+
+///|
+/// R260: the shared render helper applies `--date`, so every subcommand that
+/// renders through it gets the same output as `emit-sql`. The `dialect` branch
+/// used to call `render_or_die` with defaults: `dialect --date` left
+/// `${run_date}` unrendered while `emit-sql --date` computed it.
+test "render_with_flags: --date reaches the shared render helper (R260)" {
+  let doc = match @core.scan("SELECT '${run_date}' AS d;\n") {
+    Ok(d) => d
+    Err(e) => abort("scan failed: \{e.code}")
+  }
+  assert_eq(
+    render_with_flags(doc, "t.vsql", ["--date", "20260101"]),
+    "SELECT '20260101' AS d;\n",
+  )
+  // no flag: lenient pass-through, unchanged behaviour
+  assert_eq(
+    render_with_flags(doc, "t.vsql", []),
+    "SELECT '${run_date}' AS d;\n",
+  )
+}
+
+///|
+/// R262: `--dialect` used to fall into the `_ => true` catch-all, so
+/// `emit-plan --dialect pg` (and even `--dialect bogus`) exited 0 with
+/// byte-identical output — a flag accepted but never read. Only the four
+/// subcommands that consume it may take it.
+test "R262: --dialect is gated per subcommand" {
+  assert_true(flag_honored("emit-sql", "--dialect"))
+  assert_true(flag_honored("dialect", "--dialect"))
+  assert_true(flag_honored("dialect-diff", "--dialect"))
+  assert_true(flag_honored("preflight", "--dialect"))
+  assert_false(flag_honored("emit-plan", "--dialect"))
+  assert_false(flag_honored("emit-plan-db", "--dialect"))
+  assert_false(flag_honored("deps", "--dialect"))
+  assert_false(flag_honored("graph", "--dialect"))
+  assert_false(flag_honored("lint", "--dialect"))
+  assert_false(flag_honored("run", "--dialect"))
+  match cli_flag_error("emit-plan", ["--dialect", "pg", "t.vsql"]) {
+    Some(msg) => {
+      assert_true(msg.contains("--dialect"))
+      assert_true(msg.contains("emit-plan"))
+    }
+    None => abort("expected --dialect to be rejected on emit-plan")
+  }
+  // the subcommands that do read it still pass the gate
+  match cli_flag_error("emit-sql", ["--dialect", "pg", "t.vsql"]) {
+    None => ()
+    Some(msg) => abort("unexpected rejection: \{msg}")
+  }
+}
+
+///|
+/// R262: every diagnostic path printed the failure twice (detail line, then
+/// the shorter `die_*` message) and usage errors printed `usage:` twice.
+/// `diag_at_line` is the single composer: exactly one line, kind/line/code and
+/// message intact.
+test "R262: diagnostics are one composed line" {
+  let s = diag_at_line("scan error", 3, "E_VAR_ENTRY", "boom")
+  assert_eq(s, "scan error at line 3: [E_VAR_ENTRY] boom")
+  assert_false(s.contains("\n"))
+  let r = diag_at_line("render error", 12, "E_VAR_UNDEFINED", "undefined: x")
+  assert_eq(r, "render error at line 12: [E_VAR_UNDEFINED] undefined: x")
+  assert_false(r.contains("\n"))
+}
+
+///|
+/// R263: --help / --version were honoured only as the sole argument; handed to
+/// a subcommand they were accepted by the command-agnostic flag branch and then
+/// ignored (emit-sql --help t.vsql rendered the template, exit 0).
+test "R263: --help / --version are honoured in any position" {
+  assert_true(wants_help(["--help"]))
+  assert_true(wants_help(["-h"]))
+  assert_true(wants_help(["help"]))
+  assert_true(wants_help(["emit-sql", "--help", "t.vsql"]))
+  assert_true(wants_help(["emit-sql", "-h", "t.vsql"]))
+  assert_false(wants_help(["emit-sql", "t.vsql"]))
+  // a bare `help` is only the help command when it is the whole argv
+  assert_false(wants_help(["emit-sql", "help", "t.vsql"]))
+  assert_true(wants_version(["--version"]))
+  assert_true(wants_version(["emit-sql", "--version", "t.vsql"]))
+  assert_false(wants_version(["emit-sql", "t.vsql"]))
+}
+
+///|
+/// R263: a second positional .vsql path used to be dropped; locate_template
+/// kept the first and the invocation looked successful (wrong artifact, exit 0).
+test "R263: more than one template path is a usage error" {
+  assert_eq(extra_template_error(["t.vsql"]), None)
+  assert_eq(extra_template_error(["t.vsql", "-o", "out.sql"]), None)
+  // the -o value is a path but not a template
+  assert_eq(extra_template_error(["t.vsql", "-o", "out.vsql"]), None)
+  assert_eq(extra_template_error(["--date", "20261203", "t.vsql"]), None)
+  assert_eq(extra_template_error(["t.vsql", "--dialect", "pg"]), None)
+  match extra_template_error(["a.vsql", "b.vsql"]) {
+    Some(msg) => {
+      assert_true(msg.contains("more than one template path"))
+      assert_true(msg.contains("a.vsql"))
+      assert_true(msg.contains("b.vsql"))
+    }
+    None => abort("two templates must be rejected")
+  }
 }

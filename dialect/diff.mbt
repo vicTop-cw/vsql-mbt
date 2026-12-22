@@ -53,6 +53,13 @@ fn type_rows() -> Array[(String, String)] {
 ///|
 /// Renders the dialect diff report (markdown).
 pub fn render_diff_report(template : String) -> String {
+  // R263: the report embeds the template verbatim inside a fenced block, while
+  // both emits below come out of `@core.scan` (which strips a leading BOM and
+  // folds CRLF). Without this normalization a BOM-authored template printed
+  // U+FEFF right after ```vsql and CRLF files produced a report with mixed
+  // line endings — same prerequisite contamination R262 closed for the scan
+  // boundary, missed on this raw-text path.
+  let template = @core.normalize_source(template)
   let spark = SparkDialect() as &Dialect
   let pg = PostgresDialect() as &Dialect
   let resolve = fn(_ : String) {

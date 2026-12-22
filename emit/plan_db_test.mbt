@@ -10,8 +10,70 @@ test "plan_to_sql: empty plan yields meta-only script (byte-exact)" {
   let plan = @emit.build_plan(doc, "", "x.vsql")
   assert_eq(
     @emit.plan_to_sql(plan),
-    "CREATE TABLE __plan_meta (key TEXT, value TEXT);\nINSERT INTO __plan_meta VALUES ('version', '1');\nINSERT INTO __plan_meta VALUES ('template', 'x.vsql');\nCREATE TABLE vars (name TEXT, value TEXT, line INTEGER, kind TEXT, dialect TEXT, run_form TEXT);\nCREATE TABLE loops (name TEXT, start TEXT, end TEXT, line INTEGER, end_line INTEGER, parallel_work_id TEXT, mode TEXT, var TEXT, sep TEXT);\nCREATE TABLE checks (rule TEXT, target TEXT, op TEXT, expected TEXT, line INTEGER, mode TEXT);\nCREATE TABLE statements (line INTEGER, full_table_scan INTEGER, text TEXT);\nCREATE TABLE saves (path TEXT, line INTEGER);\nCREATE TABLE segments (key TEXT, transforms TEXT, sinks TEXT, dialect TEXT);\n",
+    "CREATE TABLE __plan_meta (key TEXT, value TEXT);\nINSERT INTO __plan_meta VALUES ('version', '1');\nINSERT INTO __plan_meta VALUES ('template', 'x.vsql');\nCREATE TABLE vars (name TEXT, value TEXT, line INTEGER, kind TEXT, dialect TEXT, run_form TEXT);\nCREATE TABLE loops (name TEXT, start TEXT, end TEXT, line INTEGER, end_line INTEGER, parallel_work_id TEXT, mode TEXT, var TEXT, sep TEXT);\nCREATE TABLE checks (rule TEXT, target TEXT, op TEXT, expected TEXT, spec TEXT, line INTEGER, mode TEXT, opts TEXT);\nCREATE TABLE statements (line INTEGER, full_table_scan INTEGER, text TEXT);\nCREATE TABLE saves (path TEXT, line INTEGER);\nCREATE TABLE segments (key TEXT, transforms TEXT, sinks TEXT, dialect TEXT);\n",
   )
+}
+
+///|
+/// R265: `checks` must carry `spec` + `opts` like plan.json does. The
+/// structured gate modes (`dep` / `assert` / `tb` / `result`) put their whole
+/// rule into those two fields — `target` / `op` / `expected` stay empty
+/// (they only ever carry the v0 legacy triplet), so dropping spec/opts from
+/// the sqlite view left `('','','','',2,'dep')`, i.e. a gate with no rule.
+test "R265: plan db checks carry spec and opts (structured gate survives)" {
+  // depgate (331 shape): rule lives in spec + opts.need
+  let dep_src = "SELECT 1;\n--@depgate need=20261112\nSELECT count(*) FROM t1;\n"
+  let dep_doc = match @core.scan(dep_src) {
+    Ok(d) => d
+    Err(e) => abort("scan: \{e.code}")
+  }
+  let dep_plan = @emit.build_plan(dep_doc, dep_src, "x.vsql")
+  let dep_db = @emit.plan_to_sql(dep_plan)
+  assert_true(dep_db.contains("spec TEXT"))
+  assert_true(dep_db.contains("opts TEXT"))
+  assert_true(dep_db.contains("'dep need=20261112'"))
+  assert_true(dep_db.contains("'{\"need\":\"20261112\"}'"))
+  // assert (334 shape): expect=>0 rides opts; `meta=1` is documented
+  // pass-through (§C `assert expect=>0 [meta=1]`) — it stays in `spec`, not
+  // in the canonical opts list, and both views must agree on that.
+  let as_src = "SELECT 1;\n--@check assert expect=>0 meta=1\nSELECT count(*) FROM t1;\n"
+  let as_doc = match @core.scan(as_src) {
+    Ok(d) => d
+    Err(e) => abort("scan: \{e.code}")
+  }
+  let as_plan = @emit.build_plan(as_doc, as_src, "x.vsql")
+  let as_db = @emit.plan_to_sql(as_plan)
+  assert_true(as_db.contains("'assert expect=>0 meta=1'"))
+  assert_true(as_db.contains("'{\"expect\":\">0\"}'"))
+  // plan.json carries the same spec/opts pair (never one view alone)
+  let as_json = @emit.plan_to_json(as_plan).stringify()
+  assert_true(as_json.contains("\"spec\":\"assert expect=>0 meta=1\""))
+  assert_true(as_json.contains("\"expect\":\">0\""))
+  // empty opts still renders as an empty object (never dropped, never null)
+  let legacy_src = "SELECT 1;\n--@check rows > 0\nSELECT 2;\n"
+  let legacy_doc = match @core.scan(legacy_src) {
+    Ok(d) => d
+    Err(e) => abort("scan: \{e.code}")
+  }
+  let legacy_plan = @emit.build_plan(legacy_doc, legacy_src, "x.vsql")
+  let legacy_db = @emit.plan_to_sql(legacy_plan)
+  assert_true(
+    legacy_db.contains("'rows', '>', '0', 'rows > 0', 2, 'legacy', '{}'"),
+  )
+}
+
+///|
+/// R265 boundary: an opts value holding a double quote / backslash must not
+/// break the JSON object's quoting (the value is pass-through text).
+test "R265: plan db opts JSON escapes quotes and backslashes" {
+  let src = "SELECT 1;\n--@check dep metric=a\"b\\c\nSELECT 2;\n"
+  let doc = match @core.scan(src) {
+    Ok(d) => d
+    Err(e) => abort("scan: \{e.code}")
+  }
+  let plan = @emit.build_plan(doc, src, "x.vsql")
+  let db = @emit.plan_to_sql(plan)
+  assert_true(db.contains("'{\"metric\":\"a\\\"b\\\\c\"}'"))
 }
 
 ///|

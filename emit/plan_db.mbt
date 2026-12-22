@@ -12,7 +12,14 @@
 /// - `__plan_meta(key, value)` — version + template.
 /// - `vars(name, value, line, kind, dialect, run_form)`.
 /// - `loops(name, start, end, line, end_line, parallel_work_id, mode)`.
-/// - `checks(rule, target, op, expected, line, mode)`.
+/// - `checks(rule, target, op, expected, spec, line, mode, opts)` — same
+///   columns as `plan.json` (`spec` whole text + `opts` JSON object). R265:
+///   the table used to stop at `mode`, so a structured gate
+///   (`--@depgate need=…` / `--@check assert expect=>0`) landed as
+///   `('','','','',2,'dep')` — `spec`/`opts` are the ONLY carriers of its
+///   content (the legacy `target/op/expected` trio stays empty for the
+///   structured modes), so the sqlite view lost every gate rule the JSON
+///   contract still held.
 /// - `statements(line, full_table_scan, text)` — deps/partitions live in
 ///   lineage_json (§6), not here.
 /// - `saves(path, line)`.
@@ -81,7 +88,7 @@ pub fn plan_to_sql(plan : @core.Plan) -> String {
   }
   // checks。
   out.push(
-    "CREATE TABLE checks (rule TEXT, target TEXT, op TEXT, expected TEXT, line INTEGER, mode TEXT);",
+    "CREATE TABLE checks (rule TEXT, target TEXT, op TEXT, expected TEXT, spec TEXT, line INTEGER, mode TEXT, opts TEXT);",
   )
   for c in plan.checks {
     out.push(
@@ -93,10 +100,14 @@ pub fn plan_to_sql(plan : @core.Plan) -> String {
       sql_quote(c.op) +
       "', '" +
       sql_quote(c.expected) +
+      "', '" +
+      sql_quote(c.spec) +
       "', " +
       c.line.to_string() +
       ", '" +
       sql_quote(c.mode) +
+      "', '" +
+      sql_quote(opts_json(c.opts)) +
       "');",
     )
   }
@@ -154,6 +165,53 @@ fn sql_quote(s : String) -> String {
   for ch in s {
     if ch == '\'' {
       sb.write_string("''")
+    } else {
+      sb.write_char(ch)
+    }
+  }
+  sb.to_string()
+}
+
+///|
+/// Renders the ordered `opts` pairs of one check as a deterministic JSON
+/// object (`{}` when empty, insertion order preserved). plan.json carries
+/// the same object, so the sqlite view must keep it too (R265).
+fn opts_json(opts : Array[(String, String)]) -> String {
+  let sb = StringBuilder()
+  sb.write_string("{")
+  let mut first = true
+  for (k, v) in opts {
+    if !first {
+      sb.write_string(",")
+    }
+    sb.write_string("\"")
+    sb.write_string(json_escape(k))
+    sb.write_string("\":\"")
+    sb.write_string(json_escape(v))
+    sb.write_string("\"")
+    first = false
+  }
+  sb.write_string("}")
+  sb.to_string()
+}
+
+///|
+/// Minimal JSON string escaping (`"` `\` and the C0 controls); the check
+/// opts grammar never yields anything else, but a raw pass-through value
+/// must not be able to break the object's quoting.
+fn json_escape(s : String) -> String {
+  let sb = StringBuilder()
+  for ch in s {
+    if ch == '"' {
+      sb.write_string("\\\"")
+    } else if ch == '\\' {
+      sb.write_string("\\\\")
+    } else if ch == '\n' {
+      sb.write_string("\\n")
+    } else if ch == '\r' {
+      sb.write_string("\\r")
+    } else if ch == '\t' {
+      sb.write_string("\\t")
     } else {
       sb.write_char(ch)
     }

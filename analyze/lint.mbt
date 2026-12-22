@@ -481,6 +481,25 @@ fn each_subst_ref(text : String) -> Array[String] {
         j = j + 1
       }
       if j > i + 1 {
+        // R265: `$tag$ … $tag$` 是 pg 美元引用(字符串字面量), 不是变量。
+        // 旧实现把开标记的 tag 当标识符提取, 于是 `SELECT $tag$ hi $tag$;`
+        // 报两条一模一样 W_VAR_UNBOUND "tag"(一个字符串字面量被判成两个未绑定
+        // 变量)。找到配对的闭标记就整段吞掉、不产生 ref; 找不到则按字面量
+        // 过度(仍不报——它不是变量名, 语法错由 SQL 层发现)。
+        if j < n && text[j].to_int() == 0x24 {
+          let delim = slice_str(text, i, j + 1)
+          let tail = slice_str(text, j + 1, n)
+          match tail.find(delim) {
+            Some(p) => {
+              i = j + 1 + p + delim.length()
+              continue
+            }
+            None => {
+              i = j + 1
+              continue
+            }
+          }
+        }
         out.push(slice_str(text, i + 1, j))
         i = j
         continue

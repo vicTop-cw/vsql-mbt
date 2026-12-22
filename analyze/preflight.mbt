@@ -150,6 +150,17 @@ pub fn preflight_with_severity(
     return preflight(template)
   }
   let base = preflight(template)
+  // R261: severity overrides apply to **lint findings** only. A scan error is
+  // not a lint finding: the document could not even be parsed, so its single
+  // finding is the scanner's structural error. The old code routed it through
+  // the same level table, so `lint: { E_BLOCK_UNMATCHED: warning }` turned a
+  // syntax error into a warning and the gate returned ok()=true (exit 0) for a
+  // document the scanner had just rejected — a fail-open gate. Keep the scan
+  // failure as-is: it always fails the gate.
+  match base.scan_error {
+    Some(_) => return base
+    None => ()
+  }
   let findings : Array[PreflightFinding] = []
   let mut errors : Int32 = 0
   let mut warnings : Int32 = 0

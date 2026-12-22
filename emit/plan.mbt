@@ -59,6 +59,18 @@ pub fn build_plan(
     )
   }
 
+  // R260: `--@save` targets are plan-side paths too, so they follow the same
+  // POSIX contract as `template` / `segments[].key` (AGENTS §7.2). R253 fixed
+  // only the template, so `--@save out\daily.sql` still wrote
+  // `"path": "out\\daily.sql"` into plan.json / plan.db — the same template
+  // then produced different plan bytes on Windows than on Linux. The CLI's own
+  // write path keeps `doc.saves` untouched, so Windows still writes to the
+  // literal path; only the exchanged plan is normalized.
+  let saves : Array[@core.SaveSpec] = []
+  for sv in doc.saves {
+    saves.push(@core.SaveSpec(posix_path(sv.path), sv.line))
+  }
+
   @core.Plan(
     @core.PLAN_VERSION,
     template,
@@ -66,7 +78,7 @@ pub fn build_plan(
     doc.loops,
     checks,
     stmts,
-    doc.saves,
+    saves,
     seg_plans,
   )
 }
@@ -87,6 +99,17 @@ pub fn plan_to_json(plan : @core.Plan) -> @json.Json {
     p.push(("name", @json.Json::string(v.name)))
     p.push(("value", @json.Json::string(v.value)))
     p.push(("line", @json.Json::number(v.line.to_double())))
+    // R264: SYNTAX §7 spells `vars[]` as `{name, value, line}` **plus**
+    // `kind` / `dialect` / `run_form`, and plan.db has carried those three
+    // columns all along (`INSERT INTO vars VALUES (…, kind, dialect,
+    // run_form)`). The JSON view dropped them, so `plan.json` — the sole
+    // exchange contract — could not tell `ids <- @run_pg 'select …'` (value =
+    // SQL to run) from the literal `ids <- 'select …'`; a runtime reading the
+    // plan bound the raw SQL text as the variable value. Both views are now
+    // the same content again (AGENTS §1).
+    p.push(("kind", @json.Json::string(v.kind)))
+    p.push(("dialect", @json.Json::string(v.dialect)))
+    p.push(("run_form", @json.Json::string(v.run_form)))
     vars.push(obj(p))
   }
   let loops : Array[@json.Json] = []
@@ -99,14 +122,20 @@ pub fn plan_to_json(plan : @core.Plan) -> @json.Json {
       p.push(("sep", @json.Json::string(l.sep)))
       p.push(("line", @json.Json::number(l.line.to_double())))
       p.push(("end_line", @json.Json::number(l.end_line.to_double())))
+      // R264: `parallel_work_id` 是纯调度属性(不建边、不改图),它只在 plan
+      // 里存在才可能被执行器读到。plan.db 的 loops 表一直有这一列,JSON 却
+      // 丢了 → canonical paren 款的串行钉定在唯一交换契约里不可见。
+      p.push(("parallel_work_id", @json.Json::string(l.parallel_work_id)))
       p.push(("mode", @json.Json::string(l.mode)))
     } else {
-      // range 形态(mbt 私有扩展):保持既有六字段契约(as-was,金样为准)。
+      // range 形态(mbt 私有扩展):保持既有六字段契约(as-was,金样为准),
+      // 并按 §7 的 range 款追加 `parallel_work_id`(R264)。
       p.push(("name", @json.Json::string(l.name)))
       p.push(("start", @json.Json::string(l.start)))
       p.push(("end", @json.Json::string(l.end)))
       p.push(("line", @json.Json::number(l.line.to_double())))
       p.push(("end_line", @json.Json::number(l.end_line.to_double())))
+      p.push(("parallel_work_id", @json.Json::string(l.parallel_work_id)))
       p.push(("mode", @json.Json::string(l.mode)))
     }
     loops.push(obj(p))
