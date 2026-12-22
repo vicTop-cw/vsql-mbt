@@ -1417,7 +1417,7 @@ test "render guard: render_sites 边界语料(转义/字面量/三形态)" {
   // 直接边界测试(render_sites 单元级, 不经渲染管线)
   // 1. $$ 转义: "$${a}" 整段字面量, 无 refs
   // 2. {X} 数字/引号字面量排除
-  // 3. $X 裸标识符计入
+  // 3. $X 裸标识符**不计入**(R261: 渲染器不替换它, 见下)
   // 4. ${X} 计入
   // 5. 未闭合 { 跳过
   // 6. 去重
@@ -1427,10 +1427,20 @@ test "render guard: render_sites 边界语料(转义/字面量/三形态)" {
     ("{123}", false),
     ("{a b}", false),
     ("${a}", true),
-    ("$a", true),
-    ("{a}", true),
-    ("{a}${a}", true), // 去重后单一 a
-    ("{a}b}", true), // 第一个 } 截断: a 计入
+    // R261: `$X` 是字面量(GRAMMAR_NOTES §4 2026-12-02 裁定), 渲染器只替换
+    // `${X}`; 守卫把 `$X`/`$1`/`$tag$` 计入会让 `--@render none` 误杀合法 SQL。
+    ("$a", false),
+    ("$1", false),
+    ("SELECT $1, $2", false),
+    ("$tag$ x $tag$", false),
+    // R265: 裸标识符 `{a}` 同一条裁定的另一半 —— 渲染器(write_brace_escaped)
+    // 只算日期表达式, `{a}` 逐字原样输出, 守卫不得计入(否则 `--@render none`
+    // 对 `SELECT '{col}'` 报 E_RENDER_GUARD 假阳性)。BUG-55 的日期算术仍计入。
+    ("{a}", false),
+    ("{a}${a}", true), // 只有 ${a} 计入, 去重后单一 a
+    ("{a}b}", false), // 第一个 } 截断: 裸标识符 a 仍不计入
+    ("{col}", false),
+    ("SELECT '{col}' FROM t", false),
     ("unterminated {", false),
     ("", false),
     // BUG-55: 单花括号日期算术渲染层会求值, 守卫必须计入
@@ -1449,6 +1459,36 @@ test "render guard: render_sites 边界语料(转义/字面量/三形态)" {
   // 去重断言: {a}${a} 只一个 a
   let dedup = @core.render_sites("{a}${a}")
   assert_eq(dedup.length(), 1)
+}
+
+///|
+/// R265: `--@render none` must not reject a bare `{ident}` — the renderer
+/// (`substitute_vars` → `write_brace_escaped`) leaves it verbatim (only date
+/// arithmetic is evaluated), so the guard's "会被替换" claim was false and a
+/// legal `SELECT '{col}' FROM t` died with E_RENDER_GUARD. Same class as R261
+/// (`$X` / `$1` / `$tag$`), just the other half of the 2026-12-02 ruling.
+test "render guard: 裸 {X} 不是渲染引用, --@render none 不再误杀 (R265)" {
+  let doc = match @core.scan("--@render none\nSELECT '{col}' FROM t;\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(d) => d
+  }
+  let resolve = fn(_ : String) { Err("no fragments") }
+  match @core.render(doc, resolve) {
+    // rendered verbatim: the guard passing is only credible because the
+    // renderer really does not substitute it
+    Ok(text) => assert_true(text.contains("'{col}'"))
+    Err(e) => abort("expected render to pass, got \{e.code}: \{e.message}")
+  }
+  // vars= 白名单同样按真实引用判定: 声明了一个从不渲染的名字 = extra
+  let vars_doc = match @core.scan("--@render vars=col\nSELECT '{col}';\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(d) => d
+  }
+  match @core.render(vars_doc, resolve) {
+    Err(e) => assert_eq(e.code, "E_RENDER_GUARD")
+    Ok(_) =>
+      abort("expected E_RENDER_GUARD for a declared-but-never-rendered name")
+  }
 }
 
 ///|
@@ -1614,5 +1654,43 @@ test "block: SQL before --} is rendered once (R254)" {
             text, "--@block b {\nSET x = 1;\nSELECT 2;\n--}\nSELECT 9;\n",
           )
       }
+  }
+}
+
+///|
+/// R261: `--@render none` must not fire on SQL that carries a PG positional
+/// parameter (`$1`) or a dollar-quoted body (`$tag$ … $tag$`) — the renderer
+/// never substitutes bare `$X` (GRAMMAR_NOTES §4 2026-12-02 裁定), so neither
+/// is a render site. Control: `${a}` still fails the guard.
+test "render guard: bare $X is a literal, not a render site (R261)" {
+  let resolve = fn(_ : String) { Err("no fragments") }
+  // `$1` positional parameter: renders unchanged and passes the guard.
+  let positional = match
+    @core.scan("--@render none\nSELECT * FROM t WHERE id = $1;\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(d) => d
+  }
+  let rendered = match @core.render(positional, resolve) {
+    Ok(r) => r
+    Err(e) => abort("unexpected guard error: \{e.code} \{e.message}")
+  }
+  assert_eq(rendered, "SELECT * FROM t WHERE id = $1;\n")
+  // Dollar-quoted body.
+  let quoted = match @core.scan("--@render none\nSELECT $tag$ x $tag$;\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(d) => d
+  }
+  match @core.render(quoted, resolve) {
+    Ok(_) => ()
+    Err(e) => abort("unexpected guard error: \{e.code} \{e.message}")
+  }
+  // Control: a real `${a}` reference still trips `none`.
+  let real = match @core.scan("--@render none\n--@var a '1'\nSELECT ${a};\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(d) => d
+  }
+  match @core.render(real, resolve) {
+    Err(e) => assert_eq(e.code, "E_RENDER_GUARD")
+    Ok(_) => abort("expected E_RENDER_GUARD for ${a}")
   }
 }

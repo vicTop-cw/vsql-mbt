@@ -71,18 +71,16 @@ pub fn parse_sink_spec(
       // target = first token; params follow whitespace-separated k=v.
       let mut target = rest
       let mut params = ""
-      match rest.find(" ") {
-        Some(sp) => {
-          target = rest[0:sp].trim().to_owned()
-          params = rest[sp + 1:].trim().to_owned()
-        }
-        None => ()
+      let (head, tail) = split_first_ws(rest)
+      if tail != "" {
+        target = head.trim().to_owned()
+        params = tail
       }
       let mut mode = ""
       let mut algo = ""
       let mut name = ""
       let extras : Map[String, String] = Map([])
-      for tok in params.split(" ") {
+      for tok in split_ws_tokens(params) {
         let t = tok.trim().to_owned()
         if t.is_empty() {
           continue
@@ -169,4 +167,34 @@ pub fn parse_sink_spec(
       Ok({ endpoint, target, mode, algo, name, extras, })
     }
   }
+}
+
+///|
+/// Splits `s` on every whitespace run (space or tab), dropping empty tokens.
+///
+/// R264: `--@sink` / `--@transform` specs split their `k=v` parameter list on
+/// `" "` only, while the annotation tag itself accepts `<TAB>`
+/// (`is_annotation`). A tab-separated spec therefore glued its parameters to
+/// the head token — `--@sink pg:t<TAB>mode=bogus` produced target
+/// `t<TAB>mode=bogus` with `mode` unset and exited 0, silently skipping
+/// `E_SINK_MODE`; the same input spelled with a space was rejected. One
+/// splitter now serves both parsers.
+fn split_ws_tokens(s : String) -> Array[String] {
+  let out : Array[String] = []
+  let n = s.length()
+  let mut start = 0
+  let mut i = 0
+  while i < n {
+    if s[i] == 0x20 || s[i] == 0x09 {
+      if i > start {
+        out.push(s[start:i].to_owned())
+      }
+      start = i + 1
+    }
+    i = i + 1
+  }
+  if n > start {
+    out.push(s[start:].to_owned())
+  }
+  out
 }

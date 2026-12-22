@@ -318,3 +318,40 @@ test "config creds: config without refs yields empty list" {
     Ok(cfg) => assert_eq(cfg.credential_refs.length(), 0)
   }
 }
+
+///|
+/// R261: a UTF-8 BOM (`\u{FEFF}`) on the first line must not drop the whole
+/// file. PowerShell 5.1 writes UTF-8 with BOM, and `trim()` does not strip
+/// U+FEFF, so the first key used to become "\u{FEFF}lint" — an unknown
+/// top-level key — and every override below it silently vanished (fail-open:
+/// the gate stayed advisory with no diagnostic).
+test "config: leading UTF-8 BOM keeps lint/dialects blocks (R261)" {
+  let c = @core.parse_config(
+    "\u{FEFF}lint:\n  W_DANGEROUS: error\n  E_BLOCK_UNMATCHED: warning\n",
+  )
+  match c {
+    Err(m) => abort("parse_config: \{m}")
+    Ok(cfg) => {
+      assert_eq(cfg.lint_severity.length(), 2)
+      assert_eq(cfg.lint_severity[0].0, "W_DANGEROUS")
+      assert_eq(cfg.lint_severity[0].1, "error")
+      assert_eq(cfg.lint_severity[1].0, "E_BLOCK_UNMATCHED")
+      assert_eq(cfg.lint_severity[1].1, "warning")
+    }
+  }
+}
+
+///|
+/// R261 boundary: the BOM strip must not mangle a BOM-free config, and a BOM
+/// only ever appears at the very start (a mid-file U+FEFF stays an ordinary
+/// character of its line).
+test "config: BOM strip is prefix-only (R261)" {
+  match @core.parse_config("dialect: pg\n") {
+    Err(m) => abort("parse_config: \{m}")
+    Ok(cfg) => assert_eq(cfg.dialect, "pg")
+  }
+  match @core.parse_config("\u{FEFF}dialects:\n  pg:\n    host: x\n") {
+    Err(m) => abort("parse_config: \{m}")
+    Ok(cfg) => assert_true(@core.has_dialect(cfg, "pg"))
+  }
+}

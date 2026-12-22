@@ -340,9 +340,18 @@ fn parse_date_expr(expr : String) -> Result[DateSpec, DateExprError] {
       if k is DMonth && wd != -1 && (wd < 1 || wd > 31) {
         return bad
       }
-      // bare run_week / run_month are not basic variables, but an explicit
-      // offset (even +0) makes it a valid dated expression
-      if !has_off && be == 0 && !(k is DDate) {
+      // bare run_week / run_month are not basic variables; an explicit offset
+      // (even +0) or a `&K` truncation makes it a valid dated expression.
+      //
+      // R260: the `&K` form was rejected because the check only looked at the
+      // offset. vsql_syntax §3 spells the single-date grammar as
+      // `run_(week|month)(_begin|_end)?(_std)?([+-]N)?(&K)?` — both groups are
+      // optional — and the evaluator already resolves `DWeek` / `DMonth` from
+      // `spec.wd`. So `run_week&1` (Monday of the base week) and
+      // `run_month&15` (the 15th of the base month) fell into InvalidExpr:
+      // lenient render passed the placeholder through, strict render reported
+      // E_DATE_EXPR.
+      if !has_off && be == 0 && wd == -1 && !(k is DDate) {
         if k is DWeek || k is DMonth {
           return bad
         }

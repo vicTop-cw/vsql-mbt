@@ -60,6 +60,28 @@ test "datefmt: single date offsets" {
 }
 
 ///|
+/// R260: `&K` alone (no offset) is a legal single-date form per
+/// vsql_syntax §3 (`([+-]N)?(&K)?` — both optional). The parser only honoured
+/// `&K` when an offset was present, so `run_week&1` / `run_month&15` degraded
+/// to InvalidExpr (lenient: placeholder passed through; strict: E_DATE_EXPR)
+/// even though the evaluator resolves `spec.wd` for both kinds.
+test "datefmt: &K without an offset is a dated expression (R260)" {
+  let base : String? = Some("20261203") // Thursday
+  assert_true(@core.is_date_expr("run_week&1"))
+  assert_true(@core.is_date_expr("run_month&15"))
+  assert_eq(@core.eval_date_expr("run_week&1", base), Ok("20261130"))
+  assert_eq(@core.eval_date_expr("run_week&4", base), Ok("20261203"))
+  assert_eq(@core.eval_date_expr("run_week&7", base), Ok("20261206"))
+  assert_eq(@core.eval_date_expr("run_month&15", base), Ok("20261215"))
+  assert_eq(@core.eval_date_expr("run_month&31", base), Ok("20261231"))
+  assert_eq(@core.eval_date_expr("run_month_std&1", base), Ok("2026-12-01"))
+  // out-of-range &K is still rejected
+  assert_true(@core.eval_date_expr("run_week&0", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_week&8", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_month&32", base) is Err(_))
+}
+
+///|
 test "datefmt: base accepts both formats" {
   assert_eq(
     @core.eval_date_expr("run_date-1", Some("2026-12-03")),

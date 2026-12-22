@@ -1,7 +1,15 @@
 ///|
 /// 渲染守卫(Clip `--@render` 对拍): 段正文的实际渲染引用提取。
 ///
-/// refs: 占位符引用(`${X}` / `$X` / `{X}` 三形态)去重列表, 顺序保留。
+/// refs: 真正会被渲染替换的引用去重列表, 顺序保留:
+/// - `${X}`(substitute_vars 的分支)与单花括号日期表达式 `{run_date±N}`。
+/// - `$X` **不计入**: GRAMMAR_NOTES §4 2026-12-02 裁定「替换形态仅实现
+///   `${X}`；`$X` 与 `{X}` 保持字面量不参与替换」, substitute_vars 对裸 `$`
+///   也确实只写字面 `$`。R261: 旧实现把 `$X` 也计入, 于是 `--@render none`
+///   对合法 SQL 里的 PG 位置参数 `$1`、美元引用 `$tag$ … $tag$` 报
+///   E_RENDER_GUARD 硬错(守卫说"会被替换", 渲染器根本没替换)。
+/// - 裸标识符 `{X}` **同样不计入**(R265): 同一条裁定的另一半, 渲染器
+///   (`write_brace_escaped`)只算日期表达式, 裸 `{col}` 逐字原样输出。
 /// 转义(`$$` / `{{…}}`)与字面量(`{N}` 数字量词、引号型字面量)不计入,
 /// 与 Clip `render_sites` 的 literals 语义一致。
 pub fn render_sites(text : String) -> Array[String] {
@@ -34,13 +42,13 @@ pub fn render_sites(text : String) -> Array[String] {
         i = end + 1
         continue
       }
-      // $X 裸标识符
+      // 裸 `$`: 字面量(不参与替换)。消费一段标识符只为尽快越过
+      // `$1` / `$tag$`, 不产生 ref。
       let mut end = i + 1
       while end < n && is_ident_char(text[end]) {
         end += 1
       }
       if end > i + 1 {
-        push_ref(refs, seen, slice_text(text, i + 1, end))
         i = end
         continue
       }
@@ -48,7 +56,7 @@ pub fn render_sites(text : String) -> Array[String] {
       continue
     }
     if ch == '{' {
-      // {X}: X 为标识符时是占位符; 数字/引号型为字面量(排除)
+      // {X}: 只有日期算术(`{run_date±N}`)是渲染引用。
       let end = find_closing_brace(text, i)
       if end < 0 {
         i += 1
@@ -56,10 +64,16 @@ pub fn render_sites(text : String) -> Array[String] {
       }
       let inner = slice_text(text, i + 1, end)
       let t = inner.trim().to_owned()
-      // 单花括号形态:标识符是占位符;日期算术(`{run_date-1}`)渲染层同样
-      // 会求值(substitute_vars 的 is_date_expr 分支),故也必须计入——
-      // 否则 `--@render none` 对「实际会被替换」的段静默通过(BUG-55)。
-      if is_ident(t) || is_date_expr(t) {
+      // R265: 裸标识符 `{X}` **不计入** —— 与上面 `$X` 同一条裁定(GRAMMAR_NOTES
+      // §4 2026-12-02:替换形态仅实现 `${X}`, `{X}` 保持字面量)。渲染器
+      // (substitute_vars → write_brace_escaped)对 `{col}` 逐字原样输出,旧实现
+      // 却按 is_ident 计入,于是 `--@render none` 对合法 SQL `SELECT '{col}'`
+      // 报 E_RENDER_GUARD 硬错(守卫说"会被替换",渲染器根本没替换)——与 R261
+      // 修掉的 `$X`/`$1`/`$tag$` 假阳性同一族,只是漏了这一支。
+      // 单花括号日期算术例外:渲染层真求值(substitute_vars 的 is_date_expr
+      // 分支),故必须计入——否则 `--@render none` 对「实际会被替换」的段静默
+      // 通过(BUG-55)。
+      if is_date_expr(t) {
         push_ref(refs, seen, t)
       }
       i = end + 1

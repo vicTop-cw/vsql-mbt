@@ -79,7 +79,10 @@ pub fn parse_transform_spec(
   let mut col = ""
   let mut dtype = ""
   let mut as_name = ""
-  for tok in spec.split(" ") {
+  // R264: tab is whitespace too (`is_annotation` accepts `--@transform<TAB>…`);
+  // splitting on `" "` only glued `type=int` / a bogus key onto `col=`, so the
+  // `E_TRANSFORM_PARAM` / `E_TRANSFORM_VALUE` checks never fired.
+  for tok in split_ws_tokens(spec) {
     let t = tok.trim().to_owned()
     if t.is_empty() {
       continue

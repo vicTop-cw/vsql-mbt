@@ -60,6 +60,18 @@ pub fn parse_config(content : String) -> Result[VsqlConfig, String] {
   let mut in_dialects = false
   let mut in_lint = false
   let mut cur_dialect : String = "" // 当前注册方言名（字段明细归属）
+  // R261: strip a leading UTF-8 BOM. PowerShell 5.1 / some Windows editors
+  // write `project.yaml` with a BOM (`\u{FEFF}lint:`). `trim()` does not remove
+  // U+FEFF, so the first key became "\u{FEFF}lint" — an unknown top-level key
+  // — and the whole block below it was dropped with no diagnostic: lint
+  // severity overrides, the `dialects` registry and `credential_refs` all
+  // silently vanished (fail-open: an upgraded gate stayed advisory).
+  // Only the very first line can carry it, so a single prefix strip is enough.
+  let content = if content.has_prefix("\u{FEFF}") {
+    content[1:].to_owned()
+  } else {
+    content
+  }
   for line in content.split("\n") {
     let t = line.trim()
     if t.is_empty() || t.has_prefix("#") {

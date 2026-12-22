@@ -18,7 +18,10 @@
 /// Everything else — SQL, comments, blank lines, unknown `--@x` —
 /// becomes a `Raw` pass-through segment, kept verbatim. Scanning is
 /// pure text processing: no IO, no execution.
+
+///|
 pub fn scan(text : String) -> Result[Document, VsqlError] {
+  let text = normalize_source(text)
   let ends_nl = text.has_suffix("\n")
   let mut lines : Array[String] = []
   for v in text.split("\n") {
@@ -225,34 +228,9 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
         }
         let mut pwid = ""
         if tail != "" {
-          if !(tail.has_prefix("[") && tail.has_suffix("]")) {
-            return Err(
-              VsqlError(
-                "E_LOOP_PARAM",
-                line_no,
-                "unknown loop parameter tail: " + tail,
-              ),
-            )
-          }
-          let inner2 = tail[1:tail.length() - 1].trim().to_owned()
-          match split_once_str(inner2, "=") {
-            (key, value) => {
-              if key.trim() != "parallel_work_id" {
-                return Err(
-                  VsqlError(
-                    "E_LOOP_PARAM",
-                    line_no,
-                    "unknown loop parameter: " + key.trim().to_owned(),
-                  ),
-                )
-              }
-              let v = value.trim().to_owned()
-              if v.length() >= 2 && v.has_prefix("\"") && v.has_suffix("\"") {
-                pwid = v[1:v.length() - 1].to_owned()
-              } else {
-                pwid = v
-              }
-            }
+          pwid = match parse_loop_tail_param(tail, line_no) {
+            Ok(v) => v
+            Err(e) => return Err(e)
           }
         }
         // 名可省 → loopN(loopN 计数取当前 loop 序)。
@@ -314,30 +292,22 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
       } else {
         // range 形态:mbt 私有扩展(非三方规范,§4 速查)。
         let (name, range_full) = split_once_str(rest, " in ")
-        // 段尾参数:`[parallel_work_id="X"]`(可省;未知参数 → E_LOOP_PARAM)。
+        // 段尾参数(可省;未知参数 → E_LOOP_PARAM)。两种写法都收:
+        // `parallel_work_id="X"`(SYNTAX 4.2 canonical)与 `[parallel_work_id="X"]`
+        // (R264 之前唯一被接受的形态,金样 319/320 仍用它)。
+        //
+        // R264: 旧实现只在 `" ["` 处切参数,于是裸写的
+        // `--@loop r1 in 1..2 parallel_work_id="w2" {` 被整段吞进 `end`
+        // (plan 里 `end` = `2 parallel_work_id="w2"`、mode 从 static 静默
+        // 降成 dynamic、pwid 丢失,rc=0 无任何诊断)。现在先按首个空白切出
+        // 参数段,再交给同一个尾部参数解析器——范围里多出来的东西一律报错。
         let mut pwid = ""
-        let (range, params) = split_once_str(range_full, " [")
+        let (range, params) = split_first_ws(range_full)
         let pt = params.trim().to_owned()
-        if pt.has_suffix("]") {
-          let inner = pt[0:pt.length() - 1].trim().to_owned()
-          match split_once_str(inner, "=") {
-            (key, value) => {
-              if key.trim() != "parallel_work_id" {
-                return Err(
-                  VsqlError(
-                    "E_LOOP_PARAM",
-                    line_no,
-                    "unknown loop parameter: " + key.trim().to_owned(),
-                  ),
-                )
-              }
-              let v = value.trim().to_owned()
-              if v.length() >= 2 && v.has_prefix("\"") && v.has_suffix("\"") {
-                pwid = v[1:v.length() - 1].to_owned()
-              } else {
-                pwid = v
-              }
-            }
+        if pt != "" {
+          pwid = match parse_loop_tail_param(pt, line_no) {
+            Ok(v) => v
+            Err(e) => return Err(e)
           }
         }
         let (start, end) = split_once_str(range, "..")
@@ -455,6 +425,25 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
           }
           closed = true
         } else {
+          // R263: the opener line may already carry entries (`--@var { x <- 'a' ;`
+          // with `--}` on a later line). Those used to be dropped silently: the
+          // block scan started at the NEXT line, so the opener-line body vanished,
+          // the variable stayed unbound, and in lenient mode every `${x}` passed
+          // through unrendered with exit 0 — the fake-green class this round
+          // closes elsewhere (R247/R260/R262). Only the text after `{` is taken;
+          // an opener with nothing after the brace is a no-op.
+          match rest.find("{") {
+            Some(b) => {
+              let head = rest[b + 1:rest.length()].trim().to_owned()
+              if !head.is_empty() {
+                match apply_var_entries(head, line_no, vars, segments) {
+                  Err(e) => return Err(e)
+                  Ok(_) => ()
+                }
+              }
+            }
+            None => ()
+          }
           while j < lines.length() {
             let raw_j = lines[j]
             let t = raw_j.trim().to_owned()
@@ -935,6 +924,22 @@ fn parse_var_entry(
   if raw.is_empty() {
     return Err(
       VsqlError("E_VAR_ENTRY", line_no, "missing value for variable " + name),
+    )
+  }
+  // R263: the run family's right value is a single-quoted SQL literal
+  // (`NAME <- @run_pg 'SELECT ...'`). A double-quoted value used to slip
+  // through `quoted` (which only knows `'`), so the quote characters stayed
+  // part of the bound value and `run` / `emit-sql` emitted broken SQL
+  // (`SELECT '"SELECT max(dt) FROM t"'`) with exit 0. Fail closed and point at
+  // the supported form instead of inventing a second quoting style.
+  if run && raw.has_prefix("\"") {
+    return Err(
+      VsqlError(
+        "E_VAR_ENTRY",
+        line_no,
+        "--@run SQL must be single-quoted ('SELECT ...'); a double-quoted value keeps the quote characters in the bound value: " +
+        raw,
+      ),
     )
   }
   let quoted = raw.length() >= 2 &&
@@ -1586,6 +1591,72 @@ fn split_once_space(s : String) -> (String, String) {
 }
 
 ///|
+/// Splits at the first whitespace (space or tab): (head, trimmed tail).
+///
+/// SYNTAX §1 spells the annotation shape as `--@<名> [参数…]` and
+/// `is_annotation` already accepts a `<TAB>` after the tag, so every spec
+/// splitter must treat tab as whitespace too. R264: the loop-header tail and
+/// the `--@sink` / `--@transform` parameter lists split on `" "` only, so a
+/// tab-separated spec kept its parameters glued to the head token (the
+/// `--@loop … in 1..2<TAB>parallel_work_id="w2"` tail landed inside `end`,
+/// and `--@sink pg:t<TAB>mode=bogus` kept `mode` inside the target, skipping
+/// `E_SINK_MODE`).
+fn split_first_ws(s : String) -> (String, String) {
+  let n = s.length()
+  let mut i = 0
+  while i < n {
+    if s[i] == 0x20 || s[i] == 0x09 {
+      return (s[0:i].to_owned(), s[i + 1:].trim().to_owned())
+    }
+    i = i + 1
+  }
+  (s, "")
+}
+
+///|
+/// Parses the optional `parallel_work_id="X"` header parameter of a `--@loop`
+/// line (SYNTAX §4.2). `tail` is everything after the loop head, already
+/// trimmed; empty means "no parameter".
+///
+/// The bracket shape `[parallel_work_id="X"]` is accepted as well: SYNTAX
+/// writes the group as `[parallel_work_id="…"]` where the brackets mark it
+/// **optional** (same convention as `[名]` / `[, '<sep>']`), and the pre-R264
+/// parser took them literally — so the canonical spelling (no brackets) died
+/// with `E_LOOP_PARAM` while the bracketed one (which the range goldens 319 /
+/// 320 use) passed. Both shapes now resolve through this one function.
+fn parse_loop_tail_param(
+  tail : String,
+  line_no : Int32,
+) -> Result[String, VsqlError] {
+  let mut t = tail.trim().to_owned()
+  if t == "" {
+    return Ok("")
+  }
+  if t.has_prefix("[") && t.has_suffix("]") {
+    t = t[1:t.length() - 1].trim().to_owned()
+  }
+  let (key, value) = split_once_str(t, "=")
+  let k = key.trim().to_owned()
+  if k != "parallel_work_id" {
+    return Err(
+      VsqlError("E_LOOP_PARAM", line_no, "unknown loop parameter: " + k),
+    )
+  }
+  let v = value.trim().to_owned()
+  if v.length() >= 2 && v.has_prefix("\"") && v.has_suffix("\"") {
+    return Ok(v[1:v.length() - 1].to_owned())
+  }
+  // 裸值(`parallel_work_id=w1`)照旧接受,但不许带空白/引号残留——
+  // 否则 `parallel_work_id="w1" extra` 会被静默当成 id。
+  if v == "" || v.contains(" ") || v.contains("\t") || v.contains("\"") {
+    return Err(
+      VsqlError("E_LOOP_PARAM", line_no, "unknown loop parameter tail: " + t),
+    )
+  }
+  Ok(v)
+}
+
+///|
 /// Finds a variable by name (definition order).
 pub fn find_var(vars : Array[(String, VarDef)], name : String) -> VarDef? {
   for (n, def) in vars {
@@ -1732,4 +1803,48 @@ fn parse_int_lit(s : String) -> Int32? {
     i = i + 1
   }
   Some(n)
+}
+
+///|
+/// Normalizes template source before any consumer reads it (R260/R262/R263).
+///
+/// Two editor preconditions must never reach the output:
+///
+/// * a leading **UTF-8 BOM** (`\u{FEFF}`) — PowerShell 5.1 / Notepad write it
+///   by default, `trim()` does not remove it, and it used to ride inside the
+///   first `Raw` segment: `emit-sql` printed a document starting with EF BB BF
+///   (many DB clients reject that as a syntax error) and `plan.json` carried it
+///   inside `statements[].text` / `plan.db`. Only the very first unit can be a
+///   BOM — a U+FEFF elsewhere is content — so a single prefix strip is the
+///   whole rule (same shape as R261 for `project.yaml`);
+/// * **CRLF** line endings — the `\r` used to ride along inside `Raw` / SQL
+///   segments, so a CRLF template produced plan bytes (`statements[].text`,
+///   emitted SQL) that differ from the same template with LF, the cross-OS
+///   drift AGENTS §7.3 rules out (`plan_hash` / golden comparison are LF-only).
+///   Only `\r\n` pairs are folded; a lone `\r` inside a line is untouched.
+///
+/// R263: this is a public single source so paths that consume the **raw**
+/// template text (not a `Document`) — the CLI read boundary, the dialect diff
+/// report — normalize exactly like `scan` does instead of embedding the BOM /
+/// CRLF verbatim. Idempotent: normalizing twice changes nothing.
+pub fn normalize_source(text : String) -> String {
+  let stripped = if text.has_prefix("\u{FEFF}") {
+    text[1:].to_owned()
+  } else {
+    text
+  }
+  let sb = StringBuilder()
+  let mut first = true
+  for part in stripped.split("\n") {
+    if !first {
+      sb.write_string("\n")
+    }
+    first = false
+    if part.has_suffix("\r") {
+      sb.write_stringview(part[0:part.length() - 1])
+    } else {
+      sb.write_stringview(part)
+    }
+  }
+  sb.to_string()
 }
