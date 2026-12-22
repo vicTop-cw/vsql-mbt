@@ -1694,3 +1694,68 @@ test "render guard: bare $X is a literal, not a render site (R261)" {
     Ok(_) => abort("expected E_RENDER_GUARD for ${a}")
   }
 }
+
+///|
+/// R267 (BUG-83/84/86): 美元引用与反引号是**数据** —— `dollar_quote_open` /
+/// `dollar_quote_end` / `scan_sql_line` / `count_stmt_blocks` 是同一份词法边界,
+/// 三处调用方(语句切分、段内语句块、段语句计数)因此不可能再各自漂移。
+test "sqlscan: dollar-quote and backtick boundaries are data (R267)" {
+  // 定界符识别:定位参数 `$1` 与裸 `$` 不是字面量。
+  assert_true(@core.dollar_quote_open("$1 x", 0) is None)
+  assert_true(@core.dollar_quote_open("$ x", 0) is None)
+  assert_eq(@core.dollar_quote_open("$tag$ x", 0), Some("$tag$"))
+  assert_eq(@core.dollar_quote_open("$$x", 0), Some("$$"))
+  // 闭合定位(0-based:闭合定界符起于 10,止于 15)。
+  assert_eq(@core.dollar_quote_end("$tag$ a;b $tag$;", 0), Some(15))
+  // 未闭合的开定界符不是字面量(按普通字符透传)。
+  assert_true(@core.dollar_quote_end("$tag$ unterminated", 0) is None)
+  // 单行:字面量体内的撇号与分号都不进 code。
+  let st0 = @core.SqlScanState::initial()
+  let (code1, st1) = @core.scan_sql_line("SELECT $tag$ it's ; $tag$ AS x;", st0)
+  assert_eq(code1, "SELECT  AS x;")
+  assert_true(st1.at_top_level())
+  // 跨行:撇号不翻引号状态,闭合定界符之后才回到 code。
+  let (_, st2) = @core.scan_sql_line("SELECT $tag$ it's", st0)
+  assert_false(st2.at_top_level())
+  assert_eq(st2.dollar_tag, "$tag$")
+  assert_false(st2.squote)
+  let (code3, st3) = @core.scan_sql_line("; still $tag$;", st2)
+  assert_true(st3.at_top_level())
+  assert_eq(code3, ";")
+  // 反引号标识符:`a;b` 是一个名字。
+  let (code4, st4) = @core.scan_sql_line("SELECT `a;b` FROM t;", st0)
+  assert_eq(code4, "SELECT `a;b` FROM t;")
+  assert_true(st4.at_top_level())
+  // 语句块计数(与 split_stmt_blocks 同口径):分号、空行、数据区间。
+  assert_eq(@core.count_stmt_blocks(["SELECT 1;"]), 1)
+  assert_eq(@core.count_stmt_blocks(["SELECT 1;", "SELECT 2;"]), 2)
+  assert_eq(
+    @core.count_stmt_blocks(["SELECT * FROM a", "", "SELECT * FROM b"]),
+    2,
+  )
+  assert_eq(@core.count_stmt_blocks(["SELECT $tag$ ; $tag$;"]), 1)
+  assert_eq(
+    @core.count_stmt_blocks(["SELECT $tag$ it's", "; $tag$;", "SELECT 2;"]),
+    2,
+  )
+  assert_eq(@core.count_stmt_blocks(["SELECT `a;b`;"]), 1)
+  assert_eq(@core.count_stmt_blocks([""]), 0)
+}
+
+///|
+/// R267 (BUG-83/86): 方言改写的语句切分也必须把美元引用与反引号当数据。
+test "split_statements: dollar-quoted and backtick regions never split (R267)" {
+  let s = "SELECT $tag$ a;b $tag$; SELECT 2;"
+  let parts = @core.split_statements(s)
+  assert_eq(parts.length(), 2)
+  assert_true(parts[0].contains("a;b"))
+  // 反引号标识符同理。
+  assert_eq(@core.split_statements("SELECT `a;b`;").length(), 1)
+  // 定位参数不是字面量:照常切分。
+  assert_eq(@core.split_statements("SELECT $1; SELECT 2;").length(), 2)
+  // 跨行字面量体内即便出现 `--` 注释标记也不切分。
+  assert_eq(
+    @core.split_statements("SELECT $f$ -- not a comment;\n$f$;").length(),
+    1,
+  )
+}

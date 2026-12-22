@@ -672,7 +672,33 @@ fn dep_in(tables : Array[String], table : String) -> Bool {
 /// uncovered; precise cross-file coverage belongs to `build_dag`).
 
 ///|
-/// Per-segment read/write table sets, attributed by the `DocSeg.stmts`
+
+///|
+/// How many dependency statements this segment consumes from the flat
+/// `extract_deps` list.
+///
+/// `DocSeg.stmts` is the plain-SQL statement count (`@core.count_stmt_blocks`,
+/// R267 — same lexer and blank-line rule as the splitter, so it cannot drift).
+/// A `block` segment is ONE rendered statement for deps (the `--@block … --}`
+/// region collapses), but its `stmts` field reports the statements **inside**
+/// the block. Taking that number here made the block segment swallow the next
+/// segment's statement: `x3` read after a two-statement block was reported on
+/// the block's line (R267 / BUG-85). An empty block contributes no statement
+/// (its rendered text is directive-only and gets dropped).
+fn deps_stmts_of(seg : @core.DocSeg) -> Int32 {
+  if seg.kind == "block" {
+    if seg.stmts > 0 {
+      1
+    } else {
+      0
+    }
+  } else {
+    seg.stmts
+  }
+}
+
+///|
+/// Per-segment read/write table sets, attributed by the `deps_stmts_of`
 /// count cursor (渲染后行号会因注解行折叠而漂移,顺序归属不受影响,§B1).
 fn seg_reads_writes(
   doc : @core.Document,
@@ -686,7 +712,8 @@ fn seg_reads_writes(
     let reads : Array[String] = []
     let writes : Array[String] = []
     let mut c = 0
-    while c < seg.stmts && cursor < deps.statements.length() {
+    let want = deps_stmts_of(seg)
+    while c < want && cursor < deps.statements.length() {
       let st = deps.statements[cursor]
       for e in st.reads {
         if !dep_in(reads, e.table) {

@@ -4,7 +4,16 @@
 
 ## [0.1.5] - 2026-12-22
 
-`v0.1.4` 之后到本轮发布前的全部仓库变更（R260–R266 巡检修复 + W7/W8 功能面收尾）。
+`v0.1.4` 之后到本轮发布前的全部仓库变更（R260–R267 巡检修复 + W7/W8 功能面收尾）。
+
+### 巡检修复（2026-12-22，R267）
+
+- **语句边界收口到唯一词法真源 `core/sqlscan.mbt`**：`dollar_quote_open` / `dollar_quote_end` / `scan_sql_line` / `count_stmt_blocks` 一份状态机，供语句切分（`core/split_statements`）、段内语句块（`analyze/split_stmt_blocks`）、段语句计数（`DocSeg.stmts`）与 deps 的美元引用跳过共用。此前四处各写一份，同一段 SQL 在 plan 里 1 条、在计数里 2 条。（锁：`core/core_test.mbt`「sqlscan: dollar-quote and backtick boundaries are data (R267)」；变异把 `dollar_quote_open` 置 `None` → 6 条红，含既有 R266 三条。）
+- **美元引用体内的撇号不再是引号开始**：`SELECT $tag$ it's ; $tag$ AS x;` + `SELECT 2;` 此前被并成一段（plan 只 1 条 statement、deps 只 1 条且同时读两张表）。现在 2 条，`line` 各就各位。（锁：`analyze/analyze_test.mbt`「split_stmt_blocks: dollar-quoted body is data (R267)」。）
+- **段语句计数与切分器同口径（含空行分隔）**：`DocSeg.stmts` 改由 `count_stmt_blocks` 给出（顶层 `;` 与空行都算边界；美元引用/反引号/注释是数据）。此前只数 `;`，空行分隔的无分号模板恒得 0，`lint` 按段归属的游标不前进——`W_UNCOVERED_DEP` 整类静默漏报（实测 `SELECT x FROM a_tbl` 空行 `SELECT y FROM b_tbl` 从 0 条变 2 条）。（锁：`analyze/lint_test.mbt`「w7: blank-line separated statements each report W_UNCOVERED_DEP (R267)」+「split_stmt_blocks and count_stmt_blocks agree (R267)」；变异改回 `count_top_semis` → 1 条红。）
+- **`--@block` 段按 1 条参与依赖归属**：块的 `stmts` 仍报体内语句数（信息量），但 deps 把整个 `--@block … --}` 区域当 1 条语句；`lint` 归属时按 1 计（体内为空按 0）。此前按体内条数计，块段会吞掉下一段的语句——`x3` 的 `W_UNCOVERED_DEP` 报到第 1 行（块起始行）。（锁：`analyze/lint_test.mbt`「w7: block segment does not swallow the next segment's statement (R267)」；变异改回 `seg.stmts` → 行号 1≠5 红。）
+- **`split_statements` 认反引号与美元引用**：方言改写（`dialect/postgres.mbt`）不再把 `` `a;b` `` 或 `$body$ … $body$` 切成两条语句。（锁：`core/core_test.mbt`「split_statements: dollar-quoted and backtick regions never split (R267)」；变异关掉反引号分支 → 1 条红。）
+- 行为变更：`lint examples/daily_etl.vsql` 现在会报 1 条 `W_UNCOVERED_DEP`（include 进来的 fragment 读 `ods.items_raw`，文件本身无 `--@after`）——这正是旧归属漂移藏起来的真实缺口，USAGE 示例已同步。
 
 ### 巡检修复（2026-12-22，R266）
 - **PG 美元引用（`$$ … $$` / `$tag$ … $tag$`）在依赖反演里是数据，不是 SQL**：`analyze/deps.mbt::find_all_words_in` 只跳单引号/双引号标识符/注释，字符串体被当代码扫——`SELECT $tag$ from fake_tbl $tag$ AS c;` 产出幽灵读边 `fake_tbl`（rc=0），字面量里的 `partition` 还会被当分区子句。新增 `dollar_quote_end`（PG 标签规则：首字符字母/下划线，故 `$1` 不开口；未闭合不当字符串），跳过区间并按区间内换行数推进行号。锁 `analyze/deps_test.mbt`（R266：`$tag$` / `$$` 各零边 + `$1`/`$2` 对照仍读 `real_tbl`）；变异把该分支置 false → 红 1 条。

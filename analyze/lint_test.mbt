@@ -609,3 +609,55 @@ test "R264: tab-separated sink and transform params are validated" {
     }
   }
 }
+
+///|
+/// Counts findings carrying `code` (R267 regression locks).
+fn count_finding_code(r : @analyze.LintReport, code : String) -> Int32 {
+  let mut n : Int32 = 0
+  for f in r.findings {
+    if f.code == code {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///|
+/// R267 (BUG-84): 段语句计数与语句切分口径一致之后, 空行分隔(无分号)模板里
+/// 的两条语句各自参与依赖归属 —— 此前 `stmts` 恒为 0, 两张读表都被静默漏报。
+test "w7: blank-line separated statements each report W_UNCOVERED_DEP (R267)" {
+  let src = "SELECT x FROM a_tbl\n\nSELECT y FROM b_tbl\n"
+  match @core.scan(src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, src)
+      assert_eq(count_finding_code(r, "W_UNCOVERED_DEP"), 2)
+    }
+  }
+}
+
+///|
+/// R267 (BUG-85): `--@block` 是一个渲染语句, 它的 `stmts` 记的是体内语句数。
+/// 归属时按 1 计 —— 此前按体内条数计, 块段把**下一段**的语句吞掉, 读表被报到
+/// 块的起始行(第 1 行), 后续段的读表也可能整段丢失。
+test "w7: block segment does not swallow the next segment's statement (R267)" {
+  let src = "--@block b {\nSELECT * FROM x1;\nSELECT * FROM x2;\n--}\nSELECT * FROM x3;\n"
+  match @core.scan(src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, src)
+      let mut x3_line = -1
+      let mut x3_count = 0
+      for f in r.findings {
+        if f.code == "W_UNCOVERED_DEP" && f.message.contains("x3") {
+          x3_line = f.line
+          x3_count = x3_count + 1
+        }
+      }
+      assert_eq(x3_count, 1)
+      assert_eq(x3_line, 5)
+      // 块内两张表仍按块段上报(同为第 1 行)。
+      assert_eq(count_finding_code(r, "W_UNCOVERED_DEP"), 3)
+    }
+  }
+}

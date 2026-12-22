@@ -234,6 +234,7 @@ vsql lint <template.vsql> [-o lint.txt]
 
 - **`W_VAR_UNBOUND` 只对「名字」报，不对字符串字面量报**：PG 美元引用 `$tag$ … $tag$` 是**字符串**，开标记的 tag 不是变量名——旧实现把 `SELECT $tag$ hi $tag$;` 报成两条一模一样的 `W_VAR_UNBOUND variable \`tag\``（R265 已收口；配对的闭标记整段吞掉，不再逐字符重扫）。裸 `$x` / `{x}` 的提醒保留（渲染器不替换它们，见 §4 占位符裁定）。
 
+- **依赖归属按语句块计（R267）**：`DocSeg.stmts` 与 plan 的语句切分同口径——顶层 `;` **和空行**都是语句边界，美元引用（`$tag$ … $tag$`）、反引号标识符与注释是数据。于是空行分隔（无分号）模板里的每条语句都参与 `W_UNCOVERED_DEP` / `E_ORDER_CONFLICT` 归属；`--@block` 整块按 1 条计。
 - 渲染失败时退回透传文本做结构检查（未定义变量等仍能报）。
 - 退出码：存在 error 级发现 → 1（诊断在 stdout，摘要摘到 stderr）。
 - **severity 覆盖**：模板同目录的 `project.yaml` 可写 `lint:` 块把某条码升降级（`W_DANGEROUS: error` 后 `DELETE` 直接让 `lint` / `preflight` 退出 1）。level 只认 `error` / `warning`（可带行尾注释）；写成 `Error` / `err` / 空值或缺冒号的行一律 `E_RUN_CONFIG` fail-closed（退出 1），不再静默丢弃——否则「以为升级了 severity、实际仍是 warning」的假绿会直接放过危险语句。
@@ -257,10 +258,16 @@ E:2 E_LOOP_UNCLOSED loop `i` opened at line 2 is not closed with --@endloop
 W:1 W_FULL_TABLE_SCAN statement reads a table without a partition-like predicate (dt/ds/pt)
 ```
 
-干净模板（`lint examples/daily_etl.vsql`，exit=0）：
+干净模板（`lint` 一份自产自销的模板，exit=0）：
 
 ```text
 ok
+```
+
+`lint examples/daily_etl.vsql`（exit=0，有 warning）：其 `--@include` 片段读 `ods.items_raw`，而文件本身没有 `--@after`，因此报一条 `W_UNCOVERED_DEP`——这是旧版段语句计数（只数 `;`）把整段归属丢掉后藏起来的真实缺口（R267）：
+
+```text
+W:6 W_UNCOVERED_DEP table read but not covered by --@after chain: ods.items_raw
 ```
 
 ---

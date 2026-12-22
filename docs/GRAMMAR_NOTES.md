@@ -271,3 +271,13 @@ R252/R255/R256 已把单引号、双引号标识符、`--` 行注释、`/* */` �
 - **PG 美元引用（`$$ … $$` / `$tag$ … $tag$`）是数据**：`analyze/deps.mbt::find_all_words_in` 与 `has_partition_predicate` 必须先跳过 `dollar_quote_end` 区间。否则 `SELECT $tag$ from fake_tbl $tag$ AS c;` 产出幽灵读边 `fake_tbl`，字面量里的 `partition` 被当分区子句，`WHERE note = $tag$ dt = 'x' $tag$` 还会把真实全表扫描报成 `full_table_scan=false`。开口规则按 PG 标识符：`$$` 或 `$` + 字母/下划线开头的标识符链 + `$`；因此**位置参数 `$1` / `$2` 不开口**，未闭合的开口符不是字符串（按普通字符处理）。跳过区间时按区间内 `\n` 数推进行号，`deps`/`lint` 的行号不得因此漂移。
 - **括号配对要跳过所有字符串/标识符/注释区间**：`closing_paren_at` 此前只认 `''`，CTE 体里双引号标识符（`")"`）、反引号标识符（`` `a)b` ``）、块注释（`/* ) */`）、美元引用（`$tag$) $tag$`）中的 `)` 会被当闭合括号。`cte_scan` 的 body end 错位后 `lead_kw_pos` 看不到真正的语句头——`WITH c AS (SELECT ")") INSERT INTO t SELECT * FROM c;` 的 write 边整体消失（rc=0，无诊断）。转义口径与关键字扫描一致：`''` / `""` / ``` `` ``` 各按「跳过一对」处理。
 - **分区值要反转义 `''`**：`strip_quotes` 只剥外层引号时，`PARTITION (label='a''b')` 报出 `a''b`；SQL 字面量语义是一个引号（`a'b`），按分区值比对日期/标签的消费方永远不匹配。
+
+## AC. 语句边界是唯一词法事实：美元引用 / 反引号与段语句计数（R267）
+
+R266 把美元引用补进 deps 之后，**语句边界**仍有三份各自为政的实现：`core/split_statements`（方言改写切分）、`analyze.split_stmt_blocks`（plan / deps 的语句块）、`core.count_top_semis`（`DocSeg.stmts` 段语句计数）。口径不同 → 同一段 SQL 在 plan 里 1 条、计数里 2 条、改写里 2 条。
+
+- **唯一真源 `core/sqlscan.mbt`**：`dollar_quote_open` / `dollar_quote_end`（PG 定界符规则，`$1` / 裸 `$` 不开口，未闭合不算字符串）、`scan_sql_line`（跨行词法状态：单引号、双引号标识符、反引号标识符、`/* */`、`--`、`$tag$`）、`count_stmt_blocks`（与切分器同一状态机 + 空格行规则）。四个调用方共用，不再各写一份。
+- **美元引用与反引号都是数据**：`split_stmt_blocks` 不再把 `$tag$ it's ; $tag$` 里的撇号当作引号开始（此前两条语句被并成一段，plan 与 deps 同时失真）；`split_statements` 不再把 `` `a;b` `` 或 `$body$ … $body$` 切开（方言改写曾拿到半截语句）。
+- **`DocSeg.stmts` 必须等于切分器条数**：现在由 `count_stmt_blocks` 给出——顶层 `;` **与空行**都算语句边界。此前只数 `;`，空行分隔（无分号）模板恒得 0，`lint` 按段归属的游标不前进，`W_UNCOVERED_DEP` / `E_ORDER_CONFLICT` 整类静默。
+- **`--@block` 段按 1 条参与归属**：块的 `stmts` 仍报体内语句数（信息量），但 deps 把整个 `--@block … --}` 区域当 1 条语句；`lint` 归属时按 1 计（体内为空按 0）。此前按体内条数计，块段吞掉下一段语句，读表行号报到块起始行。
+- **限制**：跨段（一个段里开、下一个段里闭合）的美元引用仍按段独立扫描——那种模板本身违反「段内一个语句」的直觉；lint 归属只做顺序近似（精确跨文件覆盖属 `build_dag`）。

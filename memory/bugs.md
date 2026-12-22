@@ -418,3 +418,19 @@
 
 ### FIXED(2026-12-22T08:29:24Z / BUG-79, BUG-80, BUG-81, BUG-82)
 - evidence: 真源 analyze/deps.mbt（新增私有 dollar_quote_end/count_newlines；find_all_words_in、closing_paren_at、has_partition_predicate、strip_quotes 四处收口）。回归锁 analyze/deps_test.mbt R266 四条（美元引用零边+$1对照 / CTE 四形态保留 write 边 / 分区值 a'b / 美元谓词下 full_table_scan=true）；变异对照（仓内 temp/r21/mut/deps.mbt.bak，跑完已删）逐条打红：关键字扫描跳过置 false→红 1、closing_paren_at 退回单引号→红 1、strip_quotes 退回朴素切片→红 1、where 跳过置 false→红 1。实跑 moon fmt --check / moon check --deny-warn / moon build --target js / moon test --target all（500/500/500/510）与 --release 全绿。
+## BUG-83 [2026-12-22T10:55:25Z] [high] FIXED
+- summary: 语句切分/段内语句块不认美元引用 → 两条语句被并成一段，plan 与 deps 同时失真
+- detail: 实测 `temp/r22/p1.vsql`（`SELECT $tag$ it's ; not a split $tag$ AS x;` + `SELECT 2 AS y;`）→ emit-plan 只有 1 条 statement，两条语句被并成一段；`p3.vsql` 的 deps 也只有 S1 且同时读 a_tbl/b_tbl。根因：analyze/sqltext 的 scan_line 只认单/双引号与注释，美元引用体内的撇号翻掉引号状态，之后所有 `;` 都不再是边界。修复：新建 core/sqlscan.mbt 作为唯一词法边界（dollar_quote_open / dollar_quote_end / scan_sql_line / count_stmt_blocks），split_stmt_blocks 改用 @core.scan_sql_line。锁：analyze/analyze_test.mbt「split_stmt_blocks: dollar-quoted body is data (R267)」+ core/core_test.mbt「sqlscan: dollar-quote and backtick boundaries are data (R267)」。
+## BUG-84 [2026-12-22T10:55:32Z] [high] FIXED
+- summary: 段语句计数与切分口径不一致（空行分隔/美元引用/反引号）→ lint 依赖归属漂移，W_UNCOVERED_DEP 静默漏报
+- detail: 实测 `temp/r22/p2.vsql`（两条空行分隔、无分号的语句，分别读 a_tbl/b_tbl）→ lint 只报 W_FULL_TABLE_SCAN，两条 W_UNCOVERED_DEP 全部静默（旧 count_top_semis 数 `;`，空行分隔模板恒得 0，lint.seg_reads_writes 的游标因此不前进）。反方向：美元引用体内的 `;` 会被多算、反引号却已排除，同一段 SQL 在 plan(切分器)与 stmts(计数)里条数不同。修复：sql 段改用 @core.count_stmt_blocks（与切分器共用 @core.scan_sql_line 与空行规则）。锁：analyze/lint_test.mbt「w7: blank-line separated statements each report W_UNCOVERED_DEP (R267)」+「split_stmt_blocks and count_stmt_blocks agree (R267)」。
+## BUG-85 [2026-12-22T10:55:48Z] [medium] FIXED
+- summary: block 段的 stmts 记体内条数而 deps 按 1 条 → 块段吞掉下一段语句，lint 行号与归属错位
+- detail: 实测 `temp/r22/p6.vsql`（2 语句块 + 后续 `SELECT * FROM x3;`）→ lint 把 x3 的 W_UNCOVERED_DEP 报到第 1 行（块起始行）：块段 stmts=体内语句数（2），而 deps 把整个 `--@block … --}` 区域当 1 条语句，游标多吞了下一段的语句。空块（stmts=0）则反向少吞。修复：analyze/lint.mbt 新增 deps_stmts_of，block 段按 1 计（体内为空按 0），其余段继续用 stmts。锁：analyze/lint_test.mbt「w7: block segment does not swallow the next segment's statement (R267)」（断言 x3 行号=5）。
+## BUG-86 [2026-12-22T10:55:53Z] [medium] FIXED
+- summary: split_statements 不认反引号与美元引用 → 方言改写把标识符/函数体切成两条语句
+- detail: core/split_statements（dialect/postgres.mbt 改写用）只认单/双引号与注释：`SELECT `a;b`;` 被切成 2 条（实测为代码事实，字符级扫描在反引号内的 `;` 仍 push），MySQL/Spark 反引号标识符含分号时改写会拿到半截语句；美元引用（函数体、`$$ … $$`）同样会被切开。修复：split_statements 增加反引号状态 + 美元引用整段跳过（复用 core/sqlscan.mbt 的 dollar_quote_end）。锁：core/core_test.mbt「split_statements: dollar-quoted and backtick regions never split (R267)」。
+
+
+### FIXED(2026-12-22T11:08:01Z / BUG-83, BUG-84, BUG-85, BUG-86)
+- evidence: 真源：新建 core/sqlscan.mbt（dollar_quote_open / dollar_quote_end / scan_sql_line / count_stmt_blocks = 唯一词法边界）；core/split.mbt 加反引号+美元引用；analyze/sqltext.mbt 改用 @core.scan_sql_line；analyze/deps.mbt 改用 @core.dollar_quote_end；core/scan.mbt sql 段 stmts 改用 count_stmt_blocks；analyze/lint.mbt 新增 deps_stmts_of（block 段按 1 计）。回归锁：core/core_test.mbt「sqlscan: dollar-quote and backtick boundaries are data (R267)」「split_statements: dollar-quoted and backtick regions never split (R267)」；analyze/analyze_test.mbt「split_stmt_blocks: dollar-quoted body is data (R267)」「split_stmt_blocks and count_stmt_blocks agree (R267)」；analyze/lint_test.mbt「w7: blank-line separated statements each report W_UNCOVERED_DEP (R267)」「w7: block segment does not swallow the next segment's statement (R267)」。仓内 temp/r22/mut 四份变异对照（dollar 置 None→6 红含 R266 三条；deps_stmts_of 回退→1 红 1!=5；sql 段计数回退→1 红 0!=2；反引号分支关掉→1 红 2!=1）跑完即删；全量 moon test --target all 506/506/506/516 全绿。

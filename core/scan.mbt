@@ -1224,21 +1224,40 @@ fn parse_after(
 }
 
 ///|
-/// Counts **top-level** `;` across the given lines (W6 finalized): `;` inside
-/// single/double-quoted strings, backtick identifiers, `--` line comments and
-/// `/* */` block comments is not counted. SQL's `''` escape is honoured.
+/// Counts the **inner** statements of a `--@block` body: top-level `;` across
+/// the given lines, where `;` inside single/double/backtick-quoted strings,
+/// dollar-quoted literals, `--` line comments and `/* */` block comments is
+/// not counted. SQL's `''` escape is honoured.
+///
+/// Only the block segment uses this: a block is ONE node in the plan (its
+/// rendered region is one statement) but its `stmts` field reports how many
+/// statements live inside, which lint reduces to 1 when attributing deps
+/// (R267). Plain SQL segments use `count_stmt_blocks` instead — the count must
+/// equal what the statement splitter produces.
 fn count_top_semis(lines : Array[String]) -> Int32 {
   let mut n : Int32 = 0
   let mut sq : Bool = false // '...'
   let mut dq : Bool = false // "..."
   let mut bq : Bool = false // `...`
   let mut blk : Bool = false // /* ... */
+  let mut dtag : String = "" // $tag$ ... $tag$ (may span lines)
   for l in lines {
     let mut lc : Bool = false // -- ... (ends at EOL)
     let len = l.length()
     let mut i : Int32 = 0
     while i < len {
       let c = l[i]
+      if dtag != "" {
+        // 美元引用体内全是数据:找到闭合定界符之前一个 `;` 都不算。
+        match l.find(dtag) {
+          Some(p) => {
+            i = p + dtag.length()
+            dtag = ""
+          }
+          None => i = len
+        }
+        continue
+      }
       if lc {
         i = len
         continue
@@ -1301,6 +1320,23 @@ fn count_top_semis(lines : Array[String]) -> Int32 {
         bq = true
         i = i + 1
         continue
+      }
+      if c == 0x24 {
+        // 美元引用整体是数据(R267):同处闭合则整段越过,跨行则记下定界符。
+        match dollar_quote_open(l[:], i) {
+          Some(tag) => {
+            let after = i + tag.length()
+            match l[after:len].to_owned().find(tag) {
+              Some(rel) => i = after + rel + tag.length()
+              None => {
+                dtag = tag
+                i = len
+              }
+            }
+            continue
+          }
+          None => ()
+        }
       }
       if c == 0x3B {
         n = n + 1
@@ -1390,7 +1426,7 @@ fn group_segments(
           pending_name,
           body_line,
           body_end,
-          count_top_semis(body),
+          count_stmt_blocks(body),
           pending,
           pending_t,
           pending_s,
@@ -1537,7 +1573,7 @@ fn group_segments(
         pending_name,
         body_line,
         body_end,
-        count_top_semis(body),
+        count_stmt_blocks(body),
         pending,
         pending_t,
         pending_s,

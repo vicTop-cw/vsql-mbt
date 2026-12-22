@@ -16,6 +16,12 @@
 /// - `/* ... */` block comments (which may span lines) never contribute a
 ///   split point (R255: `/* keep ; inside */ SELECT 2;` used to be split
 ///   into two statements).
+/// - Backtick identifiers (`MySQL`/`Spark` `` `a;b` ``) never contribute a
+///   split point (R267).
+/// - PostgreSQL dollar-quoted literals (`$$ … $$` / `$tag$ … $tag$`, may span
+///   lines) never contribute a split point (R267): splitting inside a
+///   function body corrupted the dialect rewrite output. `$1` positional
+///   parameters and a bare `$` are not literals (see `dollar_quote_end`).
 /// - Each statement keeps its original text including the trailing `;`,
 ///   trimmed; empty segments are dropped.
 ///
@@ -26,6 +32,7 @@ pub fn split_statements(text : String) -> Array[String] {
   let mut start = 0
   let mut in_str = false
   let mut in_ident = false
+  let mut in_backtick = false
   let mut in_block = false
   let mut i = 0
   while i < n {
@@ -55,10 +62,25 @@ pub fn split_statements(text : String) -> Array[String] {
         }
         in_str = false
       }
+    } else if in_backtick {
+      if c == 0x60 {
+        in_backtick = false
+      }
     } else if c == 0x27 {
       in_str = true
     } else if c == 0x22 {
       in_ident = true
+    } else if c == 0x60 {
+      in_backtick = true
+    } else if c == 0x24 {
+      // 美元引用整体是数据:区间内的 `;` 不切分(R267)。
+      match dollar_quote_end(text[:], i) {
+        Some(end) => {
+          i = end
+          continue
+        }
+        None => ()
+      }
     } else if c == 0x2F && i + 1 < n && text[i + 1].to_int() == 0x2A {
       in_block = true
       i = i + 2

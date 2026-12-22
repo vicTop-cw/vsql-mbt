@@ -159,3 +159,46 @@ test "split_stmt_blocks: multi-line block comment is transparent (R254)" {
   assert_true(blocks[0].text.contains("SELECT 1"))
   assert_true(blocks[1].text.contains("SELECT 2"))
 }
+
+///|
+/// R267 (BUG-83): 语句块切分认美元引用 —— 体内的撇号不再翻引号状态, 两条
+/// 语句不再被并成一段。
+test "split_stmt_blocks: dollar-quoted body is data (R267)" {
+  let blocks = @analyze.split_stmt_blocks(
+    @analyze.split_sql_lines(
+      "SELECT $tag$ it's ; not a split $tag$ AS x;\nSELECT 2 AS y;\n",
+    ),
+  )
+  assert_eq(blocks.length(), 2)
+  assert_true(blocks[0].text.contains("not a split"))
+  assert_true(blocks[1].text.contains("SELECT 2"))
+}
+
+///|
+/// R267: 段内语句块切分与 `DocSeg.stmts` 的计数必须是**同一口径** —— 否则
+/// lint 按 `stmts` 游标做依赖归属时会错位(BUG-84/85 的根因)。
+test "split_stmt_blocks and count_stmt_blocks agree (R267)" {
+  let cases : Array[Array[String]] = [
+    ["SELECT 1;", "SELECT 2;"],
+    ["SELECT * FROM a", "", "SELECT * FROM b"],
+    ["SELECT $tag$ ; $tag$;", "SELECT 2;"],
+    ["SELECT $tag$ it's", "; $tag$;", "SELECT 2;"],
+    ["SELECT `a;b`;", "SELECT 3;"],
+    ["/* c; */ SELECT 1;", "--@render none", "SELECT 2;"],
+  ]
+  for lines in cases {
+    let sb = StringBuilder()
+    let mut first = true
+    for l in lines {
+      if !first {
+        sb.write_char('\n')
+      }
+      sb.write_string(l)
+      first = false
+    }
+    let blocks = @analyze.split_stmt_blocks(
+      @analyze.split_sql_lines(sb.to_string()),
+    )
+    assert_eq(blocks.length(), @core.count_stmt_blocks(lines))
+  }
+}

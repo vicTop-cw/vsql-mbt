@@ -515,7 +515,7 @@ fn closing_paren_at(s : StringView, open_idx : Int32) -> Int32? {
       }
       continue
     } else if c == 0x24 {
-      match dollar_quote_end(s, i) {
+      match @core.dollar_quote_end(s, i) {
         Some(end) => {
           i = end
           continue
@@ -839,7 +839,7 @@ fn has_partition_predicate(where_text : StringView) -> Bool {
     // fake a partition predicate (it made a real full scan report as
     // `full_table_scan=false`).
     if c == 0x24 {
-      match dollar_quote_end(where_text, i) {
+      match @core.dollar_quote_end(where_text, i) {
         Some(end) => {
           i = end
           continue
@@ -1119,73 +1119,6 @@ fn find_word_in(tl : String, word : String) -> (Int32, Int32)? {
 }
 
 ///|
-/// Index just past a PostgreSQL dollar-quoted string starting at `i`, or
-/// `None` when `s[i]` does not open one (R266).
-///
-/// Forms: `$$ … $$` (empty tag) and `$tag$ … $tag$` where `tag` follows the
-/// PG identifier rule (first char letter/underscore, rest identifier chars) —
-/// so a positional parameter `$1` or a bare `$` never opens a quote. An
-/// unterminated opening delimiter is not a string: `None` lets the caller
-/// treat the `$` as an ordinary character.
-///
-/// Note: `find_all_words_in` scans already-lowercased text, so both the
-/// opening and closing delimiters come from that same text; a mismatched-case
-/// tag (`$Tag$ … $tag$`, invalid PG) would be treated as a pair there. This
-/// only affects skipping, never emitted names.
-fn dollar_quote_end(s : StringView, i : Int32) -> Int32? {
-  let n = s.length()
-  if i >= n || s[i] != 0x24 {
-    return None
-  }
-  let mut j = i + 1
-  if j < n && s[j] == 0x24 {
-    // `$$` … `$$`
-    let mut k = j + 1
-    while k + 1 < n {
-      if s[k] == 0x24 && s[k + 1] == 0x24 {
-        return Some(k + 2)
-      }
-      k = k + 1
-    }
-    return None
-  }
-  if j >= n {
-    return None
-  }
-  let c0 = s[j]
-  let start_ok = (c0 >= 0x41 && c0 <= 0x5A) ||
-    (c0 >= 0x61 && c0 <= 0x7A) ||
-    c0 == 0x5F
-  if !start_ok {
-    return None
-  }
-  while j < n && is_ident_char(s[j]) {
-    j = j + 1
-  }
-  if j >= n || s[j] != 0x24 {
-    return None
-  }
-  let dlen = j + 1 - i
-  let mut k = j + 1
-  while k + dlen <= n {
-    let mut m : Int32 = 0
-    let mut same = true
-    while m < dlen {
-      if s[k + m] != s[i + m] {
-        same = false
-        break
-      }
-      m = m + 1
-    }
-    if same {
-      return Some(k + dlen)
-    }
-    k = k + 1
-  }
-  None
-}
-
-///|
 /// Counts `\n` in `s[from:to]` (clamped to the view length).
 fn count_newlines(s : StringView, from : Int32, to : Int32) -> Int32 {
   let n = s.length()
@@ -1290,7 +1223,7 @@ fn find_all_words_in(tl : String, word : String) -> Array[(Int32, Int32)] {
     // read edge and `WHERE note = $tag$ dt = 'x' $tag$` faked a partition
     // predicate. Newlines inside the skipped region still advance `line`.
     if c == 0x24 {
-      match dollar_quote_end(tl, i) {
+      match @core.dollar_quote_end(tl, i) {
         Some(end) => {
           line = line + count_newlines(tl, i, end)
           i = end

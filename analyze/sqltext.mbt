@@ -86,10 +86,7 @@ pub fn split_stmt_blocks(lines : Array[SqlLine]) -> Array[StmtBlock] {
   let out : Array[StmtBlock] = []
   let mut buf : Array[String] = []
   let mut start : Int32 = -1
-  let mut depth : Int32 = 0
-  let mut in_squote : Bool = false
-  let mut in_dquote : Bool = false
-  let mut in_block_comment : Bool = false
+  let mut st : @core.SqlScanState = @core.SqlScanState::initial()
   // v2 工程级构件(R3):`--@block … { … --}` 与 `--@loop … { … --}` /
   // `--@loop … --@endloop` 区块是**单节点**(AGENTS §4「--@block 多语句
   // 合并单节点」),体内顶层 `;` 与空行不切分,区间末行即区块边界。
@@ -112,17 +109,14 @@ pub fn split_stmt_blocks(lines : Array[SqlLine]) -> Array[StmtBlock] {
     //
     // R254: the code scan also tracks double-quoted identifiers and
     // `/* … */` block comments, so neither can flip the state.
-    let (code, d, sq, dq, bc) = scan_line(
-      l.text,
-      depth,
-      in_squote,
-      in_dquote,
-      in_block_comment,
-    )
-    depth = d
-    in_squote = sq
-    in_dquote = dq
-    in_block_comment = bc
+    //
+    // R267: the scan itself is `@core.scan_sql_line` — the SAME lexer the
+    // segment-level statement counter (`@core.count_stmt_blocks`) and the
+    // dialect rewrite splitter (`@core.split_statements`) use, so a
+    // dollar-quoted literal or a backtick identifier can never be counted as
+    // one thing here and another there.
+    let (code, next) = @core.scan_sql_line(l.text, st)
+    st = next
     let mut boundary = false
     if in_region && closes_region {
       // 区块终结行(`--}` / `--@endloop`,可内联在行尾)本身就是边界。
@@ -131,10 +125,7 @@ pub fn split_stmt_blocks(lines : Array[SqlLine]) -> Array[StmtBlock] {
     } else if !in_region {
       // R246: `;` inside an open literal (`'a;` continued on the next line) is
       // not a terminator, and a blank line inside one is not a separator.
-      boundary = depth == 0 &&
-        !sq &&
-        !dq &&
-        !bc &&
+      boundary = st.at_top_level() &&
         (
           code.trim().has_suffix(";") ||
           (is_blank && start > 0 && buf.length() > 1)
@@ -149,8 +140,7 @@ pub fn split_stmt_blocks(lines : Array[SqlLine]) -> Array[StmtBlock] {
       }
       buf = []
       start = -1
-      depth = 0
-      in_squote = false
+      st = @core.SqlScanState::initial()
     }
   }
   let tail = join_lines(buf)
@@ -234,86 +224,6 @@ fn is_directive_line(t : String) -> Bool {
     }
   }
   false
-}
-
-///|
-/// Scans one rendered line: returns the **code** part (line / block comments
-/// removed) plus the updated paren-depth, quote and block-comment state.
-///
-/// Comment markers only count outside a quoted literal or a block comment:
-/// `'a--b'` keeps its dashes, `"a--b"` (a quoted identifier) keeps its dashes,
-/// and `/* don't */` neither starts a `--` comment nor flips the quote state.
-///
-/// R254: the R246 version stripped only `--` comments while tracking only
-/// single quotes. A quoted identifier holding `--` or a block comment holding
-/// an apostrophe therefore corrupted the state and silently merged the
-/// following statements — plan nodes and table deps were polluted with no
-/// diagnostic.
-fn scan_line(
-  line : String,
-  depth_in : Int32,
-  squote_in : Bool,
-  dquote_in : Bool,
-  block_in : Bool,
-) -> (String, Int32, Bool, Bool, Bool) {
-  let sb = StringBuilder()
-  let mut depth = depth_in
-  let mut sq = squote_in
-  let mut dq = dquote_in
-  let mut bc = block_in
-  let n = line.length()
-  let mut i : Int32 = 0
-  // Start of the pending run of code characters (everything before it has
-  // either been copied or is comment text).
-  let mut seg : Int32 = 0
-  while i < n {
-    if bc {
-      if line[i] == 0x2A && i + 1 < n && line[i + 1] == 0x2F { // `*/`
-        bc = false
-        i = i + 2
-        seg = i
-        continue
-      }
-      i = i + 1
-      continue
-    }
-    let c = line[i]
-    if sq {
-      if c == 0x27 {
-        sq = false
-      }
-    } else if dq {
-      if c == 0x22 {
-        dq = false
-      }
-    } else if c == 0x27 {
-      sq = true
-    } else if c == 0x22 {
-      dq = true
-    } else if c == 0x2D && i + 1 < n && line[i + 1] == 0x2D { // `--`
-      sb.write_stringview(line[seg:i])
-      seg = n
-      i = n
-      continue
-    } else if c == 0x2F && i + 1 < n && line[i + 1] == 0x2A { // `/*`
-      sb.write_stringview(line[seg:i])
-      bc = true
-      i = i + 2
-      seg = i
-      continue
-    } else if c == 0x28 {
-      depth = depth + 1
-    } else if c == 0x29 {
-      depth = depth - 1
-    }
-    i = i + 1
-  }
-  // A still-open block comment must not leak into the code; otherwise append
-  // the tail run.
-  if !bc && seg < n {
-    sb.write_stringview(line[seg:n])
-  }
-  (sb.to_string(), depth, sq, dq, bc)
 }
 
 ///|
