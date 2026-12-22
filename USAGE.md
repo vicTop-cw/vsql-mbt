@@ -15,11 +15,31 @@ native 后端可同样构建：`moon build --target native`（产物为可执行
 |---|---|
 | `<template.vsql>` | 输入模板（必须，`.vsql` 后缀） |
 | `-o <path>` | 输出文件；缺省打印到 stdout（自动创建父目录） |
-| `--dialect spark\|postgres`（兼容 `pg` 别名） | 目标编译器方言，缺省 `spark`；`emit-sql` 与 `dialect` 均使用，其他名称非 0 退出 |
+| `--dialect spark\|postgres`（兼容 `pg` 别名） | 目标编译器方言，缺省 `spark`；**仅** `emit-sql` / `dialect` / `dialect-diff` / `preflight` 接受（其余子命令按用法错误退出 2），其他名称非 0 退出 |
+| `-h` / `--help` / `--version` | 任意位置生效（R263）：打印 usage / 版本号并退出 0；此前只在「唯一参数」时生效，交给子命令时被静默忽略 |
+
+模板路径只能给一个（R263）：出现第二个 `.vsql` 位置参数（`-o out.vsql` 这类 flag 值不算）时按用法错误退出 2（`more than one template path: …`），不再静默只渲染第一个。
 
 **退出码**（R198 契约，不再 abort/SIGABRT）：`0` = 成功；`1` = 诊断 error（扫描 / 渲染 / lint / preflight 的 error 级发现）；`2` = 用法错误（缺模板、未知子命令、未知 flag、flag 缺值、非法取值如 `--render-mode strcit` / `--date 20261301` 等）；`3` = IO / 环境错误（读模板失败等）。`lint` 与 `preflight` 在存在 error 级发现时退出 1（诊断先打印到 stdout，便于 CI 抓取）。
 
 **flag 白名单**（R247）：已知选项之外的一切 `-` 开头参数都按用法错误退出 2，不再静默忽略；拼错 flag 不会拿到「成功但未渲染」的假绿输出。
+
+**flag 按子命令准入**（R260）：flag 还必须被该子命令真正读取，否则同样按用法错误退出 2（`option <flag> is not supported by '<cmd>'`）。此前「接受但从不读取」的组合（`emit-plan --expand-loops`、`emit-sql --db`、`deps --json` 等）看起来生效、输出却没变。现行矩阵：
+
+| flag | 生效子命令 |
+|---|---|
+| `-o` | 全部输出类子命令 |
+| `--date` / `--render-mode` | `emit-sql` `run` `dialect` `emit-plan` `emit-plan-db` `deps` `graph` `lint` |
+| `--dialect` | `emit-sql` `dialect` `dialect-diff` `preflight` |
+| `--expand-loops` | `emit-sql` |
+| `--db` | `run` |
+| `--json` / `--ignore-warn` | `lint` `preflight` |
+
+`--date` / `--render-mode` 由同一个渲染入口（`render_with_flags`）读取，所以 `dialect --date X` 与 `emit-sql --date X` 输出逐字节一致，`dialect --render-mode strict` 与 `emit-sql` 同样会拦截未绑定变量。
+
+**换行与 BOM 归一**（R260/R262）：`core.scan` 在扫描边界把行尾 CRLF 归一为 LF，并剥掉文件**首个** U+FEFF（UTF-8 BOM——PowerShell 5.1 / 记事本默认写入）。CRLF 模板与 LF 模板、带 BOM 与不带 BOM 的同一模板，现在产出相同的 `plan.json`（`statements[].text`）与 emit 输出：BOM 不再混进 SQL 首字节（否则部分数据库把 EF BB BF 当语法错误），plan_hash / 金样逐字节比对也不会被编辑器前置物带偏。BOM 只剥前缀：文件中间出现的 U+FEFF 是内容，原样保留。
+
+**诊断单行**（R262）：一次失败只写一行 stderr（`scan error at line N: [CODE] …` / `render error at line N: [CODE] …` / `cannot read template: …` 等），不再把同一条错误打印两遍；用法错误输出「一句原因 + 一次 usage」。
 
 **管线**：所有子命令共享 读模板 → `core.scan` → 解析 `--@include` 片段（相对模板目录）→ `core.render`（变量替换 / 片段内联）。`--expand-loops` 才会编译期静态展开 loop；`emit-sql` 额外套用方言 transform；`emit-plan` / `deps` / `lint` 跑在渲染后的文本上。直接传 `.vsql` 路径（不写子命令名）默认走 `emit-sql`（W1 兼容）。
 
@@ -36,13 +56,15 @@ vsql emit-sql <template.vsql> [-o out.sql] [--dialect spark|postgres]
 - 渲染注解（`${var}` 替换、`--@include` 片段内联），再套用 `--dialect` 指定的编译器方言（默认 `spark`，`postgres`/`pg` 为 PostgreSQL）。`--@sql <段名>` 只命名段，不负责文件内联。
 - **PostgreSQL `INSERT OVERWRITE` 改写**：`--dialect postgres|pg` 会把每条（多语句逐条）`INSERT OVERWRITE TABLE <t> [PARTITION (col = val)]` 改写成 `DELETE FROM <t> [WHERE col = val];` + `INSERT INTO <t> ...`。PARTITION 子句从原文原样保留大小写与引号——`PARTITION (region='EU-West')` 得到 `WHERE region='EU-West'`（不会被小写化），引号内的 `)` 不会截断子句。逐条改写的切分口径与语句边界一致：双引号标识符（`"a;b"`）与 `/* … */` 块注释内的 `;` 不切；文档里没有可改写语句时输出逐字节原样（连语句间空行都不动）。
 - **多列 PARTITION 与语句上方注释**：`PARTITION (dt='x', region='y')` 按顶层逗号拆成 `WHERE dt='x' AND region='y'`（旧实现直接拼逗号，产出非法 SQL）；语句上方的前导 `--` / `/* */` 注释不再让改写整体失效（旧实现只在语句首字符匹配前缀，注释在头就跳过改写，Spark 语法会漏进 PG 产物）。
-- **loop 展开边界**：默认 `emit-sql` 不展开 `--@loop`（循环体保留原样注解透传，供执行层/调度消费）；需要编译期静态展开（字面范围 ≤100 且两端可落进 Int32）时显式加 `--expand-loops`。这与 executor/dag 层的 `expand_loops()` 契约一致——文档即实现。实例数上限 5000（`lint` 报 `E_LOOP_LIMIT`）：负下界（`-1..1000000`）与超出 Int32 的字面量（`0..4294967296`）同样计入，不会被跳过或回绕成小范围。**展开的迭代体继承 `--date` 与 `--render-mode`**：循环体内的 `${run_date-1}` 与 `{run_date}` 照样按基准日求值，strict 模式下循环体内的未绑定变量同样报错（循环内/外口径一致）。
+- **loop 展开边界**：默认 `emit-sql` 不展开 `--@loop`（循环体保留原样注解透传，供执行层/调度消费）；需要编译期静态展开（字面范围 ≤100 且两端可落进 Int32）时显式加 `--expand-loops`。这与 executor/dag 层的 `expand_loops()` 契约一致——文档即实现。实例数上限 5000（`lint` 报 `E_LOOP_LIMIT`）：负下界（`-1..1000000`）与超出 Int32 的字面量（`0..4294967296`）同样计入，不会被跳过或回绕成小范围。**展开的迭代体继承 `--date` 与 `--render-mode`**：循环体内的 `${run_date-1}` 与 `{run_date}` 照样按基准日求值，strict 模式下循环体内的未绑定变量同样报错（循环内/外口径一致）。**`parallel_work_id` 两种写法都收**（R264）：规范形态 `--@loop lp1(i) parallel_work_id="w1" {` 与 range 形态 `--@loop r1 in 1..2 parallel_work_id="w1" {`（`<TAB>` 分隔同样算数），括号写法 `[parallel_work_id="w1"]` 作为兼容形态保留；未知/畸形参数一律 `E_LOOP_PARAM` fail-closed。该属性是纯调度属性（不改图），落在 `plan.json` 的 `loops[].parallel_work_id`。
 - **单行区块形态**：`--@block b { SET x=1; --}` 与 `--@loop i in 1..2 { SELECT …; --}` 与多行形态语义完全一致（一个节点、字面量范围照常判 `static`）。渲染时它们会规范化为「头部 / 块体 / `--}`」三行，块体只输出一次；终结符行尾的 SQL（`SELECT 2; --}`）也只出现一次。
-- `--@save` 声明的落盘路径会被写入（与 `-o` 并存）。
+- `--@save` 声明的落盘路径会被写入（与 `-o` 并存）。plan 里的 `saves[].path` 按 POSIX 形态落库（`out\a.sql` → `out/a.sql`，与 `template` / `segments[].key` 同口径），CLI 自身仍写到原始路径。
 - 未识别语句原样透传（`pass_through`）。
-- 两阶段渲染（可选）：`--date YYYYMMDD` 注入基准日期（日期表达式如 `${run_date-1}`、`{run_month-1&1}` 在编译期算掉）；`--render-mode lenient|strict` 选渲染严格度（默认 lenient——未绑定占位符原样透传留给执行层；strict 模拟执行层,未绑定即报错）。不传 `--date` 时日期表达式原样下沉。选项可放在模板路径前或后（含首位）；偏移/计数超出 Int32 的日期表达式按非法处理（lenient 透传、strict 报错），不会回绕成小偏移。日期按 proleptic Gregorian 换算，`1970` 年前与 `2000` 年前的历史基准日同样准确（`--date 19991231` → `19991231`，1970 年前的 `run_week_begin` / `run_week_end` 正确落在 ISO 周一到周日）。
+- 两阶段渲染（可选）：`--date YYYYMMDD` 注入基准日期（日期表达式如 `${run_date-1}`、`{run_month-1&1}`、`${run_week&1}` 在编译期算掉）；`--render-mode lenient|strict` 选渲染严格度（默认 lenient——未绑定占位符原样透传留给执行层；strict 模拟执行层,未绑定即报错）。单日期形如 `run_(week|month)(_begin|_end)?(_std)?([+-]N)?(&K)?`，`[+-]N` 与 `&K` 都可单独出现：`run_week&1` = 基准周周一、`run_month&15` = 基准月 15 日、`run_month-1&31` = 上月末（月短自动截断）；裸 `run_week` / `run_month`（既不偏移也不 `&K`）仍判非法。
+不传 `--date` 时日期表达式原样下沉。选项可放在模板路径前或后（含首位）；偏移/计数超出 Int32 的日期表达式按非法处理（lenient 透传、strict 报错），不会回绕成小偏移。日期按 proleptic Gregorian 换算，`1970` 年前与 `2000` 年前的历史基准日同样准确（`--date 19991231` → `19991231`，1970 年前的 `run_week_begin` / `run_week_end` 正确落在 ISO 周一到周日）。
   - 基准日只接受 `yyyyMMdd` 与 `yyyy-MM-dd` 两种形式（后者要求位置 4/7 是 `-`、三段全数字）；`2026/12/03`、`20261301` 这类非法值直接退出 2，不会被静默丢掉基准日再输出未渲染文本。
   - 语句切分口径：行尾 `--` 注释先剥离再判定（单引号字面量、双引号标识符与 `/* … */` 块注释内的 `--` 都不算注释），只有「括号深度 0 且不在引号/块注释内」的 `;` 才是终结符——多行字面量里的 `;`、注释里的撇号都不会改变语句边界。块注释可跨行。
+- `--@var` 块式两种写法等价（R263）：opener 行直接带条目（`--@var { x <- 'a' ;` 后接 `--}`）与行内终结（`--@var { x <- 'a' --}`）都会绑定 `x`——前者此前被整行静默丢弃。`@run` 家族的 SQL 必须单引号（`@run_pg 'SELECT …'`）；双引号形态报 `E_VAR_ENTRY`，因为引号字符会原样留在绑定值里、产出非法 SQL。
 - `--@var` 字符串函数（块式 `NAME <- func(args)`，bind 期求值）：参数为单引号字面量、已绑定变量或嵌套函数调用（引号内逗号/括号不参与切参）。已知函数：
   - 大小写/修剪：`upper` `lower` `trim` `ltrim` `rtrim` `length`
   - 替换/切分：`replace`（全量替换）`split`（结果按 `,` 拼接）
@@ -92,6 +114,8 @@ vsql emit-plan <template.vsql> [-o plan.json]
 ```
 
 - 输出 `plan.json` schema v1：`version` / `template` / `vars` / `loops` / `checks` / `statements`（每语句含 `line`、`deps`、`partitions`、`full_table_scan`、`text`）/ `saves`。
+- `vars[]` = `{name, value, line, kind, dialect, run_form}`（R264）：`kind` ∈ `str`/`file`/`expr`/`run`/`run_file`，run 家族另带 `dialect`（`sqlite`/`pg`/…）与 `run_form`（`sql` / `file`）。缺了这三个键，消费方就分不清 `ids <- @run_pg 'select …'`（value 是要执行的 SQL）与字面量 `ids <- 'select …'`；`emit-plan-db` 的 `vars` 表一直有这三列，两视图必须同内容。
+- `loops[]` 一律带 `parallel_work_id`（R264，纯调度属性；空串 = 并行）：paren 款 `{name, var, sep, line, end_line, parallel_work_id, mode}`，range 款 `{name, start, end, line, end_line, parallel_work_id, mode}`。
 - 供 fist-mbt 任务 DAG、CI 静态检查与人工复核消费。
 
 输出（`emit-plan examples/daily_etl.vsql`，节选）：
@@ -101,8 +125,8 @@ vsql emit-plan <template.vsql> [-o plan.json]
   "version": 1,
   "template": "examples/daily_etl.vsql",
   "vars": [
-    { "name": "dt", "value": "2026-11-28", "line": 1 },
-    { "name": "schema", "value": "dwh", "line": 2 }
+    { "name": "dt", "value": "2026-11-28", "line": 1, "kind": "str", "dialect": "", "run_form": "sql" },
+    { "name": "schema", "value": "dwh", "line": 2, "kind": "str", "dialect": "", "run_form": "sql" }
   ],
   "checks": [
     { "target": "rows_loaded", "op": ">", "expected": "0", "spec": "rows_loaded > 0", "line": 4 }
@@ -131,6 +155,7 @@ vsql emit-plan-db <template.vsql> [-o plan.sql]
 
 - 输出确定性 SQL 脚本（`CREATE TABLE` + `INSERT`），物化 `__plan_meta` / `vars` / `loops` / `checks` / `statements` / `saves` / `segments` 七表——任何 sqlite runner apply 该文本即得 `plan.db`。
 - 与 `emit-plan` 同源：同一 `build_plan` 派生，两视图一致（§2 输出契约）。
+- `checks` 表的列与 `plan.json` 的 `checks[]` 对齐：`(rule, target, op, expected, spec, line, mode, opts)`（R265）。`spec` 是整条门禁原文、`opts` 是同一份选项对象的 JSON 文本（按解析序、空为 `{}`）——结构化门禁（`--@depgate need=…` / `--@check assert expect=>0` / `resgate` / `tb`）**只把内容写在这两列**里，`target/op/expected` 三列仅承载 v0 legacy 三元组（结构化模式恒空）；缺了它们，视图里的门禁就退化成 `('','','','',2,'dep')`。
 - 字符串值按单引号翻倍转义；表序与列序固定（可复现）。
 
 ---
@@ -205,10 +230,15 @@ vsql lint <template.vsql> [-o lint.txt]
 | `W_DANGEROUS` | warning | 渲染 SQL 含 DROP / TRUNCATE / DELETE / ALTER |
 | `W_FULL_TABLE_SCAN` | warning | 读语句未过滤分区类列（dt/ds/pt） |
 | `W_MISSING_ANNOTATION` | warning | 文档有 SQL 但无任何 vsql 注解 |
+| `W_VAR_UNBOUND` | warning | 引用了未绑定的变量名（`${x}` / 裸 `$x` / 裸 `{x}`），lenient 下原样透传给执行器 |
+
+- **`W_VAR_UNBOUND` 只对「名字」报，不对字符串字面量报**：PG 美元引用 `$tag$ … $tag$` 是**字符串**，开标记的 tag 不是变量名——旧实现把 `SELECT $tag$ hi $tag$;` 报成两条一模一样的 `W_VAR_UNBOUND variable \`tag\``（R265 已收口；配对的闭标记整段吞掉，不再逐字符重扫）。裸 `$x` / `{x}` 的提醒保留（渲染器不替换它们，见 §4 占位符裁定）。
 
 - 渲染失败时退回透传文本做结构检查（未定义变量等仍能报）。
 - 退出码：存在 error 级发现 → 1（诊断在 stdout，摘要摘到 stderr）。
 - **severity 覆盖**：模板同目录的 `project.yaml` 可写 `lint:` 块把某条码升降级（`W_DANGEROUS: error` 后 `DELETE` 直接让 `lint` / `preflight` 退出 1）。level 只认 `error` / `warning`（可带行尾注释）；写成 `Error` / `err` / 空值或缺冒号的行一律 `E_RUN_CONFIG` fail-closed（退出 1），不再静默丢弃——否则「以为升级了 severity、实际仍是 warning」的假绿会直接放过危险语句。
+- **覆盖范围只到 lint findings**：扫描阶段的语法错误（`E_BLOCK_UNMATCHED`、`E_LOOP_SYNTAX`、`E_VAR_*` 等）不是 lint finding，写进 `lint:` 块也不会降级——`preflight` 对「扫不过的文档」恒 exit 1（R261）。
+- **`project.yaml` 可带 UTF-8 BOM**：首行 U+FEFF 在解析前被剥离，`lint:` / `dialects:` 等区块照常生效（PowerShell 5.1 默认就写 BOM；R261）。
 
 脱敏示例——未闭合循环 + 全表扫描：
 
@@ -242,6 +272,7 @@ vsql dialect <template.vsql> --dialect postgres [-o out.sql]
 ```
 
 - 与 `emit-sql` 共用同一方言选择函数（`spark` 默认 / `postgres` 或 `pg`）；未知方言返回 `E_DIALECT_UNSUPPORTED` 并非 0 退出。`emit-sql --dialect postgres` 与 `dialect ... --dialect postgres` 输出一致。
+- 渲染口径也与 `emit-sql` 完全一致（R260）：同样读取 `--date` / `--render-mode`，共用 `render_with_flags`。`dialect --date 20260101` 会把 `${run_date}` 算成 `20260101`（此前静默忽略基准日，输出未渲染文本），`dialect --render-mode strict` 对未绑定变量同样退出 1。
 - 方言差异锁定在标识符转义 / 占位符约定 / 类型映射 / 语句级改写（PG 侧 `INSERT OVERWRITE TABLE` → DELETE+INSERT），见 `dialect-diff`。
 
 ---
@@ -253,6 +284,7 @@ vsql dialect-diff <template.vsql> [-o diff.md]
 ```
 
 - 同一模板在 Spark / PostgreSQL 下的 emit 差异对照（markdown）：标识符转义、参数占位符、类型映射、双侧 emit 输出。
+- 报告里嵌入的模板文本走同一套 `normalize_source`（R263）：BOM 只剥前缀、CRLF 归一为 LF，所以工作区 `project.yaml` / `report.md` 不会因编辑器前置物出现混行或首字节 EF BB BF。
 - 锁定"差异仅在三处"这一 W3 结论，供迁移复核。
 
 输出（`dialect-diff examples/daily_etl.vsql`，节选）：
@@ -321,6 +353,7 @@ W:1 W_FULL_TABLE_SCAN statement reads a table without a partition-like predicate
 ```
 
 - 守卫只加断言,不改替换行为——与 lenient/strict 正交;不一致时渲染被拒绝(`E_RENDER_GUARD`,消息含 missing/extra 双向明细)。
+- **"渲染引用"只算真正会被替换的形态**：`${X}` 与单花括号日期表达式 `{run_date±N}`。裸 `$X` 是字面量（见 §4 占位符裁定），因此 PG 位置参数 `$1` / 美元引用 `$tag$ … $tag$` 不会被 `--@render none` 误判（R261）；裸标识符 `{col}` 同理是字面量（渲染器 `write_brace_escaped` 只算日期表达式），`--@render none` 对 `SELECT '{col}'` 不再误杀（R265）。
 - 与 lint 的 `W_VAR_UNBOUND`(事后提示)互补:render guard 是事前拒绝。
 
 - 本仓只做**识别 + 结构化 + lint**:plan.json 段级含 `transforms` / `sinks` / `dialect`,执行由下游 runtime 负责。

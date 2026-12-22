@@ -299,3 +299,102 @@
 
 ### FIXED(2026-12-21T10:03:37Z / BUG-55, BUG-56)
 - evidence: 真源两处：① core/render_guard.mbt::render_sites 单花括号收集条件 `is_ident(t) || is_date_expr(t)`（与渲染层 is_date_expr 分支、lint 的 each_subst_ref 同源），守卫只加断言不改替换行为的契约不变；② core/config.mbt::parse_config 的 lint 分支：level 先 cfg_strip_comment 再判定，非 error/warning / 空 key / 缺冒号一律 E_RUN_CONFIG fail-closed（旧实现静默丢弃整条覆盖）。回归锁：core/core_test.mbt「render guard: 单花括号日期算术也受 --@render none 约束(R259)」（断言 E_RENDER_GUARD + message 含 run_date-1，并用同段 auto 渲染出 '20251231' 作对照，防空断言）与「render guard: render_sites 边界语料」新增 3 条日期形态；core/config_test.mbt「config lint: invalid level is E_RUN_CONFIG (fail-closed, R259)」（critical / 大小写 Error / 空值 / 缺冒号四条）与「config lint: inline comment after level is stripped (R259)」；原「invalid level is silently ignored」按契约变更改判并注明。仓内 temp/r14 变异对照（备份源文件后改、跑完即删）：render_guard 退回 is_ident → 2 条红（边界语料 + R259 用例）；config 的 fail-closed 判定改 false → 1 条红；两次还原后绿。端到端（js CLI，无 BOM）：`--@render none` + `'{run_date-1}'` 由 exit 0 变为 E_RENDER_GUARD exit 1；`W_DANGEROUS: Error` 由 `W:1 exit 0` 变为 `E_RUN_CONFIG: lint override for W_DANGEROUS must be error or warning, got: Error` exit 1，`W_DANGEROUS: error` 仍 `E:1 exit 1`。全量：moon check --deny-warn 零告警、moon fmt --check 绿、moon test --target all = 466/466/466/476 绿，--release 同读数绿。
+## BUG-57 [2026-12-21T12:35:27Z] [high] FIXED
+- summary: run_week&K / run_month&K（无偏移）被误判非日期表达式，lenient 透传 / strict 报错
+- detail: repo=vsql-mbt。core/datefmt.mbt::parse_date_expr 的单日期分支只把「带 [+-]N」视为定型，裸 week/month 之外的 `&K` 形态被 return bad。vsql_syntax §3 写的是 run_(week|month)(_begin|_end)?(_std)?([+-]N)?(&K)?（两组都可省），求值器 DWeek / DMonth 也早已按 spec.wd 解算。实测（js CLI，--date 20260331）：`SELECT '${run_week&1}'` 输出原样占位符（期望 20260330 周一），`'${run_month&15}'` 同样透传（期望 20260315）；strict 下（--render-mode strict）报 E_DATE_EXPR exit 1，而 `run_week+0&3` 正常。修复：判「定型」条件改为 has_off || be != 0 || wd != -1；裸 run_week / run_month 仍非法。
+## BUG-58 [2026-12-21T12:35:45Z] [medium] FIXED
+- summary: plan 的 saves[].path 未做 POSIX 归一，跨平台 plan 逐字节漂移
+- detail: repo=vsql-mbt。emit/plan.mbt::build_plan 只把 template 走 posix_path（R253），saves 仍直接透传 doc.saves，于是 plan.json / plan.db 的 saves[].path 保留 Windows 反斜杠。实测（js CLI）：模板写 `--@save out\daily\a.sql` + 一条 INSERT，`emit-plan` 输出 "path": "out\\daily\\a.sql"；AGENTS §7.2 要求 plan 内路径一律 POSIX 相对，同模板在 Win/Linux 产出的 plan 不能逐字节相等。修复：build_plan 内对 doc.saves 逐条 posix_path 后入 Plan；CLI 写盘仍用 doc.saves 原路径（Windows 仍写 \ 路径，只有交换契约为 POSIX）。
+## BUG-59 [2026-12-21T12:36:05Z] [medium] FIXED
+- summary: CLI flag 假绿：dialect/emit-plan/deps/graph 丢 --date/--render-mode，未读取的 flag 静默放行
+- detail: repo=vsql-mbt。两类「接受但从不读取」的 flag：① 渲染口径分叉——adapters/cli/cli.mbt 的 dialect / emit-plan / emit-plan-db / deps / graph 分支调用 render_or_die(doc, template_path) 只传位置参数，--date / --render-mode 被接受后丢弃。实测 `dialect temp.vsql --date 20260101`（模板 `--@var { run_date <- run_date --}` + `SELECT '${run_date}'`）输出 `SELECT 'run_date'`，同文件 `emit-sql --date 20260101` 输出 `SELECT '20260101'`，违反 USAGE §6「两者输出一致」；`dialect --render-mode strict` 对未绑定变量输出占位符且 exit 0，emit-sql 同参数 exit 1。② 完全不读取的组合：`emit-plan --expand-loops`、`emit-sql --db x.db`、`deps --json` 等都被 cli_flag_error 放行、输出与不加 flag 一样（R247 已把未知 flag 判 exit 2，这里同类假绿）。修复：新增 flag_honored 按子命令准入矩阵（不生效即 exit 2），并新增 render_with_flags 统一读取 --date / --render-mode 供五个渲染型子命令共用。
+## BUG-60 [2026-12-21T12:36:20Z] [medium] FIXED
+- summary: CRLF 模板的行尾 \r 混入 SQL/plan 文本，plan_hash 跨平台漂移
+- detail: repo=vsql-mbt。core/scan.mbt::scan 直接 text.split("\n") 入段，CRLF 模板的行尾 \r 留在 Raw/SQL 段里。实测（js CLI，仓内 temp/r15/crlf.vsql 与 lf.vsql 同内容）：CRLF 版 emit-plan 的 statements[].text 为 "SELECT 1;\r"，emit-sql 输出 CRLF；两版 plan.json 除路径外不相等。AGENTS §7.3 要求 plan_hash 与逐字节比对以 LF 为准，跨 OS（编辑器/checkout 换行）会漂。修复：扫描边界逐行剥掉一个行尾 \r（其余字符不动）。
+
+
+### FIXED(2026-12-21T12:42:19Z / BUG-57, BUG-58, BUG-59, BUG-60)
+- evidence: 修复真源：core/datefmt.mbt（&K 定型条件）、emit/plan.mbt（saves posix_path）、adapters/cli/cli.mbt（flag_honored 矩阵 + render_with_flags 五处渲染分支接线）、core/scan.mbt（扫描边界剥行尾 \r）。回归锁：core/datefmt_test.mbt「datefmt: &K without an offset is a dated expression (R260)」、emit/plan_test.mbt「plan saves paths are POSIX-shaped (R260)」、adapters/cli/cli_wbtest.mbt「cli_flag_error: flags are gated per subcommand (R260)」+「render_with_flags: --date reaches the shared render helper (R260)」、core/scan_wbtest.mbt「R260: CRLF input normalizes to LF at the scan boundary」。变异对照（仓内 temp/r15/mut 备份后改回旧实现，跑完即删）：datefmt 退回 !has_off&&be==0 → 1 红；plan 退回 doc.saves → 1 红；scan 化条件为 false → 1 红；cli 从 flag_honored 删 "dialect" → 1 红。全量 moon test --target all = 471/471/471/481 绿，--release 同读数绿，fmt/check 门绿。
+## BUG-61 [2026-12-21T14:48:51Z] [high] FIXED
+- summary: project.yaml 带 UTF-8 BOM 时整份配置静默丢弃（lint severity / dialects / credential_refs 全失效，fail-open）
+- detail: core/config.mbt::parse_config 直接 content.split("\n")；PowerShell 5.1 / 部分 Windows 编辑器写出的 project.yaml 首行是 "\u{FEFF}lint:"，而 trim() 不剥 U+FEFF，于是首个键变成 "\u{FEFF}lint" 被当成"未知顶层键忽略"，其下缩进条目全部丢弃且无任何诊断。实测：BOM 版 project.yaml（lint: W_MISSING_ANNOTATION: error）+ SELECT 1; 走 lint 仍 ok exit 0；同内容去掉 BOM 则 E:1 exit 1。修复：parse_config 开头剥离首行 UTF-8 BOM（U+FEFF，仅前缀一次）。
+- reported_by: deveco
+## BUG-62 [2026-12-21T14:49:06Z] [high] FIXED
+- summary: preflight severity 覆盖可把扫描错误降级为 warning，结构非法文档通过门禁（fail-open）
+- detail: analyze/preflight.mbt::preflight_with_severity 把 base.findings 全部交给 severity 级别表，而 preflight 在 scan Err 分支产出的唯一 finding 是扫描器的结构性错误。实测：文档 "--}\nSELECT 1;"（--} 无匹配块头）本来就扫不过，project.yaml 写 `lint:\n  E_BLOCK_UNMATCHED: warning` 后 preflight 输出 ok=true / errors=0 / exit 0，即语法上无法解析的文档通过了门禁。修复：scan_error 非空时直接返回 base（severity 覆盖只作用于 lint findings），扫描失败恒 fail gate。
+- reported_by: deveco
+## BUG-63 [2026-12-21T14:49:20Z] [medium] FIXED
+- summary: render guard 把裸 $X（含 PG 位置参数 $1 / 美元引用 $tag$）当渲染引用，--@render none 误杀合法 SQL
+- detail: core/render_guard.mbt::render_sites 把裸 `$X` 当作渲染引用计入（旧 doc 声称三形态 `${X}` / `$X` / `{X}`），但 core/render.mbt::substitute_vars 对裸 `$` 只写字面 `$`，GRAMMAR_NOTES §4 的 2026-12-02 裁定也明确「替换形态仅实现 `${X}`；`$X` 与 `{X}` 保持字面量不参与替换」。后果：合法 SQL 里的 PG 位置参数 `$1` / 美元引用 `$tag$ … $tag$` 与 `--@render none` 一起用时被报 E_RENDER_GUARD 硬错（守卫说会被替换，渲染器根本没替换）。实测 `--@render none` + `SELECT * FROM t WHERE id = $1;` → E_RENDER_GUARD「段内存在渲染引用：1」exit 1。修复：render_sites 不再把裸 `$X` 计入 refs（仍跳过其标识符段），`${X}` 与日期表达式 `{run_date±N}` 不变。
+- reported_by: deveco
+
+
+### FIXED(2026-12-21T14:49:35Z / BUG-61, BUG-62, BUG-63)
+- evidence: 三处真源各自修根 + 回归锁 + 仓内 temp/r16/mut 变异对照（三次变异分别红 2/1/2 条，恢复后绿）+ JS 产物端到端复核。① core/config.mbt::parse_config 剥离首行 U+FEFF；锁 core/config_test.mbt 两条「config: leading UTF-8 BOM keeps lint/dialects blocks (R261)」「config: BOM strip is prefix-only (R261)」；变异（strip 条件置 false）红 2。② analyze/preflight.mbt::preflight_with_severity 在 scan_error 非空时直接返回 base；锁 tests/w3_golden_test.mbt 两条（扫描错误不可降级 + 对照：lint finding 仍可覆盖）；变异（去掉 early return）红 1。③ core/render_guard.mbt::render_sites 不再把裸 $X 计入 refs；锁 core/core_test.mbt「render guard: render_sites 边界语料」新增 $a/$1/$2/$tag$ 四例 + 「render guard: bare $X is a literal, not a render site (R261)」端到端；变异（恢复 push_ref）红 2。端到端：BOM 配置 lint 由 ok/exit 0 变 E:1/exit 1；E_BLOCK_UNMATCHED 降级不再放行（preflight E:1/exit 1）；--@render none + $1 由 E_RENDER_GUARD 变为原样透传 exit 0，${a} 仍 E_RENDER_GUARD。
+## BUG-64 [2026-12-21T17:19:57Z] [high] FIXED
+- summary: 模板首字节 UTF-8 BOM 污染产物：emit-sql 输出以 EF BB BF 开头、plan.json statements[].text 内嵌 U+FEFF，带/不带 BOM 的同一模板 plan 不逐字节相等
+- detail: 复现：PowerShell 5.1 / 记事本默认写带 BOM 的 .vsql（AGENTS §7.1 已记该路径）。`emit-sql bom.vsql` 的 stdout 前 3 字节 = EF BB BF（部分数据库把 BOM 当语法错误）；`emit-plan bom.vsql` 的 `"text": "\uFEFFSELECT 1 AS c;"`（原始 U+FEFF，非转义）；同内容 LF+无 BOM 模板的 plan 与它除路径外不相等。根因：core/scan.mbt::scan 直接 split("\n") 且 trim() 不剥 U+FEFF，BOM 落在第一段 Raw 并被所有下游消费。R261 只修了 project.yaml，模板面漏。修复：scan 边界剥首个 U+FEFF（前缀一次）。
+- reported_by: deveco
+## BUG-65 [2026-12-21T17:20:04Z] [medium] FIXED
+- summary: --dialect 对不读取它的子命令静默放行：emit-plan/emit-plan-db/deps/graph/lint/run 上 --dialect pg（甚至 bogus）exit 0 且输出不变（假绿）
+- detail: 复现：`emit-plan --dialect pg t.vsql` rc=0、输出与不带该 flag 逐字节相同；`emit-plan --dialect bogus t.vsql` 也 rc=0（从未校验取值）；`deps --dialect pg`、`lint --dialect bogus` 同样静默通过。根因：adapters/cli/cli.mbt::flag_honored 的 `_ => true` 兜底把 --dialect 当 command-agnostic，而真正消费它的只有 emit-sql（改写）、dialect（改写）、dialect-diff（校验）、preflight（校验）。属 R260 已收口的「接受但从不读取」同族。修复：--dialect 单列分支限定这四个子命令，其余 exit 2 + `option --dialect is not supported by '<cmd>'`。文档：USAGE「通用参数」表与 flag 矩阵同步改口径。
+- reported_by: deveco
+## BUG-66 [2026-12-21T17:20:20Z] [medium] FIXED
+- summary: CLI 诊断重复输出：每条 scan/render/read/fragment/doctor 错误打印两行 stderr，用法错误打印两遍 usage
+- detail: 复现：`emit-sql nope.vsql` → stderr 两行（"error: cannot read template: …" + "cannot read template: …"，rc=3）；`emit-sql esc_bad.vsql`（scan 失败）→ 两行（"scan error at line 1: [E_VAR_ENTRY] …" + "scan error: [E_VAR_ENTRY] …"）；`--@include` 缺文件同样两行；`emit-sql`（缺模板）→ usage 打印两遍；未知子命令 → 3 行。根因：每个诊断点先 eprintln 详情再调 die_*（die_* 内部又 eprintln），用法错误 epx 先打 usage 再 die_usage(usage)。违反 R198/BUG-2 的「单行 stderr + 确定退出码」口径，CI 里一处故障看起来像两处。修复：新增 diag_at_line 组一行，调用点各只调一次 die_*；用法错误改为 die_usage(msg + "\n" + usage)。
+- reported_by: deveco
+
+
+### FIXED(2026-12-21T17:26:25Z / BUG-64, BUG-65, BUG-66)
+- evidence: 三处真源各自修根 + 回归锁 + 仓内 temp/r17/mut 变异对照（两次变异分别红 2/1 条，恢复后绿）+ JS 产物端到端复核。① core/scan.mbt::scan 在扫描边界剥首个 U+FEFF（与 R260 的 CR 归一同处，前缀一次）；锁 core/scan_wbtest.mbt「R262: a leading UTF-8 BOM is stripped at the scan boundary」（含「中部 U+FEFF 是内容」与 BOM-free 零回归三条断言）+ emit/plan_test.mbt「R262: BOM-prefixed template yields BOM-free plan text」（带/不带 BOM 的 plan 逐字节相同）；变异（strip 条件 || false）红 2。② adapters/cli/cli.mbt::flag_honored 新增 "--dialect" 分支，只允许 emit-sql/dialect/dialect-diff/preflight；锁 adapters/cli/cli_wbtest.mbt「R262: --dialect is gated per subcommand」（10 条 flag_honored 断言 + cli_flag_error 正反两例）；变异（分支改回 true）红 1。③ 新增私有 diag_at_line 组单行诊断，scan_or_die/render_or_die/read_or_die/write_or_die/resolve_fragments/load_project_severity/doctor/方言校验各只调一次 die_*，用法错误改 die_usage(msg + "\n" + usage)；锁 cli_wbtest「R262: diagnostics are one composed line」。端到端（JS 产物，改后）：emit-sql 对 BOM 模板首字节 53 45 4C（不再 EF BB BF），emit-plan 无 U+FEFF 且与无 BOM 版逐字节相同；emit-plan/deps --dialect pg|bogus → exit 2 + "option --dialect is not supported by 'emit-plan'"；emit-sql/dialect --dialect pg 仍 rc=0 且两者输出逐字节一致；缺模板/scan 错/缺片段/未知子命令/缺 flag 值 stderr 各 1 行（用法错误为「原因 + 一次 usage」）。全量：moon fmt --check 绿、moon check --deny-warn 零告警、moon build --target js 成功、cli.js doctor all checks passed、moon test --target all = 480/480/480/490 全绿，--release 同读数全绿，moon info 无 .mbti 变更。
+## BUG-67 [2026-12-21T19:51:23Z] [high] FIXED
+- summary: --@var 块首行条目被静默丢弃（--@var { x <- 'a' ; 后接 --}）
+- detail: 复现：模板首行 `--@var { x <- 'a' ;`，下一行 `--}`，正文引用 `${x}`。scan 的块分支只从 opener 的下一行开始读，opener 行 `{` 之后的条目从未解析：vars 为空，lenient 渲染把 `${x}` 原样透传且 exit 0，lint 还报 W_MISSING_ANNOTATION（看起来像「没写注解」）。同类假绿：写了定义却没生效，无任何诊断。修复：非行内终结分支先在 opener 行取 `{` 之后文本并 apply_var_entries（键为空则 no-op）；行内终结形态与空 opener 两种既有形态零回归。
+## BUG-68 [2026-12-21T19:51:36Z] [medium] FIXED
+- summary: --help / --version 在子命令位置被接受但忽略（渲染后 exit 0）
+- detail: 复现：`node cli.js emit-sql --help t.vsql` → 渲染出 SQL、rc=0（应为打印 usage、rc=0）；`deps --version t.vsql` 同样渲染并按 deps 输出。根因：`main` 只在 `args.length()==1` 时处理 `--help`/`-h`/`help`/`--version`，而 `flag_honored` 的 command-agnostic 分支（`_ => true`）对任何子命令都接受它们——正是 R260/R262 收口的「接受但从不读取」假绿类。修复：新增 wants_help/wants_version 助手，在任意位置命中即打印 usage / 版本号并 exit 0；USAGE「通用参数」补一行。
+## BUG-69 [2026-12-21T19:51:48Z] [medium] FIXED
+- summary: 多个模板路径时只取第一个，其余静默忽略
+- detail: 复现：`emit-sql a.vsql b.vsql` → rc=0，只渲染 a（locate_template 的 `Some(_) => i = i + 1` 分支静默跳过后续 .vsql 路径）。调用方以为渲染的是 b 时拿到 a 的产物且无诊断。修复：新增 extra_template_error，在 locate_template 之前统计未被 flag 消费的 .vsql 位置参数，>1 即 `more than one template path: a.vsql, b.vsql (pass exactly one)` + usage + exit 2；`-o out.vsql` 这类 flag 值不计入。
+## BUG-70 [2026-12-21T19:52:00Z] [medium] FIXED
+- summary: dialect-diff 报告原样嵌入模板，BOM/CRLF 污染报告
+- detail: 复现：BOM 开头 + CRLF 的模板跑 `dialect-diff -o report.md` → 报告 ```vsql 代码块首字节是 EF BB BF，且全文混入 CRLF（emit 两段却已由 @core.scan 归一）。根因：render_diff_report 原样写入模板文本；CLI 把 read_or_die 的原文直接传给该子命令，绕过了 scan 边界的 BOM/CRLF 归一（R260/R262 的遗漏路径）。修复：core 新增 pub normalize_source（BOM 只剥前缀 + CRLF→LF，幂等），scan 改用它；CLI 在读取边界归一；render_diff_report 也归一（库调用方同样受益）。
+## BUG-71 [2026-12-21T19:52:13Z] [medium] FIXED
+- summary: @run 双引号 SQL 值原样进绑定值，产出非法 SQL
+- detail: 复现：`--@var { m <- @run_pg "SELECT max(dt) FROM t" ;\n--}` 后 `run` / `emit-plan` → 绑定值为 `"SELECT max(dt) FROM t"`（含双引号），渲染出 `SELECT '"SELECT max(dt) FROM t"'`：非法 SQL，rc=0。根因：parse_var_entry 的 quoted 判定只认单引号 0x27，双引号 RHS 落到「非引号」分支并被当作原值；@run 后缀匹配后 raw=after 也跳过了引导校验。修复：run 家族 RHS 以双引号开头即 E_VAR_ENTRY fail-closed 并指引单引号形态（不自造第二种引号语法）。
+
+
+### FIXED(2026-12-21T20:03:42Z / BUG-67, BUG-68, BUG-69, BUG-70, BUG-71)
+- evidence: 真源：core/scan.mbt（opener 行条目解析、@run 双引号 fail-closed）、adapters/cli/cli.mbt（wants_help/wants_version/extra_template_error + 读取边界 normalize_source）、dialect/diff.mbt（报告归一）。回归锁：core/scan_wbtest.mbt（R263 三条：normalize_source 边界/幂等、opener 行条目三形态、@run 双引号拒绝）、dialect/dialect_test.mbt（R263 报告无 BOM/无 CR）、adapters/cli/cli_wbtest.mbt（R263 两条：help/version 正反例、多模板路径含 -o out.vsql 对照）。变异对照（temp/r18/mut 备份源文件后改，跑完恢复并删除）：normalize_source 置恒等 → 红 5 条；删 opener 行解析 → 红 2 条；关 @run 双引号判定 → 红 1 条；去 diff 归一 → 红 1 条；wants_help/wants_version/extra_template_error 置 false → 红 2 条。全量 moon test --target all 486/486/486/496（--release 同读数）0 failed。
+## BUG-72 [2026-12-21T22:32:53Z] [high] FIXED
+- summary: plan.json 的 vars[] 缺 kind/dialect/run_form（与 plan.db、SYNTAX §7 不一致）
+- detail: emit/plan.mbt::plan_to_json 只写 {name,value,line}。SYNTAX §7 明确 vars[] = {name,value,line} + kind/dialect/run_form；emit/plan_db.mbt 的 CREATE TABLE vars 一直是六列。实测 `--@var { ids <- @run_pg 'select id from t' ; --}` 的 plan.json 里 ids 只有 name/value/line —— 消费方无法区分「run 家族（value=要执行的 SQL）」与字面量，会把整段 SQL 当值绑下去。修复：三键补齐。锁 emit/plan_test.mbt（run 变量 kind=run/dialect=pg/run_form=sql + plan.db 列对照 + schema 逐字断言）；变异删三行 push → 红 2 条。
+## BUG-73 [2026-12-21T22:33:20Z] [high] FIXED
+- summary: plan.json 的 loops[] 缺 parallel_work_id（串行钉定在唯一交换契约里不可见）
+- detail: plan.mbt plan_to_json 的 loops 两类分支都没有 parallel_work_id（range 款 §7 明列该项；plan.db 的 loops 表一直是 9 列含该列）。parallel_work_id 是纯调度属性（不改图），执行器只能从 plan 读到它 —— 缺字段 = 串行钉定静默变并行。实测 `--@loop r1 in 1..2 [parallel_work_id="w2"]` 的 plan.json 只有 name/start/end/line/end_line/mode。修复：paren/range 两形态都输出并行该键（position: end_line 之后、mode 之前）；21 个 *.plan.json 金样按增量字段重生成并逐条复核。锁 emit/plan_test.mbt（range/paren/缺省空串三断言）；变异删 paren 分支那行 → 红 1 条。
+## BUG-74 [2026-12-21T22:33:34Z] [high] FIXED
+- summary: --@loop 规范形态 `(var) parallel_work_id="X"` 被 E_LOOP_PARAM 拒绝，只有非规范方括号形态通过
+- detail: core/scan.mbt paren 分支要求 tail 字面带方括号（tail.has_prefix("[") && has_suffix("]")），否则 E_LOOP_PARAM。而 SYNTAX §4.2 的花括号是可省标记（与 [名] / [, '<sep>'] 同惯例），规范写法是 `--@loop lp1(i) parallel_work_id="w1" {`。实测：规范形态 `scan error ... [E_LOOP_PARAM] unknown loop parameter tail: parallel_work_id="w1"`；非规范的 `--@loop lp1(i) [parallel_work_id="w1"] {` 反而解析成功。§8 规定解析失败是最高优先级三方对齐项。修复：新增私有 parse_loop_tail_param 同时接受裸写与方括号，未知/畸形尾仍 fail-closed。锁 core/scan_wbtest.mbt（paren 两形态 + range 三形态 + 三条 fail-closed）；变异退回只认方括号 → 红 2 条。
+## BUG-75 [2026-12-21T22:33:50Z] [medium] FIXED
+- summary: TAB 当分隔符时参数被静默吞掉：range loop 头尾吞进 end、--@sink/--@transform 参数校验整体绕过
+- detail: 两处同族：(1) scan.mbt range 分支只在 " [" 处切参数，`--@loop r1 in 1..2 parallel_work_id="w2" {` 整段落进 range → plan 里 end = `2 parallel_work_id="w2"`、mode 从 static 静默降 dynamic、pwid 丢失，rc=0；(2) core/sink_parse.mbt 与 core/transform_parse.mbt 参数表只切 " "，而 is_annotation 允许注解名后 <TAB> → `--@sink pg:t<TAB>mode=bogus` 把 mode=bogus 粘进 target（mode 未设）并 exit 0，E_SINK_MODE / E_TRANSFORM_PARAM 全跳过；同一输入的 `<空格>` 写法却被拒（实测：空格 mode=bogus → E:1 exit 1；TAB 同内容 → ok exit 0）。修复：core 新增 split_first_ws / split_ws_tokens，loop 头尾参数与两 spec 解析器统一按空白切分；range 多余文本 fail-closed。锁 core/scan_wbtest.mbt（含 <TAB> 分隔断言）+ analyze/lint_test.mbt（空格/TAB 各两例 + 合法形态 clean）；变异改回 split(" ") → 红 1 条。
+
+
+### FIXED(2026-12-21T22:34:05Z / BUG-72, BUG-73, BUG-74, BUG-75)
+- evidence: R264 真源：emit/plan.mbt（vars 补 kind/dialect/run_form、loops 两形态补 parallel_work_id）、core/scan.mbt（新增 parse_loop_tail_param / split_first_ws，paren+range 头部参数统一）、core/sink_parse.mbt + core/transform_parse.mbt（新增私有 split_ws_tokens，参数表按空白切分）。回归锁：emit/plan_test.mbt 两条（R264 vars 三键 + plan.db 列对照；R264 loops 三形态）、core/scan_wbtest.mbt 三条（R264 paren 两形态 / range 三形态 / 未知参数 fail-closed）、analyze/lint_test.mbt 一条（R264 TAB 与空格同裁决）。变异对照（全部仓内 temp/r19/mut 备份，跑完即删）：删 vars 三行 push → 红 2 条；删 paren 分支 parallel_work_id → 红 1 条；退回「只认方括号」→ 红 2 条；改回 split(" ") → 红 1 条；恢复后 moon test --target all = 492/492/492/502 全绿。金样：21 个 tests/golden/*.plan.json 按增量字段重生成并逐条复核（纯加字段，无值变化）。
+## BUG-76 [2026-12-22T00:56:25Z] [high] FIXED
+- summary: emit-plan-db 的 checks 表缺 spec/opts，结构化门禁在 sqlite 视图里退化成空行
+- detail: emit/plan_db.mbt::plan_to_sql 的 checks 表只落 (rule,target,op,expected,line,mode)，而 plan.json 的 checks[] 还带 spec + opts。结构化门禁（--@depgate need=… / --@check assert expect=>0 / resgate / tb）把整条规则放在 spec/opts 里，target/op/expected 只承载 v0 legacy 三元组（结构化模式恒空串）。实测 tests/golden/331_check_depgate.vsql 的 emit-plan-db 输出 `INSERT INTO checks VALUES ('', '', '', '', 2, 'dep');` —— 一条没有任何内容的门禁；334 的 assert expect=>0 同样丢失。违反 AGENTS §1 / GRAMMAR_NOTES §Z「plan.json 与 plan.db 同内容」。
+- reported_by: deveco
+## BUG-77 [2026-12-22T00:56:39Z] [high] FIXED
+- summary: 裸标识符 {X} 被算作渲染引用，--@render none 对合法 SQL 报 E_RENDER_GUARD 硬错
+- detail: core/render_guard.mbt::render_sites 的单花括号分支按 `is_ident(t) || is_date_expr(t)` 计入 refs，但渲染层 substitute_vars → write_brace_escaped 对单花括号只求值日期表达式，裸 `{col}` 逐字原样输出。结果 `--@render none` + `SELECT '{col}' FROM t;` 报 `E_RENDER_GUARD --@render none 但段内存在渲染引用：col` 并 exit 1（实测 emit-sql），而同一文本不带 --@render 时输出逐字不变 —— 守卫声称"会被替换"，渲染器根本没替换。与 R261 修掉的裸 `$X`/`$1`/`$tag$` 同族，是 GRAMMAR_NOTES §C 2026-12-02 裁定的另一半。附带效应：`--@render vars=col` 对同一段也误判。
+- reported_by: deveco
+## BUG-78 [2026-12-22T00:56:53Z] [medium] FIXED
+- summary: lint 对 PG 美元引用 $tag$…$tag$ 报两条重复 W_VAR_UNBOUND 假阳性
+- detail: analyze/lint.mbt::each_subst_ref 对 pg 美元引用 `$tag$ … $tag$` 把开标记的 tag 当裸 `$X` 提取，闭标记处再提取一次，于是 `SELECT $tag$ hi $tag$;` 一次报两条一模一样的 `W:1 W_VAR_UNBOUND variable `tag` is not bound by --@var`（实测 vsql lint）——一个字符串字面量被判成两个未绑定变量。属于 R19 单遍扫描 + 区间消费修法的漏口（未识别 $ident$ 定界符）。
+- reported_by: deveco
+
+
+### FIXED(2026-12-22T00:57:12Z / BUG-76, BUG-77, BUG-78)
+- evidence: R265 真源与回归锁：① BUG-76 plan.db checks 补 spec/opts —— 改 emit/plan_db.mbt::plan_to_sql（列序对齐 JSON：rule,target,op,expected,spec,line,mode,opts；opts 走新增私有 opts_json/json_escape，解析序、空 {}、引号反斜杠转义）；锁 emit/plan_db_test.mbt「R265: plan db checks carry spec and opts」(dep/assert/legacy 三形态 + 与 plan.json 同 spec/opts) + 「R265: plan db opts JSON escapes quotes and backslashes」；变异把 spec/opts 写空 → 红 2 条。② BUG-77 render_sites 去掉 is_ident —— 改 core/render_guard.mbt（只留 is_date_expr，注释重写口径）；锁 core/core_test.mbt「render guard: render_sites 边界语料」(§{a}/{col}/SELECT '{col}' 翻为不计入，${a} 与日期算术仍计入) + 「render guard: 裸 {X} 不是渲染引用, --@render none 不再误杀 (R265)」(端到端 render 通过 + vars=col 仍报 extra)；变异恢复 is_ident(t) || → 红 2 条。③ BUG-78 美元引用区间消费 —— 改 analyze/lint.mbt::each_subst_ref（$ident$ 开标记→配对闭标记整段吞掉，无配对只越过开标记）；锁 analyze/lint_test.mbt「lint: pg 美元引用 $tag$…$tag$ 不报 W_VAR_UNBOUND (R265)」(字面量 0 条 + 裸 $nope 仍 1 条对照)；变异把开标记判定置不可达 → 红 1 条。三处变异对照均在仓内 temp/_r20/mut 备份源文件后改、跑完还原并比对哈希一致、temp 目录已删。

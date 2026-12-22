@@ -222,3 +222,44 @@
 
 - **渲染守卫的 `{X}` 收集口径必须与渲染层一致**：渲染层在单花括号形态下只对 `is_date_expr(X)` 求值、其余原样透传；守卫（`--@render none` / `vars=`）若只收标识符，`'{run_date-1}'` 就会「声明不渲染、实际被替换」。收集条件与 lint 同源：`is_ident(X) || is_date_expr(X)`。守卫只加断言、不改替换行为（该契约不变）。
 - **`lint:` 块的非法 level 必须 fail-closed**：`W_X: Error` / `W_X:` / 缺冒号行都不得静默丢弃——静默丢弃等于「看起来升级了 severity、实际仍是 warning」，危险语句直接假绿通过。level 只认 `error` / `warning`，判定前先剥行尾注释。
+
+## V. 日期表达式形态、plan 路径与 CLI flag 的保真（R260）
+
+- **单日期的 `&K` 可单独出现**：`vsql_syntax §3` 把文法写作 `run_(week|month)(_begin|_end)?(_std)?([+-]N)?(&K)?`，两组修饰都可省；求值器对 `DWeek` / `DMonth` 本就按 `spec.wd` 解算。判「是否定型」的条件因此是 `has_off || be != 0 || wd != -1`，裸 `run_week` / `run_month`（既不偏移也不 `&K`）仍旧非法（`InvalidExpr`，lenient 透传 / strict 报 `E_DATE_EXPR`）。`date/day` 系不支持 `_begin`/`_end` 与 `&K`（既有裁定不变）。
+- **plan 内一切路径都是 POSIX**：`template`、`segments[].key`、`saves[].path` 三处同口径（AGENTS §7.2）。只归一 `template` 会让 `--@save out\x.sql` 在 Windows 上写出带 `\` 的 plan，同一模板跨 OS 的 plan.json 便不再逐字节相等；CLI 自身写盘仍用扫描得到的原始路径（不加归一），归一只发生在上交换契约时。
+- **flag 必须被当前子命令真正读取**：`--date` / `--render-mode` 只对渲染类子命令有意义、`--expand-loops` 只对 `emit-sql`、`--db` 只对 `run`、`--json`/`--ignore-warn` 只对 `lint`/`preflight`；其余组合退出 2（与 R247 未知 flag 同口径）。渲染类子命令共用同一入口（`render_with_flags`），以保证 `dialect` / `emit-plan(-db)` / `deps` / `graph` / `lint` 与 `emit-sql` 对同一 flag 的口径不漂移——`dialect --date` 输出未渲染文本、`dialect --render-mode strict` 静默放行未绑定变量，都属「同一份文件、两个渲染口径」。
+- **换行在扫描边界归一为 LF**：CRLF 模板的行尾 `\r` 不得进入 `Raw` / SQL 段。它是 plan `statements[].text` 与 emit 输出的字节来源，留着会让 `plan_hash` 与金样比对照编辑器换行符漂移（AGENTS §7.3 以 LF 为准）。
+
+## W. 配置/门禁/渲染守卫的 fail-open 收口（R261）
+
+- **配置文件首行的 UTF-8 BOM 必须在解析前剥离**：`parse_config` 按行取 `trim()`，而 `trim()` 不认 U+FEFF，于是 `\u{FEFF}lint:` 的键名变成 `"\u{FEFF}lint"`，落到「未知顶层键忽略」分支——其下所有缩进条目（severity 覆盖 / `dialects` 注册 / `*_ref` 凭据引用）一起消失，且没有任何诊断。Windows 侧（PowerShell 5.1、记事本另存）默认就写 BOM，这条路径不是理论边界。剥离只做一次前缀（BOM 只可能出现在首行）。
+- **severity 覆盖只作用于 lint findings**：`lint:` 块的升降级是针对 lint 规则码的配置面；扫描器在 `scan` 阶段产出的结构性错误（`E_BLOCK_UNMATCHED`、`E_LOOP_SYNTAX`、`E_VAR_*` 等）不是 lint finding，**不得**被同一张级别表降级——否则「无法解析的文档」可以配置成 warning 并通过 `preflight` 门禁（`ok=true` / exit 0）。`preflight_with_severity` 因此先看 `scan_error`：非空即原样返回。
+- **渲染守卫只收真正会被替换的引用**：`substitute_vars` 只替换 `${X}`，并对单花括号里的日期表达式求值；裸 `$X` 是字面量（GRAMMAR_NOTES §4 2026-12-02 裁定，且 `$X` 会与 PG 位置参数 `$1` / 美元引用 `$tag$` 冲突）。`render_sites` 必须与渲染层同口径——把 `$X` 计入会让 `--@render none` 对合法 SQL 报 `E_RENDER_GUARD` 硬错（守卫说"会被替换"，渲染器根本没替换）。`$$` / `$${…}` / `{{…}}` 的转义语义不变。
+## X. 扫描边界的 BOM、`--dialect` 准入与单行诊断（R262）
+
+- **模板首单元的 UTF-8 BOM 必须在扫描边界剥掉**：`core/scan.mbt::scan` 与 R260 的 CR 归一同处剥**首个** U+FEFF。`trim()` 不认 U+FEFF，BOM 会原样留在第一段 `Raw` 里，进而污染全部下游：`emit-sql` 输出的 SQL 首三字节是 `EF BB BF`（部分数据库直接判语法错误）、`plan.json` 的 `statements[].text` 与 `plan.db` 内嵌 BOM、带 BOM 与不带 BOM 的同一模板产出的 plan 不再逐字节相等（AGENTS §7.3）。PowerShell 5.1 / 记事本默认写 BOM，这不是理论边界。**只剥前缀**：文件中间出现的 U+FEFF 是内容，原样保留。
+- **`--dialect` 的准入门必须与「谁真的读它」一致**：只有 `emit-sql` / `dialect`（改写）与 `dialect-diff` / `preflight`（校验）消费它。`flag_honored` 的 `_ => true` 兜底曾让 `emit-plan` / `emit-plan-db` / `deps` / `graph` / `lint` / `run` 静默接受该 flag——`emit-plan --dialect pg` 乃至 `--dialect bogus` 都 exit 0 且输出逐字节不变（R260 已收口的同一类假绿）。新增 flag 时先问「哪个子命令读到了它」，读不到就别落进兜底。
+- **一次失败只写一行 stderr**：诊断路径曾先 `eprintln` 详情、再调 `die_*` 打印简短版（`scan error at line N: …` 紧跟 `scan error: …`），用法错误还会把 `usage:` 打两遍——CI 里同一处故障看起来像两个错。统一由 `adapters/cli/cli.mbt::diag_at_line` 组**一行**，调用点只调一次 `die_*`；用法错误是「一句原因 + 一次 usage」（`msg + "\n" + usage`），不是两份 usage。
+
+## Y. 原始文本归一、`--@var` opener 行与 flag 的「接受即生效」（R263）
+
+- **一份归一函数服务所有原始文本消费方**：`core.normalize_source`（BOM 只剥首前缀 + `\r\n`→`\n`，幂等）是唯一真源，`scan` 复用它；CLI 在读取边界调用；`dialect-diff` 报告把模板**原样**嵌进 ```` ```vsql ```` 代码块，因此也必须归一——否则 BOM 以 U+FEFF 出现在代码块首行、CRLF 模板产出混行报告（与 emit 两段已归一的口径自相矛盾，R260/R262 的遗漏路径）。归一不改行号：CRLF 折叠只影响行尾，BOM 只影响首行首个字符。
+- **`--@var` block 的 opener 行属于块体**：`--@var { x <- 'a' ;` 后接 `--}` 必须绑定 `x`。块分支旧实现从 opener 的**下一行**才开始读，opener 行 `{` 之后的条目被整段静默丢弃——变量未绑定，lenient 把 `${x}` 原样透传且 exit 0，lint 还报 `W_MISSING_ANNOTATION`（看起来像没写注解）。三种形态（opener 带条目 + 后续 `--}` / 空 opener + 多行块体 / 行内终结 `--@var { … --}`）必须绑定同一结果。
+- **`@run` 家族的 RHS 只认单引号**：`NAME <- @run_pg 'SELECT …'` 是唯一声明形态。双引号形态不被 `quoted` 判定（只认 `'`）识别，引号字符会留在绑定值里，`run` / `emit-plan` 输出 `SELECT '"SELECT …"'`（非法 SQL，exit 0）。这不是「多支持一种引号」的机会：按 `E_VAR_ENTRY` fail-closed 并指引单引号，避免第二种引号语法与值语义分叉。
+- **`--help` / `--version` 必须任意位置生效**：只在「唯一参数」时处理，交给子命令时会被 command-agnostic flag 分支接受却从不读取——`emit-sql --help t.vsql` 渲染 SQL 并 exit 0。helper（`wants_help` / `wants_version`）取代 `args.length() == 1` 判定；配套单测锁正反例（含「裸 `help` 只在整段 argv 时才算 help」）。
+- **位置参数多给一个模板必须报错**：`locate_template` 的语义是「取第一个 `.vsql`」，多给的路径此前被静默跳过（`emit-sql a.vsql b.vsql` 产出 a 的输出、exit 0）。`extra_template_error` 在定位前统计未被 flag 消费的 `.vsql` 位置参数，>1 即 usage 错误——与「flag 接受即生效」同一条原则：**任何输入都不许在无诊断的情况下被忽略**。
+
+## Z. plan 契约字段齐备与 loop 头部参数（R264）
+
+- **plan.json 必须与 plan.db 同内容**（AGENTS §1:唯一交换契约 + 同内容 sqlite 视图）。`vars[]` 缺 `kind` / `dialect` / `run_form`（SYNTAX §7 已列、plan.db 的 `vars` 表一直有这三列），于是 `ids <- @run_pg 'select id from t'` 在 JSON 里与字面量 `ids <- 'select id from t'` 不可区分——消费方只能把整段 SQL 文本当值绑下去。**契约字段不许只落一半视图**：`loops[]` 同理缺 `parallel_work_id`（range 款 §7 已列、paren 款按 §4.2 语义补），串行钉定是纯调度属性，只有 plan 里存在才可能被执行器读到；丢掉它 = 静默从串行变并行。
+- **loop 头部参数的分隔符是空白，不是只有空格**：`--@loop … in 1..2<TAB>parallel_work_id="w2"` 与空格分隔等价（`is_annotation` 本来就认注解名后的 `<TAB>`）。旧实现只在 `" ["` 处切参数，裸写形态被整段吞进 `end`——plan 里 `end` = `2 parallel_work_id="w2"`、mode 从 `static` 静默降成 `dynamic`、id 丢失，且 rc=0 无诊断。
+- **`[parallel_work_id="…"]` 的方括号是「可省」标记，不是字面量**：SYNTAX §4.2 用 `[名]` / `[, '<sep>']` 表达可选组，故规范写法是 `--@loop lp1(i) parallel_work_id="w1" {`。旧解析把方括号当字面量，于是**规范形态报 E_LOOP_PARAM、非规范的方括号写法反而通过**——三方规范形态解析失败是最高优先级对齐项（§8）。两形态现在同走一个解析器，未知/畸形尾一律 fail-closed。
+- **`--@sink` / `--@transform` 的参数表按空白切分**：`--@sink pg:t<TAB>mode=bogus` 曾把 `mode=bogus` 粘在 target 上（target=`t<TAB>mode=bogus`、mode 未设）并 exit 0，`E_SINK_MODE` / `E_TRANSFORM_PARAM` 全部跳过；同一输入的**空格写法却会被拒**。同一份 spec 的两种空白写法必须给同一裁决，故切分统一由 `split_first_ws` / `split_ws_tokens` 承担。
+
+## AA. 视图对齐的另一半与「引用」定义的唯一口径（R265）
+
+R264 修的是「JSON 少了 db 有的列」；本轮三处都是同一个病的镜像——**同一个语义在两个消费方各留一份实现，其中一份按过时的定义走**。
+
+- **`checks` 表的列必须与 `plan.json` 的 `checks[]` 对齐**：表停在 `(rule, target, op, expected, line, mode)`，而 JSON 还带 `spec` / `opts`。结构化门禁（`--@depgate need=…`、`--@check assert expect=>0`、`resgate`、`tb`）把**整条规则都放在 spec/opts 里**，`target/op/expected` 只承载 v0 legacy 三元组（结构化模式恒空串），于是视图里 `--@depgate need=20261112` 变成 `('','','','',2,'dep')`——一条没有任何内容的门禁。两视图同内容（AGENTS §1）因此不是「JSON 补齐就完了」，**任何一侧缺列都是缺陷**；`opts` 以 JSON 文本落库（按解析序、空为 `{}`、引号/反斜杠转义），使 sqlite 侧也能原样还原选项对象。
+- **「渲染引用」只有一个定义，守卫与渲染器必须逐字同口径**：`render_sites` 此前把裸标识符 `{X}` 也算作引用（`is_ident(t) || is_date_expr(t)`），但渲染层 `substitute_vars → write_brace_escaped` 对单花括号**只求值日期表达式**，裸 `{col}` 逐字原样输出。结果是 `--@render none` 对合法 SQL `SELECT '{col}' FROM t` 报 `E_RENDER_GUARD` 硬错（守卫说"会被替换"，渲染器根本没替换）——与 R261 修掉的 `$X` / `$1` / `$tag$` 完全同族，只是漏了「裁定的另一半」。**判定依据只能是「渲染器实际做了什么」**，不是文法列表里出现过什么形态：2026-12-02 裁定（§C）已明确替换形态仅 `${X}`。日期算术 `{run_date±N}` 例外（渲染层真求值，故必须计入，见 BUG-55）。
+- **lint 的变量提醒只认「变量名」，不认字符串字面量的分片**：PG 美元引用 `$tag$ … $tag$` 是字符串，开标记里的 `tag` 不是变量。旧 `each_subst_ref` 把 tag 当裸 `$X` 提取，闭标记又被当成第二个引用，于是 `SELECT $tag$ hi $tag$;` 一次性报两条一模一样的 `W_VAR_UNBOUND variable \`tag\``——一个字符串字面量被判成两个未绑定变量。修法是**区间消费**：识别到 `$ident$` 开标记后，找到配对的闭标记就整段吞掉（不产生任何 ref），找不到则只越过开标记（仍不报——它不是变量名，语法错由 SQL 层发现）。裸 `$X` / `{X}` 的提醒保留：渲染器不替换它们，提示「你多半想写 `${X}`」仍有价值，且是 warning 不拦构建。

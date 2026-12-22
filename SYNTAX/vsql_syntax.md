@@ -305,9 +305,11 @@ severity 可经配置块 `lint:` 调整。
 - 顶层:`version` / `template` / `vars[]` / `loops[]` / `checks[]` / `statements[]` / `saves[]` / `segments[]`。
 - `vars[]`:`{name, value, line}` + `kind` / `dialect` / `run_form`(kind ∈ `str/file/expr/run/run_file`,run 家族落 `dialect`+`run_form`,旧键 `pg`/`run_file` 读取兼容)。
 - `loops[]` 分形态:
-  - paren 款:`{name, var, sep, line, end_line, mode}`;
+  - paren 款:`{name, var, sep, line, end_line, parallel_work_id, mode}`;
   - range 款(mbt 私有扩展):`{name, start, end, line, end_line, parallel_work_id, mode}`。
+  - `parallel_work_id` 两形态都必带(空串 = 并行);它是纯调度属性,不进 DAG,但执行器只能从 plan 读到它(R264 补齐)。
 - `segments[]`:`{key, transforms, sinks, dialect}`,key = `<file>#<idx>`;块节点带 `kind="block"`;`after` 随段。
+- `checks[]`:`{rule, target, op, expected, spec, line, mode, opts}`。`spec` 是门禁原文、`opts` 是选项对象(`need`/`wait`/`expect`/`min`/`max`/`result`/`skip`/`rule`/`tb`/…按解析序);`target/op/expected` 只承载 v0 legacy 三元组,结构化模式(`dep`/`assert`/`tb`/`result`)恒为空串——**消费方必须读 `spec`/`opts`**,只读三元组会拿到一条空门禁(R265: `plan.db` 的 `checks` 表同列同口径)。
 - `statements[]`:`{line, deps[], partitions[], full_table_scan, text}`(mbt 契约)。
 - 血缘:`lineage`(表级 reads/writes)预留/由 mbt `lineage_json` 产出。
 

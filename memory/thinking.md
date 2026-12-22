@@ -70,3 +70,52 @@ R258 巡检（T0r13 第十三轮）：
 - 手法：先用 js CLI 端到端复现（temp/p13 探针），改后同探针复核；每条锁都做仓内 temp/mut 变异对照（删 mode/base → 2 红；lint 退回 is_ident → 1 红；转义早退 → 1 红；dot 退回单遍 id → 1 红），还原后全绿。
 - 坑：PowerShell 5.1 的 Get-Content/Set-Content 默认 GBK，读写 UTF-8 源文件会毁中文注释（本轮 render.mbt 中招一次，靠 Copy-Item 备份立刻还原）。之后变异一律 [System.IO.File]::ReadAllText/WriteAllText + UTF8Encoding($false)。
 - 验收：check 零告警、fmt --check 绿、build js 绿、test --target all = 462/462/462/472 绿、--release 同读数绿。
+
+## 2026-12-21T12:42:42Z
+
+T0r15 / R260（2026-12-21 第十五轮）：任务池无「待领取」巡检单（T0r14 已完成、T0r7 已归档），按前几轮口径发布本轮根任务 T0r15（level=6）并 claim(assignee=deveco)。基线门禁：moon check --deny-warn 零告警、moon build --target js 成功、moon test --target all = 466/466/466/476 全绿。四条真实缺陷：① run_week&K / run_month&K（无偏移）被 parse_date_expr 判非法——语法附录两组修饰都可省、求值器本就按 spec.wd 解算，属「文法与实现各说各话」；② plan 的 saves[].path 漏 POSIX 归一（R253 只归 template），跨 OS plan 逐字节漂移；③ CLI 两类 flag 假绿——dialect/emit-plan/deps/graph 丢 --date/--render-mode（同文件两个渲染口径），以及 emit-plan --expand-loops / emit-sql --db 这类「接受但从不读取」的组合；④ scan 未归一 CRLF，\r 混进 statements[].text。教训两条：(a) 「已修一处归一化」不等于「同类路径都归一化」——R253 的 posix_path 有五处路径消费点，只改 template 就是留半拉；(b) 校验 flag 白名单（存在性）与校验「flag 是否被当前子命令读取」（有效性）是两道门，只做前者仍会假绿。
+
+## 2026-12-21T14:51:39Z
+
+R261 巡检（第十六轮）思考流水：
+1) 探针阶段两次自摆乌龙：用 PowerShell 5.1 `Set-Content -Encoding UTF8` 写夹具 → 带 BOM，先误判「lint severity 完全失效」。教训：本机夹具一律 [System.IO.File]::WriteAllText + UTF8Encoding(false)。但也因此撞出真 bug —— BOM 版 project.yaml 会让整份配置静默丢弃（trim 不剥 U+FEFF），这恰是 Windows 用户的默认保存形态，属 fail-open，值得收录。
+2) 反过来利用同一个 BOM：既然编辑器会写 BOM，解析器就必须防御，而不是要求用户改编辑器。
+3) severity 覆盖的边界：lint 的 level 表被顺手套在 scan error 上，于是语法错误的文档能配置成 warning 通过 preflight。门禁类工具的原则是「结构性失败不可配置」。
+4) 渲染守卫与渲染器必须同口径：守卫说「$X 会被替换」，渲染器只写 `$`。这种「断言侧比实现侧更严」的偏差不报假绿、但会误杀（PG `$1` / `$tag$`）。修的方向是让守卫对齐已裁定的文法（$X 是字面量），而不是去实现 $X（那会与 $1、$$ 转义冲突）。
+5) 三条修复都做了仓内 temp/r16/mut 备份 + 变异对照（分别红 2/1/2），恢复后绿；三次变异都用 edit 精确改单点，避免 PowerShell 字符串转义踩坑。
+
+## 2026-12-21T17:26:45Z
+
+R262（T0r17 第十七轮巡检，2026-12-22）：三条真缺陷全部落在「前置物/门禁/诊断面」，共性仍是「静默吞掉或重复动作」。
+1) 模板 BOM：R261 只修了 project.yaml，模板面同样的 U+FEFF 却一路漏到产物——emit-sql 首三字节 EF BB BF、plan.json text 内嵌 BOM。教训：同一个「归一化」要在**所有输入边界**各做一次，改完一处先问「还有哪些入口读同一类文件」。
+2) --dialect 假绿：R260 建 flag_honored 时把 --dialect 落进 `_ => true` 兜底，于是 6 个子命令接受却从不读它（连 --dialect bogus 都 exit 0）。教训：白名单的兜底分支必须是「未知即拒」，否则新增 flag 自动成为假绿；「通用参数」这类文档口径也要跟着代码走。
+3) 诊断双行：每个失败点 eprintln 详情 + die_* 再打印一次，usage 也打两遍。这是 BUG-2 修完 exit 码之后遗留的输出面；锁用 diag_at_line 的单行组装 + 各点只调一次 die_*。
+工具链教训：PowerShell 里内联写含反引号的 SQL 会被当转义字符吃掉（`` `t2` `` 变 tab），探针一律写 temp 下的 .js 脚本生成夹具，别内联硬塞（AGENTS §7.4 的又一例）。变异对照仍在仓内 temp/r17/mut 备份后改、跑完即删。
+
+## 2026-12-21T20:03:27Z
+
+T0r18 第十八轮巡检（R263）：本轮 5 条缺陷全部落在「输入被静默忽略 / 原始文本未归一」两类。
+① `--@var { x <- 'a' ;` + 下一行 `--}`：块解析从 opener 的下一行开始，opener 行条目整段丢弃 → 变量未绑定、lenient 透传 exit 0、lint 还报 W_MISSING_ANNOTATION。教训：块扫描的「起始行」语义必须显式与「下一行」区分。
+② `--help`/`--version` 只在唯一参数时处理；交给子命令时被 command-agnostic flag 分支接受却从不读取（`emit-sql --help t.vsql` 渲染 SQL exit 0）。教训：`_ => true` 兜底里放进去的每个 flag 都要问一句「谁读它」——上一轮 R262 已把 `--dialect` 挑出来，`--help`/`--version` 漏网。
+③ `emit-sql a.vsql b.vsql` 只渲染 a、exit 0（locate_template 取第一个，其余静默跳过）。教训：位置参数同样要 fail-closed，「多给一个」不该比「少给」更安全。
+④ `dialect-diff` 把模板原文嵌进报告，绕过 scan 边界的 BOM/CRLF 归一：`\u{FEFF}` 出现在 ```vsql 之后、CRLF 模板产出混行报告。教训：归一化做在 scan 里就只保护「经 Document 的路径」；凡直接吃原始文本的消费方都要走同一个公开归一函数（现已提为 `core.normalize_source`）。
+⑤ `@run_pg "SELECT …"` 双引号 RHS 不被 `quoted`（只认 `'`）识别，引号字符留在绑定值里 → `SELECT '"SELECT …"'` 非法 SQL、exit 0。教训：引号判定只认一种时，另一种形态必须显式拒绝，不能「当普通 expr 原样透传」。
+方法与证据：每处先在仓内 temp/r18 复现 → 修复 → 新锁 → temp/r18/mut 备份源文件做变异对照（5 处变异全红，恢复后绿）→ JS 产物端到端复核（BOM 报告无 EF/CR、help/version 生效、双模板 exit 2、opener 行条目渲染出 'a'、@run 双引号 exit 1 单行诊断）。
+另记一条探针经验：PowerShell 5.1 往 node 传管道会自带 BOM，`node ... | node -e JSON.parse` 会误判「CLI 输出带 BOM」——用 `cmd /c ... > file` 或 `-o` 落盘后按字节核验才是真凭据（本轮差点记成假 bug）。
+
+
+## 2026-12-21T22:34:24Z
+
+T0r19（R264）：本轮换了个抓手——不再逐个函数猜，而是拿 SYNTAX/vsql_syntax.md 的 §7 plan 契约当尺子去量 plan.json 实际输出，一比就露出「vars 少三列、loops 少 parallel_work_id」，而 plan.db 一直是对的。教训一：同一个 IR 有两个视图时，"同内容"这句话必须能被 diff 证明，否则漂移一定发生在没人看的那一侧（JSON 是契约，反而缺字段）。教训二：文档里 `[名]` / `[, '<sep>']` / `[parallel_work_id="…"]` 是 EBNF 的可省标记，实现却把后面那个方括号当字面量 —— 于是「规范形态报错、非规范形态通过」，这是最坏的组合（对手方按文档写就解析失败）。教训三：注解名后允许 <TAB>（is_annotation 已认），但 spec 参数表只切空格 —— 同一条输入两种空白写法得到两个裁决，等于校验可被一个 TAB 绕过；凡是「按空白切」的地方都应该只有一个切分器。金样这次是按新增字段重生成后逐条看 diff（纯增量），没有为了让测试变绿改期望值。
+
+## 2026-12-22T00:57:36Z
+
+R265（第二十轮巡检）：这轮抓到的是「同一个语义两份实现，其中一份按过时定义走」的三个镜像。
+
+1) plan.db 的 checks 表停在六列，plan.json 的 checks[] 是八键。R264 修的是「JSON 少了 db 有的列」，这轮是反过来的「db 少了 JSON 有的列」——同一个病。教训：凡是声称「两视图同内容」的地方，判据必须是**逐字段对账**，而不是「谁补齐了谁」。结构化门禁（dep/assert/tb/result）的 target/op/expected 恒空，全内容只在 spec/opts 里，所以少这两列不是「少一点元数据」，是**整条门禁消失**——这类缺陷在视图层看着像空数据，不是报错，最容易被当成"模板没写门禁"。
+
+2) 渲染守卫与渲染器必须逐字同口径。「渲染引用」的定义只有一个：渲染器实际替换了什么。R261 已经吃过一次（裸 $X），这轮发现只修了一半——裸 {X} 还在按 is_ident 计入。教训：修一类假阳性时，先把**同一判定函数的所有分支**列出来逐一核对「另一侧真的做了吗」，别只修用户报的那一种。根因是文法文档里 `$X`/`{X}` 还留着"占位符"字样，而 2026-12-02 裁定已把它们降为字面量——文档不统一，代码就会反复长回旧分支（所以这轮顺手把 AGENTS §4 那一行改成"实际替换形态只有 ${X}"）。
+
+3) lint 的变量提醒要认「名字」边界，不认字符串字面量的分片。$tag$ … $tag$ 一次报两条同名 warning，看着像"两个变量都没绑"，实际是一个字符串。区间消费（识别定界符→找到配对→整段吞）是这类问题的通用修法，比"跳过 N 个字符"稳。
+
+流程侧：三处变异对照都在仓内 temp/_r20/mut 做（备份→改→看红→还原→哈希比对→删目录），全程零仓外读写；门禁读数 moon fmt/check 绿、test --target all = 496/496/496/506（基线 492/502，+4 条新锁）。
