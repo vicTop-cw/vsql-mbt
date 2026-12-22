@@ -398,3 +398,23 @@
 
 ### FIXED(2026-12-22T00:57:12Z / BUG-76, BUG-77, BUG-78)
 - evidence: R265 真源与回归锁：① BUG-76 plan.db checks 补 spec/opts —— 改 emit/plan_db.mbt::plan_to_sql（列序对齐 JSON：rule,target,op,expected,spec,line,mode,opts；opts 走新增私有 opts_json/json_escape，解析序、空 {}、引号反斜杠转义）；锁 emit/plan_db_test.mbt「R265: plan db checks carry spec and opts」(dep/assert/legacy 三形态 + 与 plan.json 同 spec/opts) + 「R265: plan db opts JSON escapes quotes and backslashes」；变异把 spec/opts 写空 → 红 2 条。② BUG-77 render_sites 去掉 is_ident —— 改 core/render_guard.mbt（只留 is_date_expr，注释重写口径）；锁 core/core_test.mbt「render guard: render_sites 边界语料」(§{a}/{col}/SELECT '{col}' 翻为不计入，${a} 与日期算术仍计入) + 「render guard: 裸 {X} 不是渲染引用, --@render none 不再误杀 (R265)」(端到端 render 通过 + vars=col 仍报 extra)；变异恢复 is_ident(t) || → 红 2 条。③ BUG-78 美元引用区间消费 —— 改 analyze/lint.mbt::each_subst_ref（$ident$ 开标记→配对闭标记整段吞掉，无配对只越过开标记）；锁 analyze/lint_test.mbt「lint: pg 美元引用 $tag$…$tag$ 不报 W_VAR_UNBOUND (R265)」(字面量 0 条 + 裸 $nope 仍 1 条对照)；变异把开标记判定置不可达 → 红 1 条。三处变异对照均在仓内 temp/_r20/mut 备份源文件后改、跑完还原并比对哈希一致、temp 目录已删。
+## BUG-79 [2026-12-22T08:22:49Z] [high] FIXED
+- summary: deps 关键字扫描不识别 PG 美元引用，字符串字面量内容被当 SQL 造幽灵读边
+- detail: analyze/deps.mbt::find_all_words_in 只跳过单引号/双引号标识符/注释，未识别 PG 美元引用（`$tag$ … $tag$` / `$$ … $$`）。实测 `SELECT $tag$ from fake_tbl $tag$ AS c;` → deps 输出 `S1: read fake_tbl`（rc=0，幽灵读边），`$$ join fake_tbl $$` 同理；`partition` 词出现在美元引用体内也会被 extract_partition_specs 提取。与 R252/R255/R256「关键字只在代码里匹配」同族遗漏。修复新增 dollar_quote_end（PG 标签规则：首字符字母/下划线，`$1` 不开口）+ 跳过区间并按区间内换行数推进 line。
+- reported_by: deveco
+## BUG-80 [2026-12-22T08:22:59Z] [high] FIXED
+- summary: closing_paren_at 只认单引号：CTE 体里引号/注释内的 `)` 截断语句头，INSERT 写边静默消失
+- detail: analyze/deps.mbt::closing_paren_at 只跳过单引号字面量；双引号标识符、反引号标识符、块注释、行注释、美元引用里的 `)` 会被当成闭合括号。实测 `WITH c AS (SELECT ")") INSERT INTO t SELECT * FROM c;` → deps 输出为空（rc=0，t 的 write 边彻底丢失）；`/* ) */`、`$tag$) $tag$`、`` `a)b` `` 三种形态同样为空。根因链：cte_scan 用该函数定 CTE 体 end → lead_kw_pos 跳错位置 → 看不到 INSERT 头 → 漏写边。修复按五种区间统一跳过（单/双/反引号含 `''`/`""`/``` `` ``` 转义、块注释、行注释、美元引用）。
+- reported_by: deveco
+## BUG-81 [2026-12-22T08:23:05Z] [medium] FIXED
+- summary: 分区值不反转义双单引号：PARTITION (label='a''b') 报成 a''b
+- detail: analyze/deps.mbt::strip_quotes 只剥最外层一对单引号，不把 SQL 的 `''` 转义折叠成一个引号。实测 `INSERT OVERWRITE TABLE dwd.t PARTITION (label='a''b') SELECT 1 FROM s;` → plan.json partitions[0].value = `a''b`（真实字面量是 `a'b`），按分区值比对日期/标签的消费方永远匹配不上。修复：剥引号后按 `''`→`'` 反转义。
+- reported_by: deveco
+## BUG-82 [2026-12-22T08:23:11Z] [medium] FIXED
+- summary: has_partition_predicate 不跳过美元引用：字面量里的 dt='x' 让全表扫描误报为已分区
+- detail: analyze/deps.mbt::has_partition_predicate 跳过单引号/注释，但不识别 PG 美元引用。实测 `SELECT * FROM t WHERE note = $tag$ dt = 'x' $tag$;` → full_table_scan=false（rc=0），而该查询实际是全表扫描——与 R256「字符串/注释里不伪造分区谓词」同族遗漏，会让分区裁剪审计假绿。修复：循环内先跳过 dollar_quote_end 区间。
+- reported_by: deveco
+
+
+### FIXED(2026-12-22T08:29:24Z / BUG-79, BUG-80, BUG-81, BUG-82)
+- evidence: 真源 analyze/deps.mbt（新增私有 dollar_quote_end/count_newlines；find_all_words_in、closing_paren_at、has_partition_predicate、strip_quotes 四处收口）。回归锁 analyze/deps_test.mbt R266 四条（美元引用零边+$1对照 / CTE 四形态保留 write 边 / 分区值 a'b / 美元谓词下 full_table_scan=true）；变异对照（仓内 temp/r21/mut/deps.mbt.bak，跑完已删）逐条打红：关键字扫描跳过置 false→红 1、closing_paren_at 退回单引号→红 1、strip_quotes 退回朴素切片→红 1、where 跳过置 false→红 1。实跑 moon fmt --check / moon check --deny-warn / moon build --target js / moon test --target all（500/500/500/510）与 --release 全绿。

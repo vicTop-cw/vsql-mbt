@@ -6,6 +6,12 @@
 
 `v0.1.3` 之后到本轮发布前的全部仓库变更（R242–R259 巡检修复 + W6/W7/W8 功能面）。
 
+### 巡检修复（2026-12-22，R266）
+- **PG 美元引用（`$$ … $$` / `$tag$ … $tag$`）在依赖反演里是数据，不是 SQL**：`analyze/deps.mbt::find_all_words_in` 只跳单引号/双引号标识符/注释，字符串体被当代码扫——`SELECT $tag$ from fake_tbl $tag$ AS c;` 产出幽灵读边 `fake_tbl`（rc=0），字面量里的 `partition` 还会被当分区子句。新增 `dollar_quote_end`（PG 标签规则：首字符字母/下划线，故 `$1` 不开口；未闭合不当字符串），跳过区间并按区间内换行数推进行号。锁 `analyze/deps_test.mbt`（R266：`$tag$` / `$$` 各零边 + `$1`/`$2` 对照仍读 `real_tbl`）；变异把该分支置 false → 红 1 条。
+- **`closing_paren_at` 跳过双/反引号标识符、块注释、行注释、美元引用**：此前只认单引号，CTE 体里这些区间中的 `)` 会被当闭合括号，`cte_scan` 的 body end 错位后 `lead_kw_pos` 看不到真正的语句头——`WITH c AS (SELECT ")") INSERT INTO t SELECT * FROM c;` 的 deps 输出为空（`t` 的 write 边彻底丢失，rc=0）。四种形态（`")"`、`/* ) */`、`$tag$) $tag$`、`` `a)b` ``）现均保留 `write t`。锁 `analyze/deps_test.mbt`（R266：四形态逐一断言 write 边 + CTE 别名不算读）；变异退回旧单引号实现 → 红 1 条。
+- **分区值反转义 `''`**：`strip_quotes` 只剥外层引号，`PARTITION (label='a''b')` 报成 `a''b`（真实字面量 `a'b`），按分区值比对日期/标签的消费方永远不匹配。锁 `analyze/deps_test.mbt`（R266）；变异退回朴素切片 → 红 1 条。
+- **`has_partition_predicate` 跳过美元引用**：`WHERE note = $tag$ dt = 'x' $tag$` 里的 `dt = 'x'` 曾把真实全表扫描报成 `full_table_scan=false`（分区裁剪审计假绿，与 R256 同族）。锁 `analyze/deps_test.mbt`（R266）；变异关掉该跳过 → 红 1 条。
+
 ### 巡检修复（2026-12-22，R265）
 - **`emit-plan-db` 的 `checks` 表补齐 `spec` / `opts`**：表停在 `(rule, target, op, expected, line, mode)`，而 `plan.json` 的 `checks[]` 还有 `spec` + `opts`。结构化门禁（`--@depgate need=…` / `--@check assert expect=>0` / `resgate` / `tb`）把整条规则放在这两项里，`target/op/expected` 只承载 v0 legacy 三元组（结构化模式恒空），于是 `--@depgate need=20261112` 在 sqlite 视图里退化成 `('','','','',2,'dep')`——两视图不再同内容（AGENTS §1）。现列序与 JSON 对齐，`opts` 以 JSON 文本落库（解析序、空 `{}`、引号/反斜杠转义）。锁 `emit/plan_db_test.mbt`（R265：depgate/assert/legacy 三形态 + 转义边界）；变异把 spec/opts 写空 → 红 2 条。
 - **裸标识符 `{X}` 不再算渲染引用**：`core/render_guard.mbt::render_sites` 的单花括号分支只保留日期算术（`is_date_expr`），去掉 `is_ident`。渲染层 `substitute_vars → write_brace_escaped` 对 `{col}` 逐字原样输出，守卫却按文法列表把它计入，于是 `--@render none` 对合法 SQL `SELECT '{col}' FROM t` 报 `E_RENDER_GUARD` 硬错（与 R261 修掉的 `$X`/`$1`/`$tag$` 同族，是 2026-12-02 裁定的另一半）。`{run_date±N}` 仍计入（BUG-55）。锁 `core/core_test.mbt`（R265：边界语料 `{a}`/`{col}`/`SELECT '{col}'` 翻为不计入 + 端到端 `--@render none` 通过 + `vars=col` 仍报 extra）；变异恢复 `is_ident(t) ||` → 红 2 条。

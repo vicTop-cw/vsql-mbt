@@ -236,3 +236,66 @@ test "DML keywords only count at statement head (R256)" {
   assert_eq(r3.statements[0].writes.length(), 1)
   assert_eq(r3.statements[0].writes[0].table, "dwd.b")
 }
+
+///|
+/// R266: PostgreSQL dollar-quoted strings are data. The keyword scanner used
+/// to read their body as SQL, so `SELECT $tag$ from fake_tbl $tag$` reported a
+/// phantom read edge (and every `partition` word inside one was extracted).
+test "dollar-quoted literals do not create read edges (R266)" {
+  let r = @analyze.extract_deps("SELECT $tag$ from fake_tbl $tag$ AS c;")
+  let s = r.statements[0]
+  assert_eq(s.reads.length(), 0)
+  assert_eq(s.writes.length(), 0)
+  assert_eq(r.nodes.length(), 0)
+
+  let r2 = @analyze.extract_deps("SELECT $$ join fake_tbl $$ AS c;")
+  assert_eq(r2.statements[0].reads.length(), 0)
+
+  // A bare positional parameter / a lone `$` is not a delimiter.
+  let r3 = @analyze.extract_deps("SELECT $1 FROM real_tbl WHERE x = $2;")
+  assert_eq(r3.statements[0].reads.length(), 1)
+  assert_eq(r3.statements[0].reads[0].table, "real_tbl")
+}
+
+///|
+/// R266: a `)` inside a double-quoted identifier / block comment /
+/// dollar-quoted string must not close a CTE body early. That used to hide
+/// the statement head, so the INSERT write edge disappeared entirely.
+test "CTE body parens inside quotes and comments keep the write edge (R266)" {
+  let cases : Array[String] = [
+    "WITH c AS (SELECT \")\") INSERT INTO t SELECT * FROM c;", "WITH c AS (SELECT 1 /* ) */) INSERT INTO t SELECT * FROM c;",
+    "WITH c AS (SELECT $tag$) $tag$) INSERT INTO t SELECT * FROM c;", "WITH c AS (SELECT `a)b`) INSERT INTO t SELECT * FROM c;",
+  ]
+  for sql in cases {
+    let r = @analyze.extract_deps(sql)
+    let s = r.statements[0]
+    assert_eq(s.writes.length(), 1)
+    assert_eq(s.writes[0].table, "t")
+    // The CTE alias is never a table read.
+    assert_eq(s.reads.length(), 0)
+  }
+}
+
+///|
+/// R266: `''` in a partition value is one quote, not two. The stripped value
+/// used to keep the escape (`a''b`), which never matched a real label.
+test "partition value unescapes doubled single quotes (R266)" {
+  let r = @analyze.extract_deps(
+    "INSERT OVERWRITE TABLE dwd.t PARTITION (label='a''b') SELECT 1 FROM s;",
+  )
+  let s = r.statements[0]
+  assert_eq(s.partitions.length(), 1)
+  assert_eq(s.partitions[0].value, "a'b")
+}
+
+///|
+/// R266: a partition-looking predicate inside a dollar-quoted literal is data.
+/// It used to suppress the real `full_table_scan` flag.
+test "dollar-quoted predicate does not hide a full table scan (R266)" {
+  let r = @analyze.extract_deps(
+    "SELECT * FROM t WHERE note = $tag$ dt = 'x' $tag$;",
+  )
+  let s = r.statements[0]
+  assert_eq(s.reads.length(), 1)
+  assert_eq(s.full_table_scan, true)
+}

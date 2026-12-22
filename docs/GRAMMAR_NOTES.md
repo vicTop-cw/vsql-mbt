@@ -263,3 +263,11 @@ R264 修的是「JSON 少了 db 有的列」；本轮三处都是同一个病的
 - **`checks` 表的列必须与 `plan.json` 的 `checks[]` 对齐**：表停在 `(rule, target, op, expected, line, mode)`，而 JSON 还带 `spec` / `opts`。结构化门禁（`--@depgate need=…`、`--@check assert expect=>0`、`resgate`、`tb`）把**整条规则都放在 spec/opts 里**，`target/op/expected` 只承载 v0 legacy 三元组（结构化模式恒空串），于是视图里 `--@depgate need=20261112` 变成 `('','','','',2,'dep')`——一条没有任何内容的门禁。两视图同内容（AGENTS §1）因此不是「JSON 补齐就完了」，**任何一侧缺列都是缺陷**；`opts` 以 JSON 文本落库（按解析序、空为 `{}`、引号/反斜杠转义），使 sqlite 侧也能原样还原选项对象。
 - **「渲染引用」只有一个定义，守卫与渲染器必须逐字同口径**：`render_sites` 此前把裸标识符 `{X}` 也算作引用（`is_ident(t) || is_date_expr(t)`），但渲染层 `substitute_vars → write_brace_escaped` 对单花括号**只求值日期表达式**，裸 `{col}` 逐字原样输出。结果是 `--@render none` 对合法 SQL `SELECT '{col}' FROM t` 报 `E_RENDER_GUARD` 硬错（守卫说"会被替换"，渲染器根本没替换）——与 R261 修掉的 `$X` / `$1` / `$tag$` 完全同族，只是漏了「裁定的另一半」。**判定依据只能是「渲染器实际做了什么」**，不是文法列表里出现过什么形态：2026-12-02 裁定（§C）已明确替换形态仅 `${X}`。日期算术 `{run_date±N}` 例外（渲染层真求值，故必须计入，见 BUG-55）。
 - **lint 的变量提醒只认「变量名」，不认字符串字面量的分片**：PG 美元引用 `$tag$ … $tag$` 是字符串，开标记里的 `tag` 不是变量。旧 `each_subst_ref` 把 tag 当裸 `$X` 提取，闭标记又被当成第二个引用，于是 `SELECT $tag$ hi $tag$;` 一次性报两条一模一样的 `W_VAR_UNBOUND variable \`tag\``——一个字符串字面量被判成两个未绑定变量。修法是**区间消费**：识别到 `$ident$` 开标记后，找到配对的闭标记就整段吞掉（不产生任何 ref），找不到则只越过开标记（仍不报——它不是变量名，语法错由 SQL 层发现）。裸 `$X` / `{X}` 的提醒保留：渲染器不替换它们，提示「你多半想写 `${X}`」仍有价值，且是 warning 不拦构建。
+
+## AB. 依赖反演里的「数据区间」必须覆盖美元引用（R266）
+
+R252/R255/R256 已把单引号、双引号标识符、`--` 行注释、`/* */` 块注释逐类排除；本轮补的是**同一份「只在代码里匹配」清单里漏掉的 PG 美元引用**，以及两个只为单引号写死的边界扫描器。
+
+- **PG 美元引用（`$$ … $$` / `$tag$ … $tag$`）是数据**：`analyze/deps.mbt::find_all_words_in` 与 `has_partition_predicate` 必须先跳过 `dollar_quote_end` 区间。否则 `SELECT $tag$ from fake_tbl $tag$ AS c;` 产出幽灵读边 `fake_tbl`，字面量里的 `partition` 被当分区子句，`WHERE note = $tag$ dt = 'x' $tag$` 还会把真实全表扫描报成 `full_table_scan=false`。开口规则按 PG 标识符：`$$` 或 `$` + 字母/下划线开头的标识符链 + `$`；因此**位置参数 `$1` / `$2` 不开口**，未闭合的开口符不是字符串（按普通字符处理）。跳过区间时按区间内 `\n` 数推进行号，`deps`/`lint` 的行号不得因此漂移。
+- **括号配对要跳过所有字符串/标识符/注释区间**：`closing_paren_at` 此前只认 `''`，CTE 体里双引号标识符（`")"`）、反引号标识符（`` `a)b` ``）、块注释（`/* ) */`）、美元引用（`$tag$) $tag$`）中的 `)` 会被当闭合括号。`cte_scan` 的 body end 错位后 `lead_kw_pos` 看不到真正的语句头——`WITH c AS (SELECT ")") INSERT INTO t SELECT * FROM c;` 的 write 边整体消失（rc=0，无诊断）。转义口径与关键字扫描一致：`''` / `""` / ``` `` ``` 各按「跳过一对」处理。
+- **分区值要反转义 `''`**：`strip_quotes` 只剥外层引号时，`PARTITION (label='a''b')` 报出 `a''b`；SQL 字面量语义是一个引号（`a'b`），按分区值比对日期/标签的消费方永远不匹配。

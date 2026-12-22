@@ -439,15 +439,33 @@ fn line_at(tl : String, pos : Int32) -> Int32 {
 }
 
 ///|
-/// Index of the `)` closing the `(` at `open_idx` (paren-balanced, single
-/// quotes skipped). `None` when unterminated.
+/// Index of the `)` closing the `(` at `open_idx` (paren-balanced, quoted
+/// runs and comments skipped). `None` when unterminated.
+///
+/// R266: single-quoted literals were the only skipped region, so a `)` inside
+/// a double-quoted identifier / backtick identifier / block comment /
+/// dollar-quoted string closed the clause early. On a statement head that
+/// broke `cte_scan`'s body end, and `lead_kw_pos` then missed the real head —
+/// `WITH c AS (SELECT ")") INSERT INTO t …` silently lost its `t` write edge.
 fn closing_paren_at(s : StringView, open_idx : Int32) -> Int32? {
   let n = s.length()
   let mut depth : Int32 = 0
   let mut in_quote = false
+  let mut in_dquote = false
+  let mut in_bquote = false
+  let mut in_block = false
   let mut i : Int32 = open_idx
   while i < n {
     let c = s[i]
+    if in_block {
+      if c == 0x2A && i + 1 < n && s[i + 1] == 0x2F {
+        in_block = false
+        i = i + 2
+        continue
+      }
+      i = i + 1
+      continue
+    }
     if in_quote {
       if c == 0x27 {
         if i + 1 < n && s[i + 1] == 0x27 {
@@ -456,8 +474,54 @@ fn closing_paren_at(s : StringView, open_idx : Int32) -> Int32? {
         }
         in_quote = false
       }
-    } else if c == 0x27 {
+      i = i + 1
+      continue
+    }
+    if in_dquote {
+      if c == 0x22 {
+        if i + 1 < n && s[i + 1] == 0x22 {
+          i = i + 2
+          continue
+        }
+        in_dquote = false
+      }
+      i = i + 1
+      continue
+    }
+    if in_bquote {
+      if c == 0x60 {
+        if i + 1 < n && s[i + 1] == 0x60 {
+          i = i + 2
+          continue
+        }
+        in_bquote = false
+      }
+      i = i + 1
+      continue
+    }
+    if c == 0x27 {
       in_quote = true
+    } else if c == 0x22 {
+      in_dquote = true
+    } else if c == 0x60 {
+      in_bquote = true
+    } else if c == 0x2F && i + 1 < n && s[i + 1] == 0x2A {
+      in_block = true
+      i = i + 2
+      continue
+    } else if c == 0x2D && i + 1 < n && s[i + 1] == 0x2D {
+      while i < n && s[i] != 0x0A {
+        i = i + 1
+      }
+      continue
+    } else if c == 0x24 {
+      match dollar_quote_end(s, i) {
+        Some(end) => {
+          i = end
+          continue
+        }
+        None => ()
+      }
     } else if c == 0x28 {
       depth = depth + 1
     } else if c == 0x29 {
@@ -771,6 +835,18 @@ fn has_partition_predicate(where_text : StringView) -> Bool {
       }
       continue
     }
+    // R266: a dollar-quoted literal is data — `$tag$ dt = 'x' $tag$` must not
+    // fake a partition predicate (it made a real full scan report as
+    // `full_table_scan=false`).
+    if c == 0x24 {
+      match dollar_quote_end(where_text, i) {
+        Some(end) => {
+          i = end
+          continue
+        }
+        None => ()
+      }
+    }
     if is_ident_char(c) {
       let s = i
       let mut j : Int32 = i
@@ -950,11 +1026,31 @@ fn split_partition_pairs(s : StringView) -> Array[String] {
 }
 
 ///|
-/// Strips one matching pair of single quotes.
+/// Strips one matching pair of single quotes and unescapes doubled quotes.
+///
+/// R266: `PARTITION (label='a''b')` reported the value as `a''b` — the SQL
+/// literal's `''` escape is one quote, so consumers comparing the planned
+/// partition value to a real date/label never matched.
 fn strip_quotes(s : String) -> String {
   let n = s.length()
   if n >= 2 && s[0] == 0x27 && s[n - 1] == 0x27 {
-    s[1:n - 1].to_owned()
+    let inner = s[1:n - 1].to_owned()
+    if !inner.contains("''") {
+      return inner
+    }
+    let sb = StringBuilder()
+    let m = inner.length()
+    let mut i : Int32 = 0
+    while i < m {
+      if inner[i] == 0x27 && i + 1 < m && inner[i + 1] == 0x27 {
+        sb.write_char('\'')
+        i = i + 2
+      } else {
+        sb.write_char(inner[i].to_char().unwrap())
+        i = i + 1
+      }
+    }
+    sb.to_string()
   } else {
     s
   }
@@ -1020,6 +1116,89 @@ fn find_word_in(tl : String, word : String) -> (Int32, Int32)? {
   } else {
     Some(all[0])
   }
+}
+
+///|
+/// Index just past a PostgreSQL dollar-quoted string starting at `i`, or
+/// `None` when `s[i]` does not open one (R266).
+///
+/// Forms: `$$ … $$` (empty tag) and `$tag$ … $tag$` where `tag` follows the
+/// PG identifier rule (first char letter/underscore, rest identifier chars) —
+/// so a positional parameter `$1` or a bare `$` never opens a quote. An
+/// unterminated opening delimiter is not a string: `None` lets the caller
+/// treat the `$` as an ordinary character.
+///
+/// Note: `find_all_words_in` scans already-lowercased text, so both the
+/// opening and closing delimiters come from that same text; a mismatched-case
+/// tag (`$Tag$ … $tag$`, invalid PG) would be treated as a pair there. This
+/// only affects skipping, never emitted names.
+fn dollar_quote_end(s : StringView, i : Int32) -> Int32? {
+  let n = s.length()
+  if i >= n || s[i] != 0x24 {
+    return None
+  }
+  let mut j = i + 1
+  if j < n && s[j] == 0x24 {
+    // `$$` … `$$`
+    let mut k = j + 1
+    while k + 1 < n {
+      if s[k] == 0x24 && s[k + 1] == 0x24 {
+        return Some(k + 2)
+      }
+      k = k + 1
+    }
+    return None
+  }
+  if j >= n {
+    return None
+  }
+  let c0 = s[j]
+  let start_ok = (c0 >= 0x41 && c0 <= 0x5A) ||
+    (c0 >= 0x61 && c0 <= 0x7A) ||
+    c0 == 0x5F
+  if !start_ok {
+    return None
+  }
+  while j < n && is_ident_char(s[j]) {
+    j = j + 1
+  }
+  if j >= n || s[j] != 0x24 {
+    return None
+  }
+  let dlen = j + 1 - i
+  let mut k = j + 1
+  while k + dlen <= n {
+    let mut m : Int32 = 0
+    let mut same = true
+    while m < dlen {
+      if s[k + m] != s[i + m] {
+        same = false
+        break
+      }
+      m = m + 1
+    }
+    if same {
+      return Some(k + dlen)
+    }
+    k = k + 1
+  }
+  None
+}
+
+///|
+/// Counts `\n` in `s[from:to]` (clamped to the view length).
+fn count_newlines(s : StringView, from : Int32, to : Int32) -> Int32 {
+  let n = s.length()
+  let limit = if to < n { to } else { n }
+  let mut count : Int32 = 0
+  let mut k = from
+  while k < limit {
+    if s[k] == 0x0A {
+      count = count + 1
+    }
+    k = k + 1
+  }
+  count
 }
 
 ///|
@@ -1104,6 +1283,21 @@ fn find_all_words_in(tl : String, word : String) -> Array[(Int32, Int32)] {
         i = i + 1
       }
       continue
+    }
+    // R266: PG dollar-quoted strings (`$$ … $$` / `$tag$ … $tag$`) are data,
+    // like single/double quotes and comments above. Without this the body was
+    // scanned as SQL: `SELECT $tag$ from fake_tbl $tag$` produced a phantom
+    // read edge and `WHERE note = $tag$ dt = 'x' $tag$` faked a partition
+    // predicate. Newlines inside the skipped region still advance `line`.
+    if c == 0x24 {
+      match dollar_quote_end(tl, i) {
+        Some(end) => {
+          line = line + count_newlines(tl, i, end)
+          i = end
+          continue
+        }
+        None => ()
+      }
     }
     if c == first && word_at(tl, i, word) {
       let prev_ok = i == 0 || !is_ident_char(tl[i - 1])
