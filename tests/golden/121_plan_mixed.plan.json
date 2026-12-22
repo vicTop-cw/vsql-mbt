@@ -5,12 +5,18 @@
     {
       "name": "dt",
       "value": "2026-11-28",
-      "line": 2
+      "line": 2,
+      "kind": "str",
+      "dialect": "",
+      "run_form": "sql"
     },
     {
       "name": "schema",
       "value": "dwh",
-      "line": 3
+      "line": 3,
+      "kind": "str",
+      "dialect": "",
+      "run_form": "sql"
     }
   ],
   "loops": [
@@ -20,6 +26,7 @@
       "end": "2",
       "line": 7,
       "end_line": 10,
+      "parallel_work_id": "",
       "mode": "static"
     }
   ],

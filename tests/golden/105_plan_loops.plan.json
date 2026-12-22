@@ -5,7 +5,10 @@
     {
       "name": "dt",
       "value": "2026-11-28",
-      "line": 2
+      "line": 2,
+      "kind": "str",
+      "dialect": "",
+      "run_form": "sql"
     }
   ],
   "loops": [
@@ -15,6 +18,7 @@
       "end": "3",
       "line": 4,
       "end_line": 6,
+      "parallel_work_id": "",
       "mode": "static"
     }
   ],

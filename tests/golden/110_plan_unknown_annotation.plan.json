@@ -5,7 +5,10 @@
     {
       "name": "dt",
       "value": "2026-11-28",
-      "line": 3
+      "line": 3,
+      "kind": "str",
+      "dialect": "",
+      "run_form": "sql"
     }
   ],
   "loops": [],

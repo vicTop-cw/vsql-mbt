@@ -276,3 +276,45 @@ test "w3 preflight severity: empty table is a no-op" {
   let noop = @analyze.preflight_with_severity(input, [])
   assert_eq(noop.ok(), plain.ok())
 }
+
+///|
+/// R261: severity overrides must not downgrade a **scan error**. The document
+/// below cannot be parsed (`--}` with no opener), so the scanner's structural
+/// error is the only finding; the old code passed it through the lint level
+/// table, and `E_BLOCK_UNMATCHED: warning` flipped the gate to ok()==true
+/// (exit 0) for a document the scanner had just rejected — a fail-open gate.
+test "w3 preflight severity: scan error is not downgradable (R261)" {
+  let input = "--}\nSELECT 1;\n"
+  let base = @analyze.preflight(input)
+  assert_false(base.ok())
+  let downgraded = @analyze.preflight_with_severity(input, [
+    ("E_BLOCK_UNMATCHED", "warning"),
+  ])
+  assert_false(downgraded.ok())
+  assert_eq(downgraded.errors, 1)
+  let mut still_error = false
+  for f in downgraded.findings {
+    if f.code == "E_BLOCK_UNMATCHED" {
+      assert_true(f.level == "error")
+      still_error = true
+    }
+  }
+  assert_true(still_error)
+}
+
+///|
+/// R261 control: the same severity table still downgrades a *lint* finding
+/// (the override is intact for its documented scope).
+test "w3 preflight severity: lint finding still downgradable (R261)" {
+  let input = "SELECT 1;\n--@var x '1'\nSELECT ${x};\n"
+  let base = @analyze.preflight(input)
+  let mut w_code = ""
+  for f in base.findings {
+    if f.level == "warning" {
+      w_code = f.code
+    }
+  }
+  assert_true(w_code.length() > 0)
+  let silenced = @analyze.preflight_with_severity(input, [(w_code, "warning")])
+  assert_true(silenced.ok())
+}
