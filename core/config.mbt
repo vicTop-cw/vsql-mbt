@@ -69,6 +69,12 @@ pub fn parse_config(content : String) -> Result[VsqlConfig, String] {
   let mut in_dialects = false
   let mut in_lint = false
   let mut cur_dialect : String = "" // 当前注册方言名（字段明细归属）
+  // G5（PLAN_CLIP_FEATURE_GAP_20261223）：credential_refs 校验收集器——clip vkit
+  // MissingConfigException「点名所有缺失项」+ contract.validate「返回全部断链问题」
+  // 同口径。多凭据配置（pg_ref + mysql_ref + hive_ref 都错）首错即停只报第一个，
+  // 调用方修一个又撞下一个；收集全部一次报省往返。结构性错误（malformed line /
+  // 空值）仍首停（YAML 解析中断后续行不可信，收集无意义）。
+  let cfg_problems : Array[String] = []
   // R261: strip a leading UTF-8 BOM. PowerShell 5.1 / some Windows editors
   // write `project.yaml` with a BOM (`\u{FEFF}lint:`). `trim()` does not remove
   // U+FEFF, so the first key became "\u{FEFF}lint" — an unknown top-level key
@@ -175,14 +181,20 @@ pub fn parse_config(content : String) -> Result[VsqlConfig, String] {
                   false
                 }
                 if !ok {
-                  return Err(
-                    "E_RUN_CONFIG: credential ref for \{cur_dialect} must be `env:NAME` or `file:path`: " +
+                  // G5：收集而非首停——多凭据配置全错时一次点名全部（clip
+                  // MissingConfigException「点名所有缺失项」对账）。非法 ref 不进
+                  // credential_refs（fail-closed 语义保持：错误项不被消费）。
+                  cfg_problems.push(
+                    "E_RUN_CONFIG: credential ref for " +
+                    cur_dialect +
+                    " must be `env:NAME` or `file:path`: " +
                     key +
                     ": " +
                     value,
                   )
+                } else {
+                  credential_refs.push((cur_dialect + "." + key, value))
                 }
-                credential_refs.push((cur_dialect + "." + key, value))
               }
             }
             None => ()
@@ -241,7 +253,27 @@ pub fn parse_config(content : String) -> Result[VsqlConfig, String] {
     }
   }
   let d = if dialect.is_empty() { "sqlite" } else { dialect }
+  // G5：收集到的 credential_refs 问题一次报全（clip MissingConfigException
+  // 「点名所有缺失项」+ contract.validate「返回全部断链问题」同口径）。
+  // 空则 Ok（正常路径）；非空则 Err（join 全部问题，调用方一次修全）。
+  if !cfg_problems.is_empty() {
+    return Err(cfg_join_problems(cfg_problems))
+  }
   Ok({ dialect: d, dialects, lint_severity, credential_refs, default_dialect, })
+}
+
+///|
+/// G5：credential_refs 问题数组 join 为单条 Err 文本——每条带换行分隔，
+/// 首行带「N 处凭据引用问题」计数头（clip MissingConfigException missing 列表对账）。
+fn cfg_join_problems(problems : Array[String]) -> String {
+  let head = "E_RUN_CONFIG: " +
+    problems.length().to_string() +
+    " credential ref problem(s):"
+  let mut out = head
+  for p in problems {
+    out = out + "\n  - " + p
+  }
+  out
 }
 
 ///|

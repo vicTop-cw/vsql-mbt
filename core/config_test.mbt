@@ -416,3 +416,67 @@ test "config: BOM strip is prefix-only (R261)" {
     Ok(cfg) => assert_true(@core.has_dialect(cfg, "pg"))
   }
 }
+
+///|
+/// G5（PLAN_CLIP_FEATURE_GAP_20261223）：credential_refs 多缺失一次报全——
+/// clip vkit MissingConfigException「点名所有缺失项」+ contract.validate
+/// 「返回全部断链问题」同口径。多凭据配置全错时收集全部一次点名（计数头 + 逐条）。
+test "parse_config: multi credential problems reported together (G5)" {
+  match
+    @core.parse_config(
+      "dialects:\n  postgres:\n    pg_ref: plain_text\n  mysql:\n    mysql_ref: env:\n",
+    ) {
+    Ok(_) => abort("expected Err with all problems")
+    Err(msg) => {
+      // 计数头：2 处问题
+      assert_true(msg.contains("2 credential ref problem"))
+      // 两条都点名（pg_ref + mysql_ref）
+      assert_true(msg.contains("pg_ref"))
+      assert_true(msg.contains("mysql_ref"))
+      // 首停语义已除：两条问题都在（非只报第一个）
+      assert_true(msg.contains("plain_text"))
+      assert_true(msg.contains("env:"))
+    }
+  }
+}
+
+///|
+/// G5：单缺失仍报（收集器不破坏单错路径——1 处问题计数头 + 点名）。
+test "parse_config: single credential problem still reported (G5)" {
+  match @core.parse_config("dialects:\n  pg:\n    pg_ref: bad\n") {
+    Ok(_) => abort("expected Err")
+    Err(msg) => {
+      assert_true(msg.contains("1 credential ref problem"))
+      assert_true(msg.contains("pg_ref"))
+    }
+  }
+}
+
+///|
+/// G5：合法 credential_refs 全收（env:/file: 前缀合法，零问题 Ok 路径不破坏）。
+test "parse_config: valid credential refs collected without problems (G5)" {
+  match
+    @core.parse_config(
+      "dialects:\n  pg:\n    pg_ref: env:PG_PASS\n  mysql:\n    mysql_ref: file:/etc/my.cnf\n",
+    ) {
+    Err(m) => abort("parse_config: " + m)
+    Ok(cfg) => {
+      assert_eq(cfg.credential_refs.length(), 2)
+      assert_true(@core.has_dialect(cfg, "pg"))
+      assert_true(@core.has_dialect(cfg, "mysql"))
+    }
+  }
+}
+
+///|
+/// G5：非法 ref 不进 credential_refs（fail-closed 语义保持——错误项被收集报全但不消费）。
+test "parse_config: invalid refs not collected (G5 fail-closed)" {
+  match @core.parse_config("dialects:\n  pg:\n    pg_ref: plain_text\n") {
+    Ok(_) => abort("expected Err")
+    Err(msg) => {
+      assert_true(msg.contains("pg_ref"))
+      // 计数头 1 处（非法 ref 被收集但不进 credential_refs）
+      assert_true(msg.contains("1 credential ref problem"))
+    }
+  }
+}
