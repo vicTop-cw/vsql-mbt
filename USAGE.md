@@ -58,6 +58,7 @@ vsql emit-sql <template.vsql> [-o out.sql] [--dialect spark|postgres]
 - **多列 PARTITION 与语句上方注释**：`PARTITION (dt='x', region='y')` 按顶层逗号拆成 `WHERE dt='x' AND region='y'`（旧实现直接拼逗号，产出非法 SQL）；语句上方的前导 `--` / `/* */` 注释不再让改写整体失效（旧实现只在语句首字符匹配前缀，注释在头就跳过改写，Spark 语法会漏进 PG 产物）。
 - **表名以任意空白结束（R269）**：`INSERT OVERWRITE TABLE dwd.t` 换行接 `SELECT` 是最常见的排版，旧扫描只认 ASCII 空格，把下一行吞进表名后产出 `DELETE FROM dwd.t\nSELECT;`——**无条件 DELETE 整表**且语法错；`<TAB>PARTITION (...)` 同理会丢掉谓词。现在换行 / TAB / CR 都会结束表名，`DELETE FROM dwd.t;` + `INSERT INTO dwd.t SELECT …` 与 `DELETE FROM dwd.t WHERE dt='x';` 各自正确。
 - **同行块注释不吞语句（R271）**：`/* note */ INSERT OVERWRITE TABLE dwd.t SELECT 1;`（注释与语句同一行）此前按「整行是注释」处理，前缀检查看不到 `insert overwrite table`，于是 Spark 语法原样漏进 PostgreSQL 产物且 exit=0。现在前缀 trivia 逐字符消费（空白 / `--` 至行尾 / `/* … */` 整段），注释前缀逐字保留、代码照常改写；多行块注释的收尾行带代码同理。
+- **CTE 前缀的写入也改写（R273）**：`WITH src AS (…) INSERT OVERWRITE TABLE dwd.t SELECT * FROM src;` 的语句头是 `with`，旧前缀检查看不到写入子句，整条语句原样透传（Spark 语法静默漏进 PG 产物、exit=0）。现在按「paren / 引号 / 注释感知」的扫描定位顶层 `insert overwrite table`，CTE 子句与 INSERT 一起保留：`DELETE FROM dwd.t;` + `WITH src AS (…) INSERT INTO dwd.t SELECT * FROM src;`（PG 里 CTE 属于 INSERT，故 DELETE 独立在前）。`PARTITION (…)` 仍转成 `WHERE`；`EXPLAIN …` 与字面量/注释里的同形文本不误改。
 - **loop 展开边界**：默认 `emit-sql` 不展开 `--@loop`（循环体保留原样注解透传，供执行层/调度消费）；需要编译期静态展开（字面范围 ≤100 且两端可落进 Int32）时显式加 `--expand-loops`。这与 executor/dag 层的 `expand_loops()` 契约一致——文档即实现。实例数上限 5000（`lint` 报 `E_LOOP_LIMIT`）：负下界（`-1..1000000`）与超出 Int32 的字面量（`0..4294967296`）同样计入，不会被跳过或回绕成小范围。**展开的迭代体继承 `--date` 与 `--render-mode`**：循环体内的 `${run_date-1}` 与 `{run_date}` 照样按基准日求值，strict 模式下循环体内的未绑定变量同样报错（循环内/外口径一致）。**`parallel_work_id` 两种写法都收**（R264）：规范形态 `--@loop lp1(i) parallel_work_id="w1" {` 与 range 形态 `--@loop r1 in 1..2 parallel_work_id="w1" {`（`<TAB>` 分隔同样算数），括号写法 `[parallel_work_id="w1"]` 作为兼容形态保留；未知/畸形参数一律 `E_LOOP_PARAM` fail-closed。该属性是纯调度属性（不改图），落在 `plan.json` 的 `loops[].parallel_work_id`。
 - **单行区块形态**：`--@block b { SET x=1; --}` 与 `--@loop i in 1..2 { SELECT …; --}` 与多行形态语义完全一致（一个节点、字面量范围照常判 `static`）。渲染时它们会规范化为「头部 / 块体 / `--}`」三行，块体只输出一次；终结符行尾的 SQL（`SELECT 2; --}`）也只出现一次。`<sep>` 里含 `{` 的合法写法（`--@loop l(x, '{') { SELECT …; --}`）同样可用（R270：体起始 `{` 的定位按引号感知，不再命中分隔符里的 `{`）。
 - `--@save` 声明的落盘路径会被写入（与 `-o` 并存）。plan 里的 `saves[].path` 按 POSIX 形态落库（`out\a.sql` → `out/a.sql`，与 `template` / `segments[].key` 同口径），CLI 自身仍写到原始路径。
@@ -176,6 +177,8 @@ vsql deps <template.vsql> [-o deps.txt]
 - **另一种引号在标识符里是数据（R269）**：只剥真正开启该标识符的定界符——`FROM `tbl"x`` → `tbl"x`、`FROM "a`b"` → `a`b`（旧实现把两种引号一起剥，塌成 `tblx` / `ab`，可能与真实表撞名）；成对定界符仍折叠成一个字面引号（`"a""b"` → `a"b`），CTE 别名与 read 边用同一规则，不会多出幽灵读边。
 - **反引号标识符是数据区（R268）**：`` SELECT `x from t` `` 不会产出 `t` 的读边，`` `it's` `` 里的撇号也不会吞掉真正的 `FROM`（与语句切分同一套词法边界）。分区列带壳同样算谓词：`WHERE `dt` = '2026-01-01'` / `WHERE "dt" = …` 不再误报 `full_table_scan`。
 - **括号组前的注释是 trivia（R272）**：`FROM (/* note */ SELECT … FROM ods.t)`、`FROM (\n-- note\nSELECT …)` 仍按查询组解析，子查询的表照常算读边；注释不会被当成组的首个词（旧实现只跳空白，整组被判表达式组、读边全丢）。函数实参里的 `FROM`（`EXTRACT(YEAR FROM dt)`）依旧不算读边。
+- **语句前的注释也是 trivia（R273）**：`--@sql s1` / `-- note` / `/* note */` 在前导行时，`WITH c AS (…) SELECT * FROM c` 的 CTE 别名照常被识别，不会多出 `c` 的幻灵读边与假 `W_UNCOVERED_DEP`（旧实现只跳空白，CTE 清单为空）。
+
 
 输出（`deps examples/daily_etl.vsql`）：
 
@@ -234,7 +237,7 @@ vsql lint <template.vsql> [-o lint.txt]
 | `E_LOOP_UNCLOSED` | error | `--@loop` 没有匹配的 `--@endloop` |
 | `E_LOOP_DANGLING` | error | `--@endloop` 没有对应开启的 `--@loop` |
 | `E_VAR_UNDEFINED` | error | `${name}` 被引用但没有 `--@var` 定义 |
-| `W_DANGEROUS` | warning | 渲染 SQL 含 DROP / TRUNCATE / DELETE / ALTER |
+| `W_DANGEROUS` | warning | 渲染 SQL 含 DROP / TRUNCATE / DELETE / ALTER（只认代码：多行注释/字面量正文不算，R273） |
 | `W_FULL_TABLE_SCAN` | warning | 读语句未过滤分区类列（dt/ds/pt） |
 | `W_MISSING_ANNOTATION` | warning | 文档有 SQL 但无任何 vsql 注解 |
 | `W_VAR_UNBOUND` | warning | 引用了未绑定的变量名（`${x}` / 裸 `$x` / 裸 `{x}`），lenient 下原样透传给执行器 |

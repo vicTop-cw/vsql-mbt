@@ -695,3 +695,36 @@ test "w7: block segment does not swallow the next segment's statement (R267)" {
     }
   }
 }
+
+///|
+/// R273: W_DANGEROUS must read each line's CODE, not its raw text. A per-line
+/// scan carries no cross-line state, so a multi-line `/* ... */` block comment
+/// (or a multi-line string literal) that merely mentions `drop table` was read
+/// as code and produced a phantom dangerous-statement warning.
+test "lint: multi-line comment body is not a dangerous statement (R273)" {
+  let block = "--@sql s1\nSELECT 1 /* note\nDROP TABLE x\nstill note */ AS a FROM t WHERE dt = '2026-12-01';\n"
+  match @core.scan(block) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, block)
+      assert_eq(count_finding_code(r, "W_DANGEROUS"), 0)
+    }
+  }
+  let literal = "--@sql s1\nSELECT 'a\nDROP TABLE x\nb' AS a FROM t WHERE dt = '2026-12-01';\n"
+  match @core.scan(literal) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, literal)
+      assert_eq(count_finding_code(r, "W_DANGEROUS"), 0)
+    }
+  }
+  // Positive control: a real dangerous statement still reports.
+  let real = "--@sql s1\nDROP TABLE IF EXISTS t;\n"
+  match @core.scan(real) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, real)
+      assert_eq(count_finding_code(r, "W_DANGEROUS"), 1)
+    }
+  }
+}

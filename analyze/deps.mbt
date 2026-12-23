@@ -290,7 +290,18 @@ fn extract_block_deps(
 fn cte_scan(tl : String) -> (Array[String], Int32) {
   let out : Array[String] = []
   let total = tl.length()
-  let mut cur : StringView = skip_ws(tl)
+  // R273: leading trivia is trivia. A statement block keeps its leading
+  // comment / `--@sql` directive lines, so a perfectly legal
+  //
+  //     --@sql s1
+  //     WITH c AS (SELECT * FROM ods.t1) SELECT * FROM c;
+  //
+  // did not start with `with` as far as this scan was concerned: no CTE alias
+  // was collected, so `FROM c` became a phantom read edge, a phantom DAG node
+  // and a bogus `W_UNCOVERED_DEP` on `c`. `lead_kw_pos` already skipped
+  // comments; only this scan was trivia-blind (same family as R272).
+  let start = skip_ws_comments(tl, 0)
+  let mut cur : StringView = tl[start:]
   if !has_prefix_ci_word(cur, "with") {
     return (out, 0)
   }

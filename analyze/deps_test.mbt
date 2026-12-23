@@ -452,3 +452,33 @@ test "comment before SELECT does not hide a subquery read edge (R272)" {
   assert_eq(fnex.statements[0].reads.length(), 1)
   assert_eq(fnex.statements[0].reads[0].table, "ods.real_tbl")
 }
+
+///|
+/// R273: leading trivia is trivia for the CTE scan too. A statement block
+/// keeps its leading comment / `--@sql` directive line, so `WITH ...` was not
+/// seen at the head: no CTE alias was collected and `FROM <alias>` produced a
+/// phantom read edge (plus a phantom DAG node and a bogus `W_UNCOVERED_DEP`).
+test "comment before WITH does not turn a CTE alias into a read edge (R273)" {
+  let dash = @analyze.extract_deps(
+    "-- just a note\nWITH c AS (SELECT * FROM ods.t1) SELECT * FROM c;",
+  )
+  assert_eq(dash.statements[0].reads.length(), 1)
+  assert_eq(dash.statements[0].reads[0].table, "ods.t1")
+  let block = @analyze.extract_deps(
+    "/* leading note */\nWITH c AS (SELECT * FROM ods.t2) SELECT * FROM c;",
+  )
+  assert_eq(block.statements[0].reads.length(), 1)
+  assert_eq(block.statements[0].reads[0].table, "ods.t2")
+  let directive = @analyze.extract_deps(
+    "--@sql s1\nWITH c AS (SELECT * FROM ods.t3) SELECT * FROM c;",
+  )
+  assert_eq(directive.statements[0].reads.length(), 1)
+  assert_eq(directive.statements[0].reads[0].table, "ods.t3")
+  // The CTE alias is filtered in a JOIN position as well.
+  let joined = @analyze.extract_deps(
+    "-- note\nWITH c AS (SELECT * FROM ods.t4) SELECT * FROM ods.t5 JOIN c ON 1 = 1;",
+  )
+  assert_eq(joined.statements[0].reads.length(), 2)
+  assert_eq(joined.statements[0].reads[0].table, "ods.t4")
+  assert_eq(joined.statements[0].reads[1].table, "ods.t5")
+}

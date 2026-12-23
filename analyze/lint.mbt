@@ -272,11 +272,28 @@ fn var_findings(doc : @core.Document) -> Array[LintFinding] {
 
 ///|
 /// Dangerous DDL/DML findings on the rendered SQL.
+///
+/// R273: the word scan runs on each line's **code** (`@core.scan_sql_line`,
+/// the same lexer statement splitting uses), not on its raw text. A per-line
+/// scan has no cross-line state, so a multi-line `/* ... */` block comment (or
+/// a multi-line string literal) that merely mentions `drop table` reported a
+/// phantom `W_DANGEROUS` — the comment body was read as code. Reusing the
+/// shared lexer keeps this warning on the same 数据区间 口径 as every other
+/// structural judgement in deps/lint.
 fn dangerous_findings(rendered : String) -> Array[LintFinding] {
   let out : Array[LintFinding] = []
   let lines = split_sql_lines(rendered)
+  let mut st = @core.SqlScanState::initial()
   for l in lines {
-    if line_has_word(l.text, "DROP") {
+    // R273: a line that continues a data region opened on an earlier line
+    // (multi-line literal / dollar-quoted body / block comment) is data.
+    let in_data = st.in_data_region()
+    let (code, next) = @core.scan_sql_line(l.text, st)
+    st = next
+    if in_data {
+      continue
+    }
+    if line_has_word(code, "DROP") {
       out.push(
         LintFinding(
           "W_DANGEROUS",
@@ -286,7 +303,7 @@ fn dangerous_findings(rendered : String) -> Array[LintFinding] {
         ),
       )
     }
-    if line_has_word(l.text, "TRUNCATE") {
+    if line_has_word(code, "TRUNCATE") {
       out.push(
         LintFinding(
           "W_DANGEROUS",
@@ -296,7 +313,7 @@ fn dangerous_findings(rendered : String) -> Array[LintFinding] {
         ),
       )
     }
-    if line_has_word(l.text, "DELETE") {
+    if line_has_word(code, "DELETE") {
       out.push(
         LintFinding(
           "W_DANGEROUS",
@@ -306,7 +323,7 @@ fn dangerous_findings(rendered : String) -> Array[LintFinding] {
         ),
       )
     }
-    if line_has_word(l.text, "ALTER") {
+    if line_has_word(code, "ALTER") {
       out.push(
         LintFinding(
           "W_DANGEROUS",
@@ -395,17 +412,22 @@ fn missing_annotation_findings(
   }
   let lines = split_sql_lines(rendered)
   let mut has_sql = false
+  // R273: same 数据区间 口径 — a document whose only content is a comment
+  // mentioning `SELECT` is not "plain SQL with no annotations".
+  let mut st = @core.SqlScanState::initial()
   for l in lines {
-    if line_has_word(l.text, "SELECT") {
+    let (code, next) = @core.scan_sql_line(l.text, st)
+    st = next
+    if line_has_word(code, "SELECT") {
       has_sql = true
     }
-    if line_has_word(l.text, "INSERT") {
+    if line_has_word(code, "INSERT") {
       has_sql = true
     }
-    if line_has_word(l.text, "CREATE") {
+    if line_has_word(code, "CREATE") {
       has_sql = true
     }
-    if line_has_word(l.text, "WITH") {
+    if line_has_word(code, "WITH") {
       has_sql = true
     }
   }

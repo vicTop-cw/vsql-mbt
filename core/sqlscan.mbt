@@ -117,6 +117,20 @@ pub fn SqlScanState::at_top_level(self : SqlScanState) -> Bool {
 }
 
 ///|
+/// True when the state is inside a **data region** (a literal / quoted
+/// identifier / dollar-quoted body / block comment), regardless of parenthesis
+/// depth. A per-line consumer that must not read data as structure asks this
+/// about the state *entering* the line: the line then continues a region that
+/// started earlier, so none of its text is SQL structure (R273).
+pub fn SqlScanState::in_data_region(self : SqlScanState) -> Bool {
+  self.squote ||
+  self.dquote ||
+  self.backtick ||
+  self.block ||
+  !self.dollar_tag.is_empty()
+}
+
+///|
 /// Scans one rendered line: returns the **code** part (line / block comments
 /// and quoted data removed) plus the updated lexical state.
 ///

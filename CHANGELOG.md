@@ -4,7 +4,14 @@
 
 ## [0.1.5] - 2026-12-22
 
-`v0.1.4` 之后到本轮发布前的全部仓库变更（R260–R272 巡检修复 + W7/W8 功能面收尾）。
+`v0.1.4` 之后到本轮发布前的全部仓库变更（R260–R273 巡检修复 + W7/W8 功能面收尾）。
+
+### 巡检修复（2026-12-23，R273）
+
+- **CTE 扫描不再被前导注释/指令行废掉（高）**：`analyze/deps.mbt::cte_scan` 用 `skip_ws` 之后判 `with` 前缀，只跳空白不跳注释；而语句块会保留前导 `--` 注释 / `/* */` / `--@sql` 指令行，于是 `--@sql s1` + `WITH c AS (SELECT * FROM ods.t1) SELECT * FROM c;` 一个 CTE 别名都没收集到，`FROM c` 变成**幻灵读边**（plan/lineage 多一个 DAG 节点，lint 多一条假 `W_UNCOVERED_DEP ... c`）。现在起始改 `skip_ws_comments`，与同族的 `lead_kw_pos` 同口径。（锁：`analyze/deps_test.mbt`「comment before WITH does not turn a CTE alias into a read edge (R273)」，含 `--` / `/* */` / `--@sql` 三种前置 + JOIN 位过滤。）
+- **`W_DANGEROUS` / `has_sql` 改按行 code 扫描（中）**：两处都逐行拿裸文本做词扫描，行级扫描没有跨行状态——多行块注释（`/* note` / `DROP TABLE x` / `still note */`）或多行字符串字面量里的危险词被当代码，报**假 `W_DANGEROUS`**（纯注释文档里提到 `SELECT` 也会被判「像 SQL」）。现在改用 `@core.scan_sql_line` 取该行 code，并新增 `@core.SqlScanState::in_data_region()`（引号 / 反引号 / 美元引用 / 块注释任一非空，忽略 paren 深度）对「本行起始已在数据区间内」整行跳过。（锁：`analyze/lint_test.mbt`「lint: multi-line comment body is not a dangerous statement (R273)」，含多行块注释、多行字面量各 0 条 + 真 `DROP` 仍 1 条正对照。）
+- **PG 改写认领 CTE 前缀的 `INSERT OVERWRITE`（高）**：`dialect/postgres.mbt::rewrite_insert_overwrite` 只在 trivia 之后的首个位置检查 `insert overwrite table ` 前缀，`WITH src AS (...) INSERT OVERWRITE TABLE dwd.t SELECT ...` 的前缀是 `with`，整条语句原样透传——**Spark 语法静默漏进 PostgreSQL 产物**（`emit-sql --dialect postgres` 实测 rc=0、无诊断；BUG-102 的同族又深一层）。新增 `starts_with_ci_word` / `find_top_level_insert_overwrite`（paren + 引号 + 注释感知），语句头是 `with` 时定位顶层 `insert overwrite table`，拆出 CTE 子句后输出 `DELETE FROM t[WHERE ...];` + CTE 子句 + `INSERT INTO t <select_body>`（PG 里 CTE 属于 INSERT，故 DELETE 独立在前）。`EXPLAIN …` 与字面量/注释里的同形文本一律不匹配，旧透传行为保持。（锁：`dialect/dialect_test.mbt`「rewrite_insert_overwrite: CTE-prefixed statement is rewritten (R273)」，含 CTE、CTE+PARTITION、EXPLAIN 与字面量不误改、`transform_document` 文档级。）
+- 三处变异对照均在仓内 `temp/r28`（备份 `deps.mbt.bak` / `lint.mbt.bak` / `postgres.mbt.bak` → 改 → 看红 → 还原 → 跑绿，跑完即删）；全量门：`moon fmt --check` rc=0、`moon check --deny-warn` rc=0、`moon test --target all` = 529/529/529/539 全绿（基线 526/526/526/536，+3 条）。
 
 ### 巡检修复（2026-12-23，R272）
 - **deps 的括号组分类先跳过注释 trivia（高）**：`analyze/deps.mbt::group_starts_query` 用「组内首个词是不是 `SELECT`/`WITH`」区分查询组与表达式组，但旧实现只跳空白 —— `FROM (/* note */ SELECT id FROM ods.inner_tbl) x`、`FROM (\n-- note\nSELECT …)` 的首词是注释，整组被判表达式组，组内 `FROM`/`JOIN` 一律不计结构，**子查询真实表从 deps/plan/lint 整体消失（rc=0）**。现分类前把空白、`--` 行注释、`/* … */` 块注释都当 trivia 消费（`/*` 未闭合吞到结尾）。（锁：`analyze/deps_test.mbt`「comment before SELECT does not hide a subquery read edge (R272)」，含两种注释形态 + 函数实参 `FROM` 仍不算读的对照；仓内 temp 变异禁掉注释分支 → 红 `0 != 1`，还原全绿。）

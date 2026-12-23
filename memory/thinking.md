@@ -169,3 +169,15 @@ R271 巡检（T0r26）：本轮三处缺口都是「同一个字符/词，换个
 ② PG 重写的 trivia 按整行判定：`/* note */ INSERT OVERWRITE …` 被整行吞掉 → Spark 语法漏进 PG 产物 rc=0。教训：只要出现「按行分类」，先问这一行会不会同时装注释和代码；trivia 是字符级概念，不是行级概念。
 ③ run_query_allowed 用裸 contains(";") 判单句：合法 @run 查询被字面量/注释里的分号拒掉。同一族（R267 已经把切分器做成唯一真源），修法就是复用它，而不是再写一个「数分号」。
 流程侧教训：本轮两次写探针时把「行尾是不是 `--}`」判错了（我在引号里写了 `SELECT 'a--}'`，行尾实际是引号不是 `}`），差点把「设计如此」误报成 bug —— 探针也要像金样一样逐字节确认，别凭眼睛。
+
+## 2026-12-23T04:48:44Z
+
+R273 巡检（T0r29，第二十八轮）：本轮三处缺口都是 R272「入口判定」的另外三张脸——前两处忘了「语句块自带前导注释」，最后一处忘了「写入子句可以不在语句头」。
+
+① CTE 扫描 trivia 盲区：deps 的 cte_scan 用 skip_ws 后判 with，只跳空白不跳注释；而语句块保留前导 `--` / `/* */` / `--@sql` 指令行。于是 `--@sql s1` + `WITH c AS (...) SELECT * FROM c` 一个别名都没收集到，`FROM c` 成幻灵读边 + 假 W_UNCOVERED_DEP。教训：同一函数族里 lead_kw_pos 早就走 skip_ws_comments，**「判语句头」的扫描必须复用同一个 trivia 消费者**；只要有一处自己写 skip_ws，就是一只潜伏的幽灵边。
+
+② 逐行词扫描没有跨行状态：lint 的 W_DANGEROUS / has_sql 拿裸行文本扫词，多行块注释或多行字面量里的 `drop table` 被当代码，报假警告。修法是换 scan_sql_line 取行 code + 新增 in_data_region() 对「行起始已在数据区间」整行跳过。这里有个细节值得记住：**只换 code 不够**——scan_sql_line 的 code 保留引号内数据（边界判定要看行尾 `;`），所以多行字面量正文仍会命中；数据区间要靠「进入该行时的状态」判断，而不是靠行的内容。另外 in_data_region 必须忽略 paren 深度：深度 > 0 是正常 SQL 而非数据（at_top_level 把两者混在一起，不能直接复用）。
+
+③ 写入不在语句头 ≠ 没有写入：PG 改写的 insert-overwrite 前缀检查只看 trivia 之后的首位，`WITH ... INSERT OVERWRITE TABLE` 的前缀是 with，整条原样漏进 PG 产物（rc=0）。修法要按语义重排：PG 里 CTE 属于 INSERT 语句，所以 DELETE 必须独立在前，`DELETE ...;` + CTE 子句 + `INSERT INTO`。并且守卫要只在「头词是 with」时启用，否则 EXPLAIN 之类会被误改（**放宽匹配前先收紧触发条件**）。
+
+流程侧：本轮两次踩 PowerShell 编码坑——`Get-Content -Raw | Set-Content -Encoding utf8 -NoNewline` 把带中文的 lint.mbt 整篇改写坏了（77 个 parse error，行结构被吞），只能从仓内 temp 备份还原再用 read/edit 重做；后续一律用 [System.IO.File]::ReadAllText/WriteAllText（UTF-8 无 BOM）或 edit 工具，追加测试用「字节追加」避免触碰既有中文注释。变异对照仍走仓内 temp/r28（三份 .bak → 改 → 看红 → 还原 → 跑绿，跑完目录删除），三处各红一次：cte_scan 回退 skip_ws → `2 != 1`；lint 回退 l.text 且去掉 in_data 跳过 → `1 != 0`；with 分支置 false → 输出仍是 INSERT OVERWRITE。全量门：fmt/check rc=0，test --target all = 529/529/529/539（基线 526/526/526/536，+3 条）。

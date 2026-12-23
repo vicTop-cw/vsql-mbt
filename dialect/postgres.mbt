@@ -135,6 +135,27 @@ pub fn rewrite_insert_overwrite(stmt : String) -> String {
   let (lead, core) = split_leading_trivia(stmt)
   let low = core.to_lower()
   let prefix = "insert overwrite table "
+  // R273: a leading CTE clause does not move the write out of reach. Spark
+  // accepts `WITH src AS (...) INSERT OVERWRITE TABLE t SELECT ...`; the old
+  // prefix check only looked at the statement head (`with`), so the whole
+  // statement passed through verbatim — Spark syntax leaked into PostgreSQL
+  // output at exit 0 with no diagnostic (BUG-102 的同族，只是又深了一层).
+  // The CTE clause belongs to the INSERT statement in PostgreSQL too, so the
+  // DELETE stays first and the CTE rides along with the INSERT:
+  //     DELETE FROM t;  WITH src AS (...) INSERT INTO t SELECT ...
+  let cte_head = if low.has_prefix(prefix) {
+    0
+  } else if starts_with_ci_word(core, 0, "with") {
+    find_top_level_insert_overwrite(core)
+  } else {
+    -1
+  }
+  if cte_head < 0 {
+    return stmt
+  }
+  let cte_part = core[0:cte_head].trim().to_owned()
+  let core = core[cte_head:]
+  let low = low[cte_head:]
   if !low.has_prefix(prefix) {
     return stmt
   }
@@ -211,11 +232,167 @@ pub fn rewrite_insert_overwrite(stmt : String) -> String {
   sb.write_string("DELETE FROM ")
   sb.write_string(table)
   sb.write_string(where_clause)
-  sb.write_string(";\nINSERT INTO ")
+  sb.write_string(";\n")
+  if !cte_part.is_empty() {
+    // R273: the CTE clause belongs to the INSERT statement, so it goes after
+    // the DELETE and before `INSERT INTO`.
+    sb.write_string(cte_part)
+    sb.write_string("\n")
+  }
+  sb.write_string("INSERT INTO ")
   sb.write_string(table)
   sb.write_string(" ")
   sb.write_string(select_body.trim().to_owned())
   sb.to_string()
+}
+
+///|
+/// True when `s` has `word` at `i` with identifier boundaries, case-insensitive
+/// (ASCII). Used by the CTE detection below (R273).
+fn starts_with_ci_word(s : String, i : Int32, word : String) -> Bool {
+  let n = s.length()
+  let m = word.length()
+  if i + m > n {
+    return false
+  }
+  if i > 0 && is_ident_code(s[i - 1].to_int()) {
+    return false
+  }
+  let mut k = 0
+  while k < m {
+    if lower_code(s[i + k].to_int()) != lower_code(word[k].to_int()) {
+      return false
+    }
+    k = k + 1
+  }
+  i + m == n || !is_ident_code(s[i + m].to_int())
+}
+
+///|
+/// Char offset of the top-level `INSERT OVERWRITE TABLE ` keyword sequence in
+/// `s`, or -1. Paren / quote / comment aware, so a nested statement inside a
+/// CTE body (or a mention inside a literal or a comment) never matches (R273).
+fn find_top_level_insert_overwrite(s : String) -> Int32 {
+  let n = s.length()
+  let mut depth : Int32 = 0
+  let mut in_quote = false
+  let mut in_dquote = false
+  let mut in_bquote = false
+  let mut i : Int32 = 0
+  while i < n {
+    let c = s[i].to_int()
+    if in_quote {
+      if c == 0x27 {
+        if i + 1 < n && s[i + 1].to_int() == 0x27 {
+          i = i + 2
+          continue
+        }
+        in_quote = false
+      }
+      i = i + 1
+      continue
+    }
+    if in_dquote {
+      if c == 0x22 {
+        if i + 1 < n && s[i + 1].to_int() == 0x22 {
+          i = i + 2
+          continue
+        }
+        in_dquote = false
+      }
+      i = i + 1
+      continue
+    }
+    if in_bquote {
+      if c == 0x60 {
+        if i + 1 < n && s[i + 1].to_int() == 0x60 {
+          i = i + 2
+          continue
+        }
+        in_bquote = false
+      }
+      i = i + 1
+      continue
+    }
+    if c == 0x27 {
+      in_quote = true
+      i = i + 1
+      continue
+    }
+    if c == 0x22 {
+      in_dquote = true
+      i = i + 1
+      continue
+    }
+    if c == 0x60 {
+      in_bquote = true
+      i = i + 1
+      continue
+    }
+    if c == 0x2D && i + 1 < n && s[i + 1].to_int() == 0x2D {
+      while i < n && s[i].to_int() != 0x0A {
+        i = i + 1
+      }
+      continue
+    }
+    if c == 0x2F && i + 1 < n && s[i + 1].to_int() == 0x2A {
+      let mut k = i + 2
+      let mut closed = false
+      while k + 1 < n {
+        if s[k].to_int() == 0x2A && s[k + 1].to_int() == 0x2F {
+          closed = true
+          k = k + 2
+          break
+        }
+        k = k + 1
+      }
+      i = if closed { k } else { n }
+      continue
+    }
+    if c == 0x28 {
+      depth = depth + 1
+    } else if c == 0x29 {
+      depth = depth - 1
+    } else if depth == 0 &&
+      (c == 0x49 || c == 0x69) &&
+      starts_with_ci_word(s, i, "insert") {
+      // `insert` must be followed by `overwrite table ` to be the Spark form.
+      let mut k = i + 6
+      while k < n && is_space_code(s[k].to_int()) {
+        k = k + 1
+      }
+      if starts_with_ci_word(s, k, "overwrite") {
+        k = k + 9
+        while k < n && is_space_code(s[k].to_int()) {
+          k = k + 1
+        }
+        if starts_with_ci_word(s, k, "table") {
+          return i
+        }
+      }
+    }
+    i = i + 1
+  }
+  -1
+}
+
+///|
+/// ASCII identifier char code check (CTE detection helper, R273).
+fn is_ident_code(c : Int32) -> Bool {
+  (c >= 0x41 && c <= 0x5A) ||
+  (c >= 0x61 && c <= 0x7A) ||
+  (c >= 0x30 && c <= 0x39) ||
+  c == 0x5F
+}
+
+///|
+/// ASCII lowercase of a char code (identity for everything else).
+fn lower_code(c : Int32) -> Int32 {
+  if c >= 0x41 && c <= 0x5A {
+    c + 32
+  } else {
+    c
+  }
 }
 
 ///|

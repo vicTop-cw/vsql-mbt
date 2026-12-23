@@ -327,3 +327,12 @@ R244 已裁定「偏移/计数字面量溢出 Int32 → `InvalidExpr`」，但�
 
 - **括号组分类必须先跳过注释 trivia**：`deps` 的 `group_starts_query` 用「组内首个词是不是 `SELECT`/`WITH`」区分查询组与表达式组（§AG）。旧实现只跳空白，因此 `FROM (/* note */ SELECT …)`、`FROM (\n-- note\nSELECT …)` 的首词是注释 → 误判表达式组 → 组内的 `FROM`/`JOIN` 一律不计结构，**子查询的真实表从 deps/plan/lint 里整体消失（rc=0）**。判据：分类前把空白、`--` 行注释、`/* … */` 块注释当作 trivia 消费；`/*` 未闭合按「吞到结尾」处理。注释不是组内容。
 - **`dialect` 参数必须归一后要求有渲染器，未知值不得回退默认**：MCP `vsql_emit` 旧分支只认精确字符串 `"postgres"`，其余（`"pg"`、`"PostgreSQL"`、拼错的 `"sprak"`）全部静默按 Spark 渲染并返回成功——调用方要 PG 却拿到未改写的 `INSERT OVERWRITE TABLE`，且没有任何诊断（「接受即生效」的假绿类）。判据：与 CLI 共用 `@core.parse_dialect_spec` 归一（`pg`/`postgresql`→`pg`、`sparksql`→`spark`、大小写无关），再经 `@dialect.select_dialect` 要求确有渲染器；合法但无渲染器（`sqlite`/`oracle`）与未知名都返回显式工具错误。
+
+## AI. trivia 盲区（CTE / 逐行词扫描）与「写入不在语句头」（R273）
+
+R272 已在「括号组分类」和「参数归一」两处收口入口判定；本轮三处是同一类盲区的**另外三张脸**：前两处忘了「语句块自带前导注释」，最后一处忘了「写入子句可以不在语句头」。
+
+- **CTE 扫描也必须先跳过 trivia**：`analyze/deps.mbt::cte_scan` 用 `skip_ws` 之后判 `with` 前缀，只跳空白不跳注释；而语句块（`split_stmt_blocks`）会保留前导 `--` 注释、`/* */` 块注释与 `--@sql` 指令行。于是 `--@sql s1` + `WITH c AS (SELECT * FROM ods.t1) SELECT * FROM c;` 一个 CTE 别名都没收集到，`FROM c` 成了**幻灵读边**：plan/lineage 多一个 DAG 节点，lint 多一条假 `W_UNCOVERED_DEP ... c`。判据：同一函数族里 `lead_kw_pos` 早已走 `skip_ws_comments`，**任何「判语句头」的扫描都必须用同一个 trivia 消费者**；返回偏移仍按「视图内绝对偏移」保持一致（`lead_kw_pos` 的 `p + end` 因此无需改动）。
+- **逐行词扫描没有跨行状态**：`analyze/lint.mbt::dangerous_findings` 与 `missing_annotation_findings` 的 `has_sql` 探测都拿**裸行文本**做词扫描。行级扫描的引号/注释状态每行重置，于是多行块注释（`/* note` / `DROP TABLE x` / `still note */`）或多行字符串字面量里的危险词被当代码——报**假 `W_DANGEROUS`**（纯注释文档里提到 `SELECT` 也被判「像 SQL」）。判据：需要行号但需要跨行状态时，用 `@core.scan_sql_line` 逐行取 **code**（唯一词法真源），并对「本行起始已在数据区间内」的行整行跳过——为此新增 `@core.SqlScanState::in_data_region()`（引号 / 反引号 / 美元引用 / 块注释任一非空，**忽略 paren 深度**：深度 > 0 是正常 SQL，不是数据）。只换 code 不跳过是不够的：`code` 保留引号内数据（边界判定要看行尾 `;`），多行字面量正文仍会被命中。
+- **写入子句不在语句头 ≠ 没有写入**：`dialect/postgres.mbt::rewrite_insert_overwrite` 只在 trivia 之后的首个位置检查 `insert overwrite table `。Spark 允许 `WITH src AS (...) INSERT OVERWRITE TABLE t SELECT ...`，此时前缀是 `with`，整条语句**原样透传 → Spark 语法静默漏进 PostgreSQL 产物**（`emit-sql --dialect postgres` 实测 rc=0、无诊断；§AG 的「同一行块注释」是同一族的浅层，本轮是 CTE 这一层）。判据：语句头是 `with` 时，用 paren + 引号 + 注释感知的扫描定位**顶层** `insert overwrite table `（CTE 体在括号里，深度 > 0 不匹配），拆出 CTE 子句后输出 `DELETE FROM t[WHERE ...];` + CTE 子句 + `INSERT INTO t <select_body>`——PG 里 CTE 属于 INSERT 语句，故 DELETE 必须独立在前。`EXPLAIN …`、字面量与注释里的同形文本一律不匹配（旧透传行为保持）。
+

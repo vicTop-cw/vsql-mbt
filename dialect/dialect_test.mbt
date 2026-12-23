@@ -353,3 +353,41 @@ test "rewrite_insert_overwrite: same-line block comment does not disable it (R27
   assert_true(got.contains("INSERT INTO dwd.t SELECT * FROM ods.s;"))
   assert_false(got.contains("INSERT OVERWRITE"))
 }
+
+///|
+/// R273: a leading CTE clause does not take the write out of reach. Spark
+/// accepts `WITH src AS (...) INSERT OVERWRITE TABLE t SELECT ...`; the old
+/// head-only prefix check saw `with`, so the whole statement passed through
+/// verbatim and Spark syntax leaked into PostgreSQL output at exit 0 with no
+/// diagnostic. The CTE belongs to the INSERT in PostgreSQL too, so it rides
+/// along after the DELETE.
+test "rewrite_insert_overwrite: CTE-prefixed statement is rewritten (R273)" {
+  let plain = "WITH src AS (SELECT * FROM ods.s WHERE dt = '2026-12-01')\nINSERT OVERWRITE TABLE dwd.t\nSELECT * FROM src;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(plain),
+    "DELETE FROM dwd.t;\nWITH src AS (SELECT * FROM ods.s WHERE dt = '2026-12-01')\nINSERT INTO dwd.t SELECT * FROM src;",
+  )
+  // A partition clause after the table name is still turned into WHERE.
+  let part = "WITH src AS (SELECT * FROM ods.s) INSERT OVERWRITE TABLE dwd.t PARTITION (dt='x') SELECT * FROM src;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(part),
+    "DELETE FROM dwd.t WHERE dt='x';\nWITH src AS (SELECT * FROM ods.s)\nINSERT INTO dwd.t SELECT * FROM src;",
+  )
+  // Guards: not a rewrite site.
+  let explain = "EXPLAIN INSERT OVERWRITE TABLE dwd.t SELECT 1;"
+  assert_eq(@dialect.rewrite_insert_overwrite(explain), explain)
+  let literal = "WITH src AS (SELECT 'insert overwrite table t' AS note FROM ods.s)\nSELECT * FROM src;"
+  assert_eq(@dialect.rewrite_insert_overwrite(literal), literal)
+  // A CTE whose body holds a nested statement is not mistaken for the head.
+  let nested = "WITH src AS (SELECT * FROM ods.s)\nINSERT OVERWRITE TABLE dwd.t\nSELECT * FROM src;"
+  let got = @dialect.rewrite_insert_overwrite(nested)
+  assert_true(got.contains("DELETE FROM dwd.t;"))
+  assert_false(got.contains("INSERT OVERWRITE"))
+  // The document-level path (what CLI / MCP use) agrees.
+  let d = @dialect.PostgresDialect() as &@dialect.Dialect
+  let doc = @dialect.transform_document(
+    d, "--@sql s1\nWITH src AS (SELECT * FROM ods.s)\nINSERT OVERWRITE TABLE dwd.t\nSELECT * FROM src;\n",
+  )
+  assert_true(doc.contains("DELETE FROM dwd.t;"))
+  assert_false(doc.contains("INSERT OVERWRITE"))
+}
