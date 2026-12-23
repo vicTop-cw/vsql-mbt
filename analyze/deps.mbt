@@ -620,10 +620,11 @@ fn add_edge(
 /// lineage / DAG 节点，lint 还照着它配一条假 `W_UNCOVERED_DEP`，而 G1 要消灭
 /// 的正是这一类边（clip `dynamic=true` 同口径）。
 ///
-/// 现按整段表表达式判据：从首个非空白字符起收集到空白 / `,` / `;` / `)` 为止，
-/// 段内出现 `{`（`${X}` 与 `{X}` 都含它）即动态；前缀与内嵌、加引号与不加
-/// 引号因此同一口径。返回供 `W_DYNAMIC_TABLE` 点名的人读文本（整段原样），
-/// 无占位符时 `None`。
+/// 现按整段表表达式判据：只收集表名可能出现的字符（标识符字符、`.`、反引号、
+/// 双引号、`$`、`{`、`}`），遇到空白 / `,` / `;` / `)` / 注释起始 `/` / 字符串
+/// 起始 `'` 即止；段内出现 `{`（`${X}` 与 `{X}` 都含它）即动态。前缀与内嵌、
+/// 加引号与不加引号因此同一口径。返回供 `W_DYNAMIC_TABLE` 点名的人读文本
+/// （整段原样），无占位符时 `None`。
 fn dynamic_placeholder_of(s : StringView) -> String? {
   let t = skip_ws(s)
   if t.is_empty() {
@@ -633,16 +634,12 @@ fn dynamic_placeholder_of(s : StringView) -> String? {
   let mut i : Int32 = 0
   while i < n {
     let c = t[i]
-    if c == 0x20 ||
-      c == 0x09 ||
-      c == 0x0A ||
-      c == 0x0D ||
-      c == 0x2C ||
-      c == 0x3B ||
-      c == 0x29 { // 空白 / `,` / `;` / `)`：表表达式到此为止
+    // 表表达式字符集：标识符/`.`/反引号 + 双引号/`$`/`{`/`}`
+    if is_tbl_char(c) || c == 0x22 || c == 0x24 || c == 0x7B || c == 0x7D {
+      i = i + 1
+    } else {
       break
     }
-    i = i + 1
   }
   let raw = t[0:i].to_owned()
   if raw.contains("{") {

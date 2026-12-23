@@ -368,6 +368,23 @@ test "R262: diagnostics are one composed line" {
 }
 
 ///|
+/// R275: `lint --json` / `preflight --json` embed finding messages (which can
+/// carry user input, e.g. the whole `--@sink` spec) inside a JSON string.
+/// The CLI's escaper only handled `" \ \n \r \t`, so any other C0 control
+/// character went out raw — invalid JSON, and `JSON.parse` then rejects the
+/// whole structured diagnostic channel. Same criterion as `adapters/mcp`'s
+/// escaper (R248 fixed it there), now the same here.
+test "R275: json_escape escapes every C0 control character" {
+  assert_eq(json_escape("a\u{0007}b"), "a\\u0007b")
+  assert_eq(json_escape("\u{0000}"), "\\u0000")
+  assert_eq(json_escape("\u{001F}"), "\\u001f")
+  // 既有口径不回退
+  assert_eq(json_escape("q\"b\\c"), "q\\\"b\\\\c")
+  assert_eq(json_escape("l1\nl2\tl3\r"), "l1\\nl2\\tl3\\r")
+  assert_eq(json_escape("表😀x"), "表😀x")
+}
+
+///|
 /// R263: --help / --version were honoured only as the sole argument; handed to
 /// a subcommand they were accepted by the command-agnostic flag branch and then
 /// ignored (emit-sql --help t.vsql rendered the template, exit 0).

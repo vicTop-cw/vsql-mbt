@@ -4,7 +4,14 @@
 
 ## [0.1.5] - 2026-12-22
 
-`v0.1.4` 之后到本轮发布前的全部仓库变更（R260–R273 巡检修复 + W7/W8 功能面收尾）。
+`v0.1.4` 之后到本轮发布前的全部仓库变更（R260–R275 巡检修复 + W7/W8 功能面收尾）。
+
+### 巡检修复（2026-12-23，R275）
+
+- **`E_PARALLEL_VAR` 只认「整串 `${X}`」（高，error 门禁 fail-open）**：`analyze/lint.mbt::loop_save_findings` 的判据是「`parallel_work_id` 整串以 `${` 开头、以 `}` 结尾」，于是常见写法 `parallel_work_id="job-${nope}"`（固定前缀 + 变量）整段不匹配 ⇒ **不报 error**（lint rc=0，只剩 advisory 的 `W_VAR_UNBOUND`），而同一个名字写成 `${nope}` 才报错——`SYNTAX` 错误码表承诺的 error 对用户输入失效。现改用 `@core.render_sites`（渲染守卫的同一词法真源）：内嵌引用同样报错，`$${nope}` 转义后是字面量不报（escape-wins），日期表达式仍归 `W_DATE_WITHOUT_BIND` 的 warning 口径。（锁：`analyze/lint_test.mbt`「R275: parallel_work_id checks embedded refs and honors $$ escape」三条：内嵌报错 / 已绑定不误报 / `$$` 不报；仓内 temp 变异回退整串判据 → 锁红。）
+- **deps 动态表名只认首字符 ⇒ 幽灵读边（高）**：`analyze/deps.mbt::is_dynamic_table_placeholder` 只看 `FROM`/`JOIN` 后 token 的首字符，于是 `FROM dwd.t_${sfx}`、`FROM "${db}".orders` 走 `table_token`（`is_tbl_char` 不含 `$`/`{`）在占位符处截断，产出**幽灵读边 `dwd.t_`**——不存在的表进 deps / plan statements / lineage / DAG 节点，lint 还给它配一条假 `W_UNCOVERED_DEP`，且不报 `W_DYNAMIC_TABLE`（G1 要消灭的正是这类边）。现按整段表表达式（标识符字符 / `.` / 引号 / `$` / `{` / `}`）判 `{`，前缀与内嵌、加引号与不加引号同一口径；注释起始 `/`、字符串起始 `'`、`,`、`;`、`)` 即止（不把注释/字面量里的 `{` 当表名）。（锁：`analyze/deps_test.mbt`「R275: placeholder inside a dotted table name is dynamic, not a phantom read」，含 JOIN / 引号前缀 / 块注释 / 字面量四类边界对照。）
+- **`--json` 转义漏 C0 控制字符 ⇒ 非法 JSON（中）**：`adapters/cli/cli.mbt::json_escape` 只转义 `" \ \n \r \t`，其余 C0（0x00–0x1F）原样写出；诊断消息会回显用户输入（`E_SINK_UNKNOWN` 回显整条 `--@sink` spec），于是 `lint --json` / `preflight --json` 产出非法 JSON，`JSON.parse` 抛 `Bad control character in string literal`，runner 的结构化诊断通道整体失效。`adapters/mcp` 的同名转义器 R248 已补 `c < 0x20 → \u00XX`，CLI 侧漏了同一半，现补齐。（锁：`adapters/cli/cli_wbtest.mbt`「R275: json_escape escapes every C0 control character」，含既有口径不回退对照。）
+- 三处变异对照均在仓内 `temp/p30/mut`（`.bak` → 改 → 看红 → 整文件还原 → 跑绿，已删）；CLI 端到端复核：`E_PARALLEL_VAR` rc=1、`dwd.t_${sfx}` 只出 `dynamic_table` 无读边、`--json` 可 `JSON.parse`。
 
 ### 巡检修复（2026-12-23，R274）
 

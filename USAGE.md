@@ -178,6 +178,7 @@ vsql deps <template.vsql> [-o deps.txt]
 - **反引号标识符是数据区（R268）**：`` SELECT `x from t` `` 不会产出 `t` 的读边，`` `it's` `` 里的撇号也不会吞掉真正的 `FROM`（与语句切分同一套词法边界）。分区列带壳同样算谓词：`WHERE `dt` = '2026-01-01'` / `WHERE "dt" = …` 不再误报 `full_table_scan`。
 - **括号组前的注释是 trivia（R272）**：`FROM (/* note */ SELECT … FROM ods.t)`、`FROM (\n-- note\nSELECT …)` 仍按查询组解析，子查询的表照常算读边；注释不会被当成组的首个词（旧实现只跳空白，整组被判表达式组、读边全丢）。函数实参里的 `FROM`（`EXTRACT(YEAR FROM dt)`）依旧不算读边。
 - **语句前的注释也是 trivia（R273）**：`--@sql s1` / `-- note` / `/* note */` 在前导行时，`WITH c AS (…) SELECT * FROM c` 的 CTE 别名照常被识别，不会多出 `c` 的幻灵读边与假 `W_UNCOVERED_DEP`（旧实现只跳空白，CTE 清单为空）。
+- **占位符埋在表名里也算动态表（R275）**：判据是**整段表表达式**而不是 token 首字符，所以 `FROM dwd.t_${sfx}`、`FROM "${db}".orders` 与 `FROM ${tbl}` 一样只出 `dynamic_table` 行（不进 read 边、不报 `W_DYNAMIC_TABLE` 之外的东西）。旧实现只看首字符，`dwd.t_${sfx}` 会被截成**幽灵读边 `dwd.t_`**（不存在的表进 deps/plan/lineage/DAG，lint 还给它配一条假 `W_UNCOVERED_DEP`）。注释里的 `{`（`FROM ods.t/*{x}*/`）与字符串字面量里的 `{` 不算表名，真实读边照常保留。已知边界：动态**写**目标（`INSERT INTO dwd.t_${sfx}`）暂无载荷字段承载。
 
 
 输出（`deps examples/daily_etl.vsql`）：
@@ -241,6 +242,9 @@ vsql lint <template.vsql> [-o lint.txt]
 | `W_FULL_TABLE_SCAN` | warning | 读语句未过滤分区类列（dt/ds/pt） |
 | `W_MISSING_ANNOTATION` | warning | 文档有 SQL 但无任何 vsql 注解 |
 | `W_VAR_UNBOUND` | warning | 引用了未绑定的变量名（`${x}` / 裸 `$x` / 裸 `{x}`），lenient 下原样透传给执行器 |
+
+- **`E_PARALLEL_VAR` 判的是「引用」，不是「整串 `${X}`」（R275）**：`parallel_work_id="job-${nope}"` 这种「固定前缀 + 变量」的写法与 `"${nope}"` 同样报 error（退出 1）；`$${nope}` 是转义后的字面量，不报。旧实现只认整串形态，拼接写法里的未定义引用静默通过（只剩 advisory 的 `W_VAR_UNBOUND`）。
+- **`--json` 是合法 JSON，含控制字符也一样（R275）**：诊断消息会回显用户输入（如 `--@sink` 的整条 spec），其中若有 C0 控制字符，一律按 `\u00XX` 转义，`JSON.parse` 可直接解析（旧实现只转义 `"` `\` `\n` `\r` `\t`，其余控制字符裸写 ⇒ 非法 JSON）。
 
 - **`W_VAR_UNBOUND` 只对「名字」报，不对字符串字面量报**：PG 美元引用 `$tag$ … $tag$` 是**字符串**，开标记的 tag 不是变量名——旧实现把 `SELECT $tag$ hi $tag$;` 报成两条一模一样的 `W_VAR_UNBOUND variable \`tag\``（R265 已收口；配对的闭标记整段吞掉，不再逐字符重扫）。裸 `$x` / `{x}` 的提醒保留（渲染器不替换它们，见 §4 占位符裁定）。
 

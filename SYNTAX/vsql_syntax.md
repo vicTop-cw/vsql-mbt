@@ -269,7 +269,7 @@ canonical 两形态:
 | `E_LOOP_UNCLOSED` | error | loop 未收尾 |
 | `E_SAVE_NO_WRITE` | error | 有 save 无写段 |
 | `E_SAVE_LOOP_FIXED` | error | 循环体内 save 路径未含循环变量 |
-| `E_PARALLEL_VAR` | error | `parallel_work_id` 引用未定义变量 |
+| `E_PARALLEL_VAR` | error | `parallel_work_id` 引用未定义变量(判据按引用而非整串形态:`"job-${x}"` 同样生效,`$${x}` 是字面量不报;R275) |
 | `E_RUN_DIALECT` | error | `@run` 家族方言后缀不在可用集 |
 | `E_DATE_UNBOUND` | error | strict 下日期表达式无 base 日期,或 run_date* 未显式绑定 |
 | `E_RENDER_GUARD` | error | `--@render` 守卫断言失败(none 段存在引用 / vars 双向不一致) |
@@ -295,6 +295,7 @@ canonical 两形态:
 | `W_FULL_TABLE_SCAN` | warning | 全表扫描 |
 | `W_MISSING_ANNOTATION` | warning | 缺少必要注解 |
 | `W_DANGLING_AFTER` | warning | `--@after` 悬挂(其后无段可吸附) |
+| `W_DYNAMIC_TABLE` | warning | 动态表名占位(`{X}`/`${X}`,含 `dwd.t_${X}` 这类内嵌形态;依赖图可能漏边,R275) |
 | `E_DANGLING_MODIFIER` | error | 修饰符悬空(其后无段可吸附) |
 
 severity 可经配置块 `lint:` 调整。

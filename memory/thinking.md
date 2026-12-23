@@ -181,3 +181,7 @@ R273 巡检（T0r29，第二十八轮）：本轮三处缺口都是 R272「入�
 ③ 写入不在语句头 ≠ 没有写入：PG 改写的 insert-overwrite 前缀检查只看 trivia 之后的首位，`WITH ... INSERT OVERWRITE TABLE` 的前缀是 with，整条原样漏进 PG 产物（rc=0）。修法要按语义重排：PG 里 CTE 属于 INSERT 语句，所以 DELETE 必须独立在前，`DELETE ...;` + CTE 子句 + `INSERT INTO`。并且守卫要只在「头词是 with」时启用，否则 EXPLAIN 之类会被误改（**放宽匹配前先收紧触发条件**）。
 
 流程侧：本轮两次踩 PowerShell 编码坑——`Get-Content -Raw | Set-Content -Encoding utf8 -NoNewline` 把带中文的 lint.mbt 整篇改写坏了（77 个 parse error，行结构被吞），只能从仓内 temp 备份还原再用 read/edit 重做；后续一律用 [System.IO.File]::ReadAllText/WriteAllText（UTF-8 无 BOM）或 edit 工具，追加测试用「字节追加」避免触碰既有中文注释。变异对照仍走仓内 temp/r28（三份 .bak → 改 → 看红 → 还原 → 跑绿，跑完目录删除），三处各红一次：cte_scan 回退 skip_ws → `2 != 1`；lint 回退 l.text 且去掉 in_data 跳过 → `1 != 0`；with 分支置 false → 输出仍是 INSERT OVERWRITE。全量门：fmt/check rc=0，test --target all = 529/529/529/539（基线 526/526/526/536，+3 条）。
+
+## 2026-12-23T10:59:42Z
+
+R275（T0r31 巡检第三十轮）：主题是「判据只认一种写法」。三处都是文档承诺在**合法输入**上不生效，而不是新语法：① E_PARALLEL_VAR 只认整串 `${X}`，`"job-${nope}"` 静默通过（error 门禁 fail-open）→ 改用 @core.render_sites（与渲染守卫/each_subst_ref 同源，天然 escape-wins）；② deps 动态表名只看 token 首字符，`dwd.t_${sfx}` 被截成幽灵读边 `dwd.t_`（不存在的表进 DAG + 假 W_UNCOVERED_DEP）→ 改按整段表表达式（标识符字符/`.`/引号/`$`/`{}`，遇空白/,/;/)/注释起始/就止）；③ CLI json_escape 漏 C0（mcp 侧 R248 已补，CLI 漏一半）⇒ `--json` 非法 JSON。教训：①「判据的形态自由度」和「判据的入口」是两件事，上一轮修入口，这一轮修形态；② 幽灵边的判据要**先定 token 集合再判内容**，不能只看首字符（首字符判据在「前缀固定 + 变量」这种最自然的写法上必失效）；③ 同一个工具函数存在两份实现时，其修复必须成对落地并各自有锁——跨包共享比双份+锁更容易漂。变异对照三处（仓内 temp/p30/mut，跑完已删）。

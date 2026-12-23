@@ -529,6 +529,49 @@ test "dynamic_table_empty_when_no_placeholder" {
 }
 
 ///|
+/// R275：占位符**埋在表名里**（`dwd.t_${sfx}` / `"${db}".orders`）同样是动态表名。
+///
+/// 旧判据只看 `FROM`/`JOIN` 后 token 的首字符，于是 `FROM dwd.t_${sfx}` 走
+/// `table_token` 在 `$` 处截断，产出一条**幽灵读边** `dwd.t_`（不存在的表进
+/// deps/plan/lineage/DAG，lint 还给它配假 W_UNCOVERED_DEP），并且不报
+/// W_DYNAMIC_TABLE——G1 要消灭的正是这一类边。现整段表表达式统一判据。
+test "R275: placeholder inside a dotted table name is dynamic, not a phantom read" {
+  let r = @analyze.extract_deps(
+    "SELECT * FROM dwd.t_${sfx} WHERE dt='2026-12-01';\n",
+  )
+  let s = r.statements[0]
+  // 不得产出幽灵读边 `dwd.t_`
+  assert_eq(s.reads.length(), 0)
+  assert_eq(s.dynamic_reads.length(), 1)
+  assert_eq(s.dynamic_reads[0], "dwd.t_${sfx}")
+  // JOIN 侧同一口径
+  let j = @analyze.extract_deps(
+    "SELECT * FROM ods.real_tbl JOIN dwd.t_${sfx} ON 1=1;\n",
+  )
+  assert_eq(j.statements[0].reads.length(), 1)
+  assert_eq(j.statements[0].reads[0].table, "ods.real_tbl")
+  assert_eq(j.statements[0].dynamic_reads[0], "dwd.t_${sfx}")
+  // 加引号的库前缀同样不得造边
+  let q = @analyze.extract_deps("SELECT * FROM \"${db}\".orders;\n")
+  assert_eq(q.statements[0].reads.length(), 0)
+  assert_eq(q.statements[0].dynamic_reads.length(), 1)
+  // 对照：全静态表名仍然抽边（不误收）
+  let plain = @analyze.extract_deps("SELECT * FROM dwd.t_20261201;\n")
+  assert_eq(plain.statements[0].reads.length(), 1)
+  assert_eq(plain.statements[0].dynamic_reads.length(), 0)
+  // 边界：紧贴表名的块注释里的 `{` 不是表名的一部分（注释起始 `/` 即止）
+  let commented = @analyze.extract_deps("SELECT * FROM ods.t/*{x}*/;\n")
+  assert_eq(commented.statements[0].reads.length(), 1)
+  assert_eq(commented.statements[0].reads[0].table, "ods.t")
+  assert_eq(commented.statements[0].dynamic_reads.length(), 0)
+  // 边界：字符串字面量里的 `{` 不属于表表达式
+  let literal = @analyze.extract_deps("SELECT * FROM ods.t WHERE c='{' ;\n")
+  assert_eq(literal.statements[0].reads.length(), 1)
+  assert_eq(literal.statements[0].reads[0].table, "ods.t")
+  assert_eq(literal.statements[0].dynamic_reads.length(), 0)
+}
+
+///|
 /// G1：render_deps_text 渲染 dynamic_table 行（CLI deps 输出点名占位符）。
 test "dynamic_table_rendered_in_deps_text" {
   let r = @analyze.extract_deps("SELECT * FROM {dt_tbl};\n")
