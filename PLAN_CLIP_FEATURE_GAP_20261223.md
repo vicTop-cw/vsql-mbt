@@ -45,6 +45,11 @@
 - **落地**：deps 报告补 `dynamic_reads : Array[String]`（替换前的 `{X}`/`${X}` 表名位清单），
   lint 补 `W_DYNAMIC_TABLE`（动态表名⇒依赖图可能漏边，提示人工核对）。
 - **边界**：纯编译期文本分析，不执行不连库。
+- **✅ 已完成（2026-12-23，提交 f64e05a + R275 增强 1db78ea）**：`DepStmt.dynamic_reads` 落地——
+  FROM/JOIN 后 `{X}`/`${X}` 占位探测（不进 reads 避免幽灵边，修复静默丢失）+ `render_deps_text`
+  dynamic_table 行 + lint `W_DYNAMIC_TABLE` warning。R275 增强：`dynamic_placeholder_of` 统一函数
+  （整段表表达式，前缀与内嵌 `dwd.t_${X}` 同一口径）。5 例 deps 测试 + 2 例 lint 测试。
+  门禁 js 542/542 + native 全绿。实测 `{dt_tbl}`/`${part_tbl}`/JOIN 混合均点名，固定表名仍正常 read。
 
 ### G2 · PartitionGrowth 依赖就绪门（中优先，clip Checker 语义）
 
@@ -55,6 +60,10 @@
 - **落地**：@depgate 补 `growth=<col>` 维度（plan 期声明「该依赖表须日增」，产 plan.db 的
   depgate 行带 growth 标记，下游 runtime 执行真校验）；lint/preflight 识别 growth 声明。
 - **边界**：plan 期**声明**语义，真行数比较由下游 runtime 做（vsql-mbt 不连库）。
+- **✅ 已完成（2026-12-23，提交 0f902f3）**：`@depgate growth=<col>` 维度落地——is_known_key
+  白名单 + 解析分支（空值拒 E_CHECK_PARAM）+ opts 构造（need 后 canonical 序）。实测
+  emit-plan checks opts `{"need":"ods.t1","growth":"dt"}` + emit-plan-db SQL checks INSERT 携带。
+  3 例测试（growth opts/空值拒/非 dep 模式 resgate 也收）。门禁 js 540/540 + native 全绿。
 
 ### G3 · SaveMode 4 态显式声明（中优先，clip DataFrameApi 对账）
 
@@ -65,6 +74,11 @@
   目标方言 SQL 按 mode 渲染——overwrite→INSERT OVERWRITE、append→INSERT INTO）；
   mode 非法 fail-closed（E_SAVE_MODE）。
 - **边界**：纯渲染期，真写表由下游 runtime 做。
+- **✅ 已完成（2026-12-23，提交 a729602）**：`SaveSpec.mode` 字段 + `is_valid_save_mode` 白名单
+  校验 + scan.mbt `@save path mode=<m>` 尾部 token 解析（非法 mode fail-closed E_SAVE_MODE，
+  与引号路径形态组合）+ emit/plan.mbt saves JSON 序列化补 mode。5 例测试（mode append/默认
+  overwrite 存量兼容/非法拒/引号组合/白名单）+ 金样 106/121 saves 补 mode:overwrite + CRLF→LF
+  行尾对齐。门禁 js 548/548 + native 561/561 全绿。实测 mode=append 进 plan.json saves。
 
 ### G4 · run_date_std 后缀形态 + 未知变量原样保留对账（低优先，clip SqlRender 对账）
 
@@ -75,6 +89,11 @@
 - **落地**：datefmt 补 `{run_date_std}`/`{run_date_std±N}`（标准日期形态）；lint 对账
   「未知变量原样保留」语义（已有 R261/R265 裁定，补显式测试对账 clip 语义）。
 - **边界**：纯日期计算，不执行。
+- **✅ 已完成（2026-12-23，提交 f3afde2）**：**对账验证非新功能**——`_std` 形态已完整支持
+  （take_std + fmt_date 输出 yyyy-MM-dd）。实测 `run_date_std`→`2026-11-28` / `run_date`→`20261128` /
+  `{unknown_var}` 原样保留（clip SqlRender「未知一律原样保留」语义）。2 例对账测试（run_date_std
+  vs run_date 双形态同源 + looks_like_date_expr run_date_std 族白名单）；未知变量透传已有测试
+  （core_test substitute undefined var passes through 双 ctx）对齐 clip。门禁 js 550/550 全绿。
 
 ### G5 · 缺失配置点名报错（低优先，clip EnvConf 对账）
 
@@ -83,6 +102,13 @@
 - **落地**：credential_refs / project.yaml 校验报错补「一次点名全部缺失项」（与 contract.validate
   「返回全部断链问题」同口径，P5 已有先例）。
 - **边界**：纯校验报错，不连库。
+- **✅ 已完成（2026-12-23，提交 dae3409）**：`parse_config` 加 `cfg_problems` 收集器——
+  credential_refs 校验首停改收集（多凭据配置全错时一次点名全部，clip MissingConfigException
+  「点名所有缺失项」+ contract.validate「返回全部断链问题」同口径）+ `cfg_join_problems` join 报
+  （计数头「N credential ref problem(s)」+ 逐条换行点名）。非法 ref 收集报全但不进
+  credential_refs（fail-closed 语义保持）。结构性错误（malformed line/空值）仍首停（YAML 解析
+  中断后续不可信）。4 例测试（多缺失报全/单缺失/合法全收/非法不消费）。门禁 js 554/554 +
+  native 567/567 全绿。实测 2 处问题一次报全（pg_ref + mysql_ref 全点名）。
 
 ## 3. 明确不汲取（范围纪律，防漂移）
 
