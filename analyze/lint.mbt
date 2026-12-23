@@ -928,19 +928,22 @@ fn loop_save_findings(
         )
       }
     }
-    // E_PARALLEL_VAR:parallel_work_id 引用未定义变量(§2.2)。
-    let pw = lp.parallel_work_id
-    let c_dollar_i = 36
-    let c_lbrace_i = 0x7B
-    let c_rbrace_i = 0x7D
-    let c_dollar = c_dollar_i.to_char().unwrap()
-    let c_lbrace = c_lbrace_i.to_char().unwrap()
-    let c_rbrace = c_rbrace_i.to_char().unwrap()
-    if pw.length() >= 3 &&
-      pw[0].to_int() == c_dollar.to_int() &&
-      pw[1].to_int() == c_lbrace.to_int() &&
-      pw[pw.length() - 1].to_int() == c_rbrace.to_int() {
-      let ref_name = pw[2:pw.length() - 1].trim().to_owned()
+    // E_PARALLEL_VAR:parallel_work_id 引用未定义变量(§2.2 / SYNTAX 错误码表)。
+    // R275: 判据必须是**渲染真源**(`@core.render_sites`)而不是「整串恰好等于
+    // ${X}」的字面形态。旧实现要求 `pw[0..2] == "${"` 且末字符是 `}`，于是拼接
+    // 形态 `parallel_work_id="job-${nope}"`(常见写法：固定前缀 + 变量)整段不
+    // 匹配判据 → **一个未定义引用静默通过**，而同一个名字写成 `${nope}` 才报
+    // E_PARALLEL_VAR；调用方因此拿不到 §2.2 承诺的 error，串行钉定在渲染期才
+    // 炸。render_sites 同时给出 escape-wins 口径(`$${nope}` 渲染后是字面量，
+    // 不是引用，不得报错)与内嵌引用，与 each_subst_ref / 渲染守卫同源。
+    // 日期表达式(`{run_date-1}`)仍归 W_DATE_WITHOUT_BIND 的 warning 口径，
+    // 不在本 error 规则里判(避免把 advisory 升级成 error)。
+    let reported : Array[String] = []
+    for r in @core.render_sites(lp.parallel_work_id) {
+      let ref_name = r.trim().to_owned()
+      if !@core.is_ident(ref_name) || dep_in(reported, ref_name) {
+        continue
+      }
       let mut defined = false
       for (vn, _v) in doc.vars {
         if vn == ref_name {
@@ -948,6 +951,7 @@ fn loop_save_findings(
         }
       }
       if !defined {
+        reported.push(ref_name)
         out.push(
           LintFinding(
             "E_PARALLEL_VAR",

@@ -209,15 +209,11 @@ fn extract_block_deps(
   }
 
   for (pos, line_in_blk) in find_all_words_in(tl, "from") {
-    // G1：动态表名占位探测——`FROM {X}` / `FROM ${X}` 渲染前是占位符，
-    // table_token 会吞掉花括号/is_ident 判非表名 ⇒ 当前静默丢失。先探测占位
-    // 形态收集到 dynamic_reads，不进 reads（避免幽灵边）。
-    let after_from = skip_ws(b.text[pos + 4:])
-    if is_dynamic_table_placeholder(after_from) {
-      dynamic_reads = add_unique_str(
-        dynamic_reads,
-        extract_placeholder_text(after_from),
-      )
+    // G1/R275：动态表名占位探测——`FROM {X}` / `FROM ${X}` / `FROM dwd.t_${X}`
+    // 渲染前都不是真实表，进 reads 就是幽灵边。判据见
+    // `dynamic_placeholder_of`（整段表表达式，前缀与内嵌同一口径）。
+    if dynamic_placeholder_of(b.text[pos + 4:]) is Some(d) {
+      dynamic_reads = add_unique_str(dynamic_reads, d)
       continue
     }
     let tbl = table_token(b.text[pos + 4:])
@@ -232,12 +228,8 @@ fn extract_block_deps(
     }
   }
   for (pos, line_in_blk) in find_all_words_in(tl, "join") {
-    let after_join = skip_ws(b.text[pos + 4:])
-    if is_dynamic_table_placeholder(after_join) {
-      dynamic_reads = add_unique_str(
-        dynamic_reads,
-        extract_placeholder_text(after_join),
-      )
+    if dynamic_placeholder_of(b.text[pos + 4:]) is Some(d) {
+      dynamic_reads = add_unique_str(dynamic_reads, d)
       continue
     }
     let tbl = table_token(b.text[pos + 4:])
@@ -618,44 +610,46 @@ fn add_edge(
 }
 
 ///|
-/// G1：探测 `FROM`/`JOIN` 后的 token 是否动态表名占位——`{X}` 或 `${X}` 形态。
-/// clip vkit SqlParser 对 `{var}`/`${var}` 动态表名标 `dynamic=true` 不猜真实表；
-/// 本仓同口径：占位符不进 reads（避免幽灵边），单独收集到 dynamic_reads。
-/// 判定：skip 掉前导空白后首字符是 `{`（0x7b）或 `$`（0x24）紧跟 `{`。
-fn is_dynamic_table_placeholder(s : StringView) -> Bool {
-  if s.is_empty() {
-    return false
+/// G1/R275：`FROM` / `JOIN` 后的表表达式是否是（含）动态表名占位。
+///
+/// 旧判据只看表表达式 token 的**首字符**（`{` 或 `$`+`{`）：前缀形态
+/// `FROM {X}` / `FROM ${X}` 收进 `dynamic_reads`，可「占位埋在名字里」的常见
+/// 写法 —— `FROM dwd.t_${sfx}`、`FROM "${db}".orders` —— 首字符是普通表名/
+/// 引号，于是 `table_token` 在占位符处截断（`is_tbl_char` 不含 `$`/`{`），
+/// 产出一条**幽灵读边** `dwd.t_`：一张不存在的表进了 deps / plan statements /
+/// lineage / DAG 节点，lint 还照着它配一条假 `W_UNCOVERED_DEP`，而 G1 要消灭
+/// 的正是这一类边（clip `dynamic=true` 同口径）。
+///
+/// 现按整段表表达式判据：从首个非空白字符起收集到空白 / `,` / `;` / `)` 为止，
+/// 段内出现 `{`（`${X}` 与 `{X}` 都含它）即动态；前缀与内嵌、加引号与不加
+/// 引号因此同一口径。返回供 `W_DYNAMIC_TABLE` 点名的人读文本（整段原样），
+/// 无占位符时 `None`。
+fn dynamic_placeholder_of(s : StringView) -> String? {
+  let t = skip_ws(s)
+  if t.is_empty() {
+    return None
   }
-  let c0 = s[0]
-  if c0 == 0x7b { // `{`
-    return true
-  }
-  if c0 == 0x24 && s.length() > 1 && s[1] == 0x7b { // `$` + `{`
-    return true
-  }
-  false
-}
-
-///|
-/// G1：从占位 token 提取人读文本——`{X}` → `{X}`、`${X}` → `${X}`（完整保留
-/// 占位形态供 lint W_DYNAMIC_TABLE 点名；截到配对闭括号或空白为止，防吞后续 SQL）。
-fn extract_placeholder_text(s : StringView) -> String {
-  let n = s.length()
-  let start = if !s.is_empty() && s[0] == 0x24 { 1 } else { 0 } // 跳过 `$`
-  // 从 `{` 起收集到配对 `}` 或空白/分号止
-  let mut j = start
-  while j < n {
-    let c = s[j]
-    if c == 0x7d { // `}` 闭括号——含入后停
-      j = j + 1
+  let n = t.length()
+  let mut i : Int32 = 0
+  while i < n {
+    let c = t[i]
+    if c == 0x20 ||
+      c == 0x09 ||
+      c == 0x0A ||
+      c == 0x0D ||
+      c == 0x2C ||
+      c == 0x3B ||
+      c == 0x29 { // 空白 / `,` / `;` / `)`：表表达式到此为止
       break
     }
-    if c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x3b { // 空白/分号
-      break
-    }
-    j = j + 1
+    i = i + 1
   }
-  (if start == 1 { "$" } else { "" }) + s[start:j].to_owned()
+  let raw = t[0:i].to_owned()
+  if raw.contains("{") {
+    Some(raw)
+  } else {
+    None
+  }
 }
 
 ///|

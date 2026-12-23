@@ -229,6 +229,42 @@ test "w7: parallel_work_id undefined variable is E_PARALLEL_VAR" {
 }
 
 ///|
+/// R275：E_PARALLEL_VAR 的判据是**引用**而不是「整串恰好是 `${X}`」。
+///
+/// 拼接形态 `parallel_work_id="job-${nope}"` 旧实现整段不匹配判据 ⇒ 未定义
+/// 引用静默通过（rc=0、无 error），而同一个名字写成 `${nope}` 才报错；
+/// 转义 `$${nope}` 渲染后是字面量，任何情况下都不是引用（escape-wins）。
+test "R275: parallel_work_id checks embedded refs and honors $$ escape" {
+  let embedded = "--@loop i in 1..2 parallel_work_id=\"job-${nope}\" {\nSELECT ${i};\n--}\n"
+  match @core.scan(embedded) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let text = @analyze.render_lint_text(@analyze.lint(doc, "SELECT 1;\n"))
+      assert_true(text.contains("E_PARALLEL_VAR"))
+      assert_true(text.contains("nope"))
+    }
+  }
+  // 同一名字已绑定 ⇒ 零 E_PARALLEL_VAR（不误报）
+  let bound = "--@var {\n  sfx <- 'a' ;\n--}\n--@loop i in 1..2 parallel_work_id=\"job-${sfx}\" {\nSELECT ${i};\n--}\n"
+  match @core.scan(bound) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let text = @analyze.render_lint_text(@analyze.lint(doc, "SELECT 1;\n"))
+      assert_true(!text.contains("E_PARALLEL_VAR"))
+    }
+  }
+  // `$${nope}` 是转义后的字面量 ⇒ 不是引用，不得报 error
+  let escaped = "--@loop i in 1..2 parallel_work_id=\"$${nope}\" {\nSELECT ${i};\n--}\n"
+  match @core.scan(escaped) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let text = @analyze.render_lint_text(@analyze.lint(doc, "SELECT 1;\n"))
+      assert_true(!text.contains("E_PARALLEL_VAR"))
+    }
+  }
+}
+
+///|
 test "w7: severity overrides upgrade W_UNCOVERED_DEP to error" {
   match @core.scan("SELECT x FROM dwh.dim;\n") {
     Err(e) => abort("unexpected: \{e.code}")

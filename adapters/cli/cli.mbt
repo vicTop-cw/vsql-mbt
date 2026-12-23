@@ -46,7 +46,16 @@ fn[T] die_io(msg : String) -> T {
 ///|
 
 ///|
-/// R205: JSON 字符串转义（反斜杠/引号/控制字符）
+/// R205/R275: JSON 字符串转义（反斜杠/引号/控制字符）。
+///
+/// R275: 与 `adapters/mcp` 的 `json_escape` 同源之前只对齐了「引号/反斜杠/
+/// `\n`/`\r`/`\t`」，**其余 C0 控制字符（0x00–0x1F）原样写出**——JSON 规范
+/// 要求字符串内不得出现裸控制字符，于是 `lint --json` / `preflight --json`
+/// 在诊断消息携带控制字符时（注解 spec 里带 `\u0007` 之类，是**用户输入**：
+/// `EG_SINK` 的消息回显整条 spec）产出**非法 JSON**：`JSON.parse` 直接
+/// 抛 `Bad control character in string literal`，runner 的整个结构化诊断
+/// 通道失效。这是「同一条转义判据两处实现、只在一处收口」的经典形态
+/// （mcp 侧 R248 已补 C0，CLI 侧漏了），现按 `\u00XX` 补齐。
 fn json_escape(s : String) -> String {
   let sb = StringBuilder()
   for ch in s {
@@ -61,6 +70,13 @@ fn json_escape(s : String) -> String {
       sb.write_string("\\r")
     } else if c == 9 {
       sb.write_string("\\t")
+    } else if c < 0x20 {
+      let code = c.to_string(radix=16)
+      sb.write_string("\\u00")
+      if code.length() < 2 {
+        sb.write_string("0")
+      }
+      sb.write_string(code)
     } else {
       sb.write_char(ch)
     }
