@@ -120,6 +120,7 @@
 - 失败语义：未识别函数名 / 参数数量不符 / 括号不配对 → **原样透传**（不报 `E_VAR_BAD_FUNC`）。理由：现网 `@var` 右值可引用 runtime 函数（如 `get_months(run_date, 3)`），编译期不应吞掉或报错，透传留给执行层。
 - 自引用/循环变量（`A <- upper(A)`）由深度闸门（>5 层回退原值）终止，不死循环。
 - 整型参数（`length`/`substr` 起点与长度/`pad` 宽度/`repeat` 次数/`indexof` 起点等）越出 Int32 范围一律记 `BadArg`（不截断、不回绕）；`-2147483648` 这类负向边界同样按越界拒绝。
+- **输出规模上限（R270）**：`repeat` 的输出字符数（`字符数 × 次数`）与 `pad`/`pad_right` 的宽度超过 1,000,000 记 `BadArg`，不得进入物化循环——Int32 内的次数/宽度本身合法，但 `2147483647` 次逐字符写入会挂死渲染器（详见 §AF）。
 - 金样：`tests/golden/project/365_strfunc.{vsql,sql}`；白盒锁 `core/strfunc_wbtest.mbt`，单测 `core/strfunc_test.mbt`。
 
 ## H. 区块单节点与 plan 语句边界（R240–R241）
@@ -281,3 +282,48 @@ R266 把美元引用补进 deps 之后，**语句边界**仍有三份各自为�
 - **`DocSeg.stmts` 必须等于切分器条数**：现在由 `count_stmt_blocks` 给出——顶层 `;` **与空行**都算语句边界。此前只数 `;`，空行分隔（无分号）模板恒得 0，`lint` 按段归属的游标不前进，`W_UNCOVERED_DEP` / `E_ORDER_CONFLICT` 整类静默。
 - **`--@block` 段按 1 条参与归属**：块的 `stmts` 仍报体内语句数（信息量），但 deps 把整个 `--@block … --}` 区域当 1 条语句；`lint` 归属时按 1 计（体内为空按 0）。此前按体内条数计，块段吞掉下一段语句，读表行号报到块起始行。
 - **限制**：跨段（一个段里开、下一个段里闭合）的美元引用仍按段独立扫描——那种模板本身违反「段内一个语句」的直觉；lint 归属只做顺序近似（精确跨文件覆盖属 `build_dag`）。
+
+## AD. 同一条词法边界要落到**每一个**扫描器；段名与分隔符的引用/引号保真（R268）
+
+R267 把「美元引用 / 反引号是数据」收进 `core/sqlscan.mbt` 后，**仍有扫描器没跟上**，以及两处「名字/分隔符」的绑定与定位不保真：
+
+- **依赖反演的词法扫描必须与 `scan_sql_line` 同口径（反引号）**：`analyze/deps.mbt::find_all_words_in` 跳过单/双引号、`--`、`/* */`、`$tag$`，却不认反引号数据区。后果全部是静默的：`` SELECT `x from phantom` `` 出幽灵读边；`` SELECT `it's` AS c FROM real_tbl `` 里撇号把引号状态翻掉，真正的 `FROM` 被吞掉（`plan.deps` 空、rc=0）；`` `a--b` `` 里的 `--` 被当行注释、吞掉行尾真实依赖。规则与 `strip_ident_quotes` 一致：`` `` `` 是一个反引号。**判据**：任何「跳过数据区间」的扫描器都必须同时认识单引号、双引号标识符、反引号标识符、`--`、`/* */`、`$tag$` 六种形态，缺一种就是同一份 SQL 两套结构。
+- **引号标识符的「壳」不属于列名**：`has_partition_predicate` 需要把 `` `dt` `` / `"dt"` 剥壳后再比对分区列（并允许 `BETWEEN` / `IN` / `*_dt` 后缀）。带壳直接比对恒假 → 假报 `full_table_scan`（`W_FULL_TABLE_SCAN` 误报），是「正向自读合法」那一类噪声的反面。
+- **`--@sql <名>` 只绑定紧随段**：`--@block` / `--@loop` 段自带名字，前置 `--@sql` 的待定名必须在**那里**消费掉。漏消费会让名字落到再下一个普通 SQL 段，`--@after f#<名>` 静默指到别的节点（DAG 错边，无任何诊断）。
+- **loop 头部的定界符定位要引号感知**：`--@loop [名](<var>[, '<sep>'])` 的右括号用 `find(")")` 会在分隔符自带 `)`（`--@loop l(x, ')')`）时提前收尾，整行 `E_LOOP_SYNTAX`——语法允许的 `<sep>` 无法表达；`<sep>` 内的 `''` 按一个引号解。
+- **行数口径唯一**：`split_sql_lines` 的行数必须等于 `count_lines`（尾换行不加行）。旧判据 `i + 1 == count_lines(text)` 是偏一，凡以 `\n` 结尾的渲染文本多一行幽灵空行，尾语句（无 `;`）的 `end_line` 落到真实末行之后。
+- **`dialects.default` 是选择器不是方言**：`dialects:` 块里的 `default: <名>` 指定 plain `@run` 用哪个方言（AGENTS §4 / §13），**不得**注册成方言名（否则 `@run_default` 能通过、文档写的开关却不生效）。`resolve_run_dialect` 对空后缀按它解析：缺省 sqlite，指向未注册方言 `E_RUN_CONFIG`，空值 `E_RUN_CONFIG`。
+
+## AE. 日期表达式的**值域**也是输出契约；标识符里「另一种引号」是数据（R269）
+
+R244 已裁定「偏移/计数字面量溢出 Int32 → `InvalidExpr`」，但只堵了**解析**这一半：字面量本身合法、**算式**溢出或算出域外日期时，旧实现照样交给 `fmt_date` 无条件格式化。`--date 20260101` 实测三条（均 rc=0）：`${run_date+2147483647}` → `-58775850622`、`${run_month-24313}` → `00000001`（年 0 月 0）、`${run_month+100000}` → `103590501`（5 位年）。这些字符串既不是 `yyyyMMdd` 也不是 `yyyy-MM-dd`，连渲染器自己的 `is_valid_base_date` 都会拒绝。
+
+- **值域 = `parse_base` 的域（年 1..9999，月 1..12）**：日期表达式的输出形态只有 compact `yyyyMMdd` 与 standard `yyyy-MM-dd`，因此算出的日期越域即 `InvalidExpr`（lenient 原样透传、strict `E_DATE_EXPR`），不得格式化出 4 位以外的年份或 0 月。
+- **日/周系在 Int64 里算，`fmt_z` 是唯一漏斗**：`z0 + off`、`monday + (w-1) + off*7` 一律 `Int32 → Int64` 相加，再经 `min/max_day_number` + `civil_from_days` 校验；Int32 回绕永远没有机会变成输出。
+- **月系 `add_months` 必须双域校验**：`(total / 12, total % 12 + 1)` 只有在 `total ≥ 0` 时才是合法年月；负 `total` 会给出年 0 / 月 0，5 位年份也照样返回。现在 Int64 计算 + 年 `1..9999` 与月 `0..11` 双闸，越界 `InvalidExpr`。
+- **日期列表先判远端再物化**：定步长列表（`days` / `weeks`）先算 `anchor + dir*count*step` 是否在域内，月列表先 `add_months(dir*count)` 试算一次；越界立即 `InvalidExpr`。旧实现先按 count 造数组再排序，`run_days>2147483647` 会跑几个小时（且每一项必然在域外）。
+- **表名以「任意空白」结束，不是只认 ASCII 空格**（`dialect/postgres.mbt` 的 `INSERT OVERWRITE` 重写）：`INSERT OVERWRITE TABLE dwd.t` 换行接 `SELECT` 是普通写法，旧扫描把下一行吞进表名，产出 `DELETE FROM dwd.t\nSELECT;`——**无条件 DELETE 整表**且语法错；`<TAB>PARTITION (...)` 同理丢掉谓词。
+- **标识符里「另一种引号」是数据**（`strip_ident_quotes`）：只剥**开启该 run** 的定界符，并还原同一 delimit 的成对转义；`` `tbl"x` `` / `"a`b"` 都是合法标识符，旧实现把两种引号一起剥，表名静默塌成 `tblx` / `ab`（可与真实表撞名的血缘错），CTE 别名同样受影响。
+
+## AF. 绑定期字符串函数的**输出规模**也是值域；定界符 `{` 与 `$$` 转义同口径（R270）
+
+延续 R269「值域也是契约」：这次三处都是**输出/消费侧没有判据**，而解析侧早已合法，所以全部是静默错误或挂死。
+
+- **绑定期函数不得无界物化**：`repeat` 的次数、`pad`/`pad_right` 的宽度都是 Int32 内的合法整数，但旧实现直接拿它当循环上限——`repeat('ab','2147483647')` / `pad('x','2147483647')` 逐字符写 2^31 次，`emit-sql` 实测 8 s 不返回（挂死，退出码永远不来）。绑定期变量只承载日期/标识/分隔符等元数据，**输出规模上限 1,000,000 字符**（`core/strfunc.mbt::MAX_STRFUNC_OUTPUT`）：`repeat` 用 Int64 先算 `字符数 × 次数`、`pad*` 先判宽度，超限记 `BadArg`（lenient 上层回退原样透传）。判据：凡是「参数直接当循环/分配上限」的函数，都要有一个与语义无关的规模闸。
+- **inline `--@loop` 的体起始 `{` 必须引号感知**：`--@loop l(x, '{') { … --}` 里 `<sep>` 自带的 `{` 会被 `trimmed.find("{")` 误当作体起始，头部截断在引号内、丢失 `)` → 整行 `E_LOOP_SYNTAX`。定位用 `find_unquoted_char`（引号感知 + `''` 转义）。这是 R268「`)` 要引号感知」的同一判据在 `{` 上的补齐：**凡是「找一个定界符」的调用，先问它会不会落在引号里**。
+- **`$${X}` 是转义，不是引用**：渲染层 escape-wins——`$${X}` 输出字面量 `${X}`（`render.mbt` 连紧跟 `$$` 的整个 `{…}` 一起消费），因此 `X` 永远不被替换。`analyze/lint.mbt::each_subst_ref` 旧实现只吞 `$$`，随后把 `{X}` 当单花括号形态提取，对渲染器根本不动的文本报 `W_VAR_UNBOUND` / `W_DATE_WITHOUT_BIND`。lint 的引用提取必须与渲染器的转义消费**同一口径**（吞 `$$` 后再吞一个 `{…}` 组）。
+
+## AG. `FROM` / 分号 / 注释的**语法位置**也是数据区间判据（R271）
+
+「数据区间」裁定（§AB/§AC）此前一直落在**引号与注释**上。本轮三处缺口说明它还差一层：同一个字符/词，换个**语法位置**就不是 SQL 结构。
+
+- **函数实参里的 `FROM` 不是表引用**：`EXTRACT(YEAR FROM dt)`、`SUBSTRING(name FROM 2 FOR 3)`、`TRIM(x FROM y)` 里的 `FROM` 是表达式语法。`deps` 的 `extract_deps`（plan / lineage / lint 的共同输入）把它们当读边，实测各造一条幽灵依赖（`read dt` / `read 2`）。判据：**按括号组分流**——组内首个词是 `SELECT` / `WITH` 的是查询组（子查询、派生表，含 `EXISTS (…)` / `IN (…)`），其中的 `FROM` 是真读边；其余是表达式组，其中的关键字一律不算 SQL 结构。不要用「函数名黑名单」（`EXISTS` / `ANY` 这类关键字形函数会让真实读被误删）。
+- **块注释的 trivia 必须按字符消费，不能按行**：一行里 `/* note */ INSERT …` 的注释与代码共享一行，正是常见的「就地说明」写法。`dialect/postgres.mbt::split_leading_trivia` 按整行判定，把这一整行当注释吞掉，于是 `insert overwrite table` 前缀检查失败、**Spark 语法原样漏进 PostgreSQL 产物且 rc=0**（多行块注释的收尾行同理）。trivia = 空白 / `--` 至行尾 / `/* … */` 整段，逐字符推进；注释前缀逐字保留、代码从第一个真实字符开始。
+- **单句白名单里的 `;` 也走同一裁定**：`@run` 取值要求「只读、单句」，旧判据是裸 `contains(";")`，于是字面量/注释里的分号把合法单句判成多句（`SELECT ';' AS sep`、`SELECT 1 -- a; b` 被拒，`@run` 取不到值）。句数判定必须复用 `split_statements`（引号/注释/美元引用/反引号内的 `;` 不切分），并忽略只有注释的尾块（`SELECT 1; -- done` 仍是一句）。
+
+## AH. 「分类前的 trivia」与「参数的别名/未知值」（R272）
+
+两处缺口都在**入口判定**上：一处把注释当成了内容，一处把未知值默默当成默认值。
+
+- **括号组分类必须先跳过注释 trivia**：`deps` 的 `group_starts_query` 用「组内首个词是不是 `SELECT`/`WITH`」区分查询组与表达式组（§AG）。旧实现只跳空白，因此 `FROM (/* note */ SELECT …)`、`FROM (\n-- note\nSELECT …)` 的首词是注释 → 误判表达式组 → 组内的 `FROM`/`JOIN` 一律不计结构，**子查询的真实表从 deps/plan/lint 里整体消失（rc=0）**。判据：分类前把空白、`--` 行注释、`/* … */` 块注释当作 trivia 消费；`/*` 未闭合按「吞到结尾」处理。注释不是组内容。
+- **`dialect` 参数必须归一后要求有渲染器，未知值不得回退默认**：MCP `vsql_emit` 旧分支只认精确字符串 `"postgres"`，其余（`"pg"`、`"PostgreSQL"`、拼错的 `"sprak"`）全部静默按 Spark 渲染并返回成功——调用方要 PG 却拿到未改写的 `INSERT OVERWRITE TABLE`，且没有任何诊断（「接受即生效」的假绿类）。判据：与 CLI 共用 `@core.parse_dialect_spec` 归一（`pg`/`postgresql`→`pg`、`sparksql`→`spark`、大小写无关），再经 `@dialect.select_dialect` 要求确有渲染器；合法但无渲染器（`sqlite`/`oracle`）与未知名都返回显式工具错误。

@@ -126,13 +126,14 @@ pub fn run_tool(name : String, args : @json.Json) -> (Bool, String) {
     Some(t) =>
       match name {
         "vsql_emit" => {
-          let dialect = get_str(args, "dialect")
-          let dialect_name = match dialect {
-            Some(d) if d == "postgres" => "postgres"
-            _ => "spark"
+          let raw = match get_str(args, "dialect") {
+            Some(d) => d
+            None => "spark"
           }
-          let d = dialect_ref(dialect_name)
-          run_emit(t, d, args)
+          match resolve_emit_dialect(raw) {
+            Err(msg) => (true, msg)
+            Ok(d) => run_emit(t, d, args)
+          }
         }
         "vsql_plan" => run_plan(t, args)
         "vsql_deps" => run_deps(t, args)
@@ -241,12 +242,29 @@ fn render_doc(
 }
 
 ///|
-/// Selects the dialect reference by name.
-fn dialect_ref(name : String) -> &@dialect.Dialect {
-  if name == "postgres" {
-    @dialect.PostgresDialect() as &@dialect.Dialect
+/// Resolves the `vsql_emit` `dialect` argument to a shipped renderer.
+///
+/// R272: the old branch treated **any** value other than the exact string
+/// `"postgres"` as Spark — `dialect:"pg"` (the CLI's own alias),
+/// `"postgresql"`, a mixed-case name or a typo all silently rendered Spark and
+/// exited 0. That is the "accepted but not honoured" fake-green class: a
+/// caller that asked for PostgreSQL got Spark syntax (an `INSERT OVERWRITE
+/// TABLE` not rewritten to `DELETE` + `INSERT INTO`) with no diagnostic.
+/// Normalize through the one dialect parser the rest of the repo uses, then
+/// require a renderer; an unknown/unsupported name is an explicit tool error.
+fn resolve_emit_dialect(raw : String) -> Result[&@dialect.Dialect, String] {
+  let trimmed = raw.trim().to_lower().to_owned()
+  let normalized = if trimmed.is_empty() {
+    "spark"
   } else {
-    @dialect.SparkDialect() as &@dialect.Dialect
+    match @core.parse_dialect_spec(trimmed, 0) {
+      Ok(n) => n
+      Err(e) => return Err(e.code + ": " + e.message)
+    }
+  }
+  match @dialect.select_dialect(normalized) {
+    Ok(d) => Ok(d)
+    Err(msg) => Err(msg)
   }
 }
 

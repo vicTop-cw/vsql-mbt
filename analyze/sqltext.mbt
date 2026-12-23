@@ -15,18 +15,25 @@ pub fn SqlLine::SqlLine(line : Int32, text : String) -> SqlLine {
 
 ///|
 /// Splits rendered SQL into 1-based numbered lines.
+///
+/// R268: `count_lines` is the authority on how many lines the text has (a
+/// trailing newline does not add one). The old guard compared
+/// `i + 1 == count_lines(text)`, which never matched, so every rendered text
+/// ending in `\n` gained a phantom empty last line — the trailing statement's
+/// `end_line` (and any per-line pass) pointed one line past the real end.
 pub fn split_sql_lines(text : String) -> Array[SqlLine] {
-  let ends_nl = text.has_suffix("\n")
-  let parts = text.split("\n")
   let out : Array[SqlLine] = []
+  if text.is_empty() {
+    return out
+  }
+  let total = count_lines(text)
+  let parts = text.split("\n")
   let mut i : Int32 = 0
   for v in parts {
-    let s = v.to_owned()
-    if ends_nl && s.is_empty() && i + 1 == count_lines(text) {
-      i = i + 1
-      continue
+    if i >= total {
+      break
     }
-    out.push(SqlLine(i + 1, s))
+    out.push(SqlLine(i + 1, v.to_owned()))
     i = i + 1
   }
   out

@@ -729,11 +729,25 @@ pub fn run_query_allowed(sql : String) -> Bool {
   if !starts_with_ci(t, "select") && !starts_with_ci(t, "with") {
     return false
   }
-  let mut t2 = t
-  while t2.has_suffix(";") {
-    t2 = t2[0:t2.length() - 1].to_owned()
+  // R271: 分号判定必须走**数据区间**裁定(§AB/§AC 的同一条教训): 旧实现用
+  // `t.contains(";")`, 于是字符串字面量/注释里的分号也把合法单句判成多句 ——
+  // `SELECT ';' AS sep`、`SELECT 1 -- a; b` 一律被拒(合法 @run 取不到值)。
+  // 现在用 `split_statements`(唯一真源: 引号/注释/美元引用/反引号内的 `;` 不
+  // 切分)数语句块, 并忽略**只有注释**的尾块(`SELECT 1; -- done` 仍是一句)。
+  let mut count : Int32 = 0
+  for s in split_statements(t) {
+    let mut st = SqlScanState::initial()
+    let code = StringBuilder()
+    for line in s.split("\n") {
+      let (c, next) = scan_sql_line(line.to_owned(), st)
+      st = next
+      code.write_string(c)
+    }
+    if !code.to_string().trim().is_empty() {
+      count = count + 1
+    }
   }
-  !t2.contains(";")
+  count == 1
 }
 
 ///|

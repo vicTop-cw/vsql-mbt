@@ -854,25 +854,67 @@ fn has_partition_predicate(where_text : StringView) -> Bool {
         j = j + 1
       }
       let word = where_text[s:j].to_owned()
-      if is_partition_like(word) {
-        let rest = skip_ws(where_text[j:])
-        if !rest.is_empty() {
-          let rc = rest[0]
-          if rc == 0x3D || rc == 0x3C || rc == 0x3E || rc == 0x21 {
-            return true
-          }
-          if has_prefix_ci_word(rest, "IN") ||
-            has_prefix_ci_word(rest, "BETWEEN") {
-            return true
-          }
-        }
+      if is_partition_like(word) && predicate_op_follows(where_text, j) {
+        return true
       }
       i = j
+    } else if c == 0x60 || c == 0x22 {
+      // R268: 引号标识符(MySQL/Spark 反引号、PG 双引号)只是列名的壳,判定要
+      // 看壳里的名字。旧实现把反引号当普通字符跳过,于是 `` WHERE `dt` = 'x' ``
+      // 不构成分区谓词 → 假报 `full_table_scan`(W_FULL_TABLE_SCAN 误报)。
+      let (word, next_i) = read_quoted_ident(where_text, i)
+      if is_partition_like(word) && predicate_op_follows(where_text, next_i) {
+        return true
+      }
+      i = next_i
     } else {
       i = i + 1
     }
   }
   false
+}
+
+///|
+/// Reads the quoted identifier starting at `i` (`"` or `` ` ``) and returns
+/// its (already lowercased) inner name plus the index just past the closing
+/// quote. A doubled quote is one literal quote; an unterminated quote runs to
+/// the end of the view.
+fn read_quoted_ident(s : StringView, i : Int32) -> (String, Int32) {
+  let n = s.length()
+  let q = s[i]
+  let mut j = i + 1
+  let mut closed = n
+  while j < n {
+    if s[j] == q {
+      if j + 1 < n && s[j + 1] == q {
+        j = j + 2
+        continue
+      }
+      closed = j
+      break
+    }
+    j = j + 1
+  }
+  // Unterminated: run to the end of the view (`closed` still equals `n`), and
+  // never hand back an index past it.
+  let next_i = if closed >= n { n } else { closed + 1 }
+  (strip_ident_quotes(s[i + 1:closed].to_owned()), next_i)
+}
+
+///|
+/// True when a comparison operator that makes a partition predicate follows
+/// position `pos` (skipping whitespace): `= < > <= >= <> !=` or `IN` /
+/// `BETWEEN`.
+fn predicate_op_follows(s : StringView, pos : Int32) -> Bool {
+  let rest = skip_ws(s[pos:])
+  if rest.is_empty() {
+    return false
+  }
+  let rc = rest[0]
+  if rc == 0x3D || rc == 0x3C || rc == 0x3E || rc == 0x21 {
+    return true
+  }
+  has_prefix_ci_word(rest, "IN") || has_prefix_ci_word(rest, "BETWEEN")
 }
 
 ///|
@@ -955,35 +997,61 @@ fn is_tbl_char(c : UInt16) -> Bool {
 }
 
 ///|
-/// Removes backtick AND double-quote identifier quoting characters.
+/// Removes identifier quoting (backtick / double quote) **one quoted run at a
+/// time**.
 ///
 /// R255: PostgreSQL/Spark identifiers may be double-quoted (`FROM "ods"."t"`)
 /// and the old `table_token` stopped at the `"`, so a quoted table produced NO
 /// dependency edge at all (silent lineage loss). Runs are copied as whole
 /// substrings (non-BMP safe, same rule as R245).
+///
+/// R269: but the quote characters of the **other** style are data, not shells.
+/// The old implementation dropped every backtick and double quote in the
+/// token, so `` `tbl"x` `` (Spark) and `"a`b"` (PG) — both legal identifiers —
+/// lost their inner quote and collapsed to `tblx` / `ab`: a silent lineage
+/// corruption that can collide with a real table of that name. Now only the
+/// delimiter actually opened is closed, and doubling *that* delimiter is still
+/// one literal quote (`"a""b"` -> `a"b`, ```` ``a`` ```` -> `` a` ``).
 fn strip_ident_quotes(s : String) -> String {
   let out = StringBuilder()
   let n = s.length()
-  let mut start : Int32 = 0
+  // 0 = outside any quoted run, otherwise the delimiter that opened it.
+  let mut quote : UInt16 = 0
+  let mut start : Int32 = 0 // start of the pending literal run
   let mut i : Int32 = 0
   while i < n {
     let c = s[i]
-    if c == 0x60 || c == 0x22 {
-      if i > start {
-        out.write_stringview(s[start:i])
+    if quote == 0 {
+      if c == 0x60 || c == 0x22 {
+        if i > start {
+          out.write_stringview(s[start:i])
+        }
+        quote = c
+        i = i + 1
+        start = i
+      } else {
+        i = i + 1
       }
-      // 成对引号是转义(`""` -> `"`,` `` ` -> `` ` ``),只保留一个。
-      if i + 1 < n && s[i + 1] == c {
+    } else if c == quote {
+      if i + 1 < n && s[i + 1] == quote {
+        // 成对引号是转义(`""` -> `"`),只保留一个。
+        if i > start {
+          out.write_stringview(s[start:i])
+        }
         out.write_stringview(s[i:i + 1])
         i = i + 2
         start = i
-        continue
+      } else {
+        if i > start {
+          out.write_stringview(s[start:i])
+        }
+        quote = 0
+        i = i + 1
+        start = i
       }
+    } else {
       i = i + 1
-      start = i
-      continue
     }
-    i = i + 1
   }
   if n > start {
     out.write_stringview(s[start:])
@@ -1150,7 +1218,15 @@ fn find_all_words_in(tl : String, word : String) -> Array[(Int32, Int32)] {
   let mut i : Int32 = 0
   let mut in_quote = false
   let mut in_dquote = false
+  let mut in_backtick = false
   let mut in_block = false
+  // R271: 括号组按「组内首个词是不是 SELECT/WITH」分类 —— 查询括号(子查询 /
+  // 派生表,含 `EXISTS (SELECT …)` / `IN (SELECT …)`)里的关键字是 SQL 结构,
+  // 表达式括号(函数实参列表)里的 `from` 是**表达式语法**,不是表引用:
+  // `EXTRACT(YEAR FROM dt)` / `SUBSTRING(name FROM 2 FOR 3)` / `TRIM(x FROM y)`
+  // 各造一条幽灵读边(`read dt` / `read 2`)。deps 是 plan/lineage/lint 的共同
+  // 输入, 幽灵边会一路污染 DAG 与 W_UNCOVERED_DEP。
+  let groups : Array[Bool] = []
   while i + m <= n {
     let c = tl[i]
     if c == 0x0A {
@@ -1196,6 +1272,24 @@ fn find_all_words_in(tl : String, word : String) -> Array[(Int32, Int32)] {
       i = i + 1
       continue
     }
+    // R268: a backtick identifier (MySQL/Spark `` `a;b` ``) is data too, the
+    // SAME boundary `@core.scan_sql_line` (statement splitting / segment
+    // counting) already honours. Without this the body was scanned as SQL:
+    // `` SELECT `x from phantom` `` reported a phantom read edge,
+    // `` SELECT `it's` FROM t `` flipped the quote state and LOST the real
+    // read edge, and `` `a--b` `` swallowed the rest of the line.
+    // `` `` `` escapes one backtick (same rule as `strip_ident_quotes`).
+    if in_backtick {
+      if c == 0x60 {
+        if i + 1 < n && tl[i + 1] == 0x60 {
+          i = i + 2
+          continue
+        }
+        in_backtick = false
+      }
+      i = i + 1
+      continue
+    }
     if c == 0x27 {
       in_quote = true
       i = i + 1
@@ -1203,6 +1297,11 @@ fn find_all_words_in(tl : String, word : String) -> Array[(Int32, Int32)] {
     }
     if c == 0x22 {
       in_dquote = true
+      i = i + 1
+      continue
+    }
+    if c == 0x60 {
+      in_backtick = true
       i = i + 1
       continue
     }
@@ -1235,15 +1334,78 @@ fn find_all_words_in(tl : String, word : String) -> Array[(Int32, Int32)] {
     if c == first && word_at(tl, i, word) {
       let prev_ok = i == 0 || !is_ident_char(tl[i - 1])
       let next_ok = i + m == n || !is_ident_char(tl[i + m])
-      if prev_ok && next_ok {
+      if prev_ok && next_ok && !in_expression_group(groups) {
         out.push((i, line))
         i = i + m
         continue
       }
     }
+    if c == 0x28 {
+      groups.push(group_starts_query(tl, i + 1))
+    } else if c == 0x29 {
+      if groups.length() > 0 {
+        let _ = groups.pop()
+      }
+    }
     i = i + 1
   }
   out
+}
+
+///|
+/// True when the innermost open parenthesis is an **expression** group (a
+/// function argument list) rather than a query group (subquery / derived
+/// table). A keyword found there is not SQL structure (R271).
+fn in_expression_group(groups : Array[Bool]) -> Bool {
+  if groups.length() == 0 {
+    false
+  } else {
+    !groups[groups.length() - 1]
+  }
+}
+
+///|
+/// Decides whether the parenthesis group starting at `from` is a query group:
+/// true when its first word is `SELECT` or `WITH` (identifier-bounded,
+/// case-insensitive). `tl` is already lowercased.
+///
+/// R272: comments are trivia, not the group's first word. The old scan only
+/// skipped whitespace, so a perfectly legal `FROM (/* note */ SELECT …)` or
+/// `FROM (\n-- note\nSELECT …)` classified the group as an **expression**
+/// group; every keyword inside it was then treated as non-structure and the
+/// subquery's real `FROM` produced no read edge at all (deps/plan/lint all
+/// saw zero tables, rc=0). Skip `--` line comments and `/* … */` blocks too.
+fn group_starts_query(tl : String, from : Int32) -> Bool {
+  let n = tl.length()
+  let mut i = from
+  let mut scanning = true
+  while i < n && scanning {
+    let c = tl[i]
+    if c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D {
+      i = i + 1
+    } else if c == 0x2D && i + 1 < n && tl[i + 1] == 0x2D {
+      while i < n && tl[i] != 0x0A {
+        i = i + 1
+      }
+    } else if c == 0x2F && i + 1 < n && tl[i + 1] == 0x2A {
+      i = i + 2
+      let mut closed = false
+      while i + 1 < n {
+        if tl[i] == 0x2A && tl[i + 1] == 0x2F {
+          i = i + 2
+          closed = true
+          break
+        }
+        i = i + 1
+      }
+      if !closed {
+        i = n
+      }
+    } else {
+      scanning = false
+    }
+  }
+  has_prefix_ci_word(tl[i:], "select") || has_prefix_ci_word(tl[i:], "with")
 }
 
 ///|

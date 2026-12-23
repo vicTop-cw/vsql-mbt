@@ -434,3 +434,119 @@
 
 ### FIXED(2026-12-22T11:08:01Z / BUG-83, BUG-84, BUG-85, BUG-86)
 - evidence: 真源：新建 core/sqlscan.mbt（dollar_quote_open / dollar_quote_end / scan_sql_line / count_stmt_blocks = 唯一词法边界）；core/split.mbt 加反引号+美元引用；analyze/sqltext.mbt 改用 @core.scan_sql_line；analyze/deps.mbt 改用 @core.dollar_quote_end；core/scan.mbt sql 段 stmts 改用 count_stmt_blocks；analyze/lint.mbt 新增 deps_stmts_of（block 段按 1 计）。回归锁：core/core_test.mbt「sqlscan: dollar-quote and backtick boundaries are data (R267)」「split_statements: dollar-quoted and backtick regions never split (R267)」；analyze/analyze_test.mbt「split_stmt_blocks: dollar-quoted body is data (R267)」「split_stmt_blocks and count_stmt_blocks agree (R267)」；analyze/lint_test.mbt「w7: blank-line separated statements each report W_UNCOVERED_DEP (R267)」「w7: block segment does not swallow the next segment's statement (R267)」。仓内 temp/r22/mut 四份变异对照（dollar 置 None→6 红含 R266 三条；deps_stmts_of 回退→1 红 1!=5；sql 段计数回退→1 红 0!=2；反引号分支关掉→1 红 2!=1）跑完即删；全量 moon test --target all 506/506/506/516 全绿。
+## BUG-87 [2026-12-22T14:02:31Z] [high] FIXED
+- summary: [R268] analyze/deps.mbt::find_all_words_in 不认反引号数据区：幽灵读边 / 丢失读边（plan.deps 失真，rc=0 无诊断）
+- detail: R267 把「美元引用/反引号是数据」收进 core/sqlscan.mbt（语句切分/段计数/方言切分共用），但 deps 的关键词扫描仍只跳过单引号、双引号、--、/* */、$tag$。三种实测症状（native CLI）：
+1) SELECT `x from phantom_tbl` AS c; → 幽灵 read 边 phantom_tbl + full_table_scan=true（应为空）；
+2) SELECT `it's` AS c FROM real_tbl; → 撇号把引号状态翻成开启，真正的 FROM 被吞掉，deps 输出为空（plan.json deps=[]）；
+3) SELECT `a--b` AS c FROM real_tbl; → `--` 被当行注释，吞掉行尾真实的 FROM real_tbl。
+同一段 SQL 因此在 plan 里一种结构、在 deps/lint 归属里另一种。修：find_all_words_in 增加反引号数据区状态（`` 转义 = 一个反引号，与 strip_ident_quotes 同规则）。
+- reported_by: deveco
+## BUG-88 [2026-12-22T14:02:56Z] [medium] FIXED
+- summary: [R268] has_partition_predicate 不认引号分区列：WHERE `dt` = 'x' 误报 full_table_scan（W_FULL_TABLE_SCAN 假阳性）
+- detail: has_partition_predicate 用 is_ident_char 扫词，反向引号/双引号标识符被拆散后列名连壳一起比对：is_partition_like("`dt`") 恒假，于是 WHERE `dt` = '2026-01-01' 与 WHERE "dt" = '…' 都被判「没有分区谓词」→ s.full_table_scan=true → lint 报 W_FULL_TABLE_SCAN（同一语句去掉引号则不报）。修：新增 read_quoted_ident（剥壳 + ``/"" 转义）与 predicate_op_follows（= < > <= >= <> != / IN / BETWEEN 统一判定），引号列名参与分区判定。
+- reported_by: deveco
+
+### FIXED(2026-12-22T14:04:59Z / BUG-87, BUG-88)
+- evidence: analyze/deps.mbt：find_all_words_in 新增反引号数据区状态（`` 转义）；has_partition_predicate 新增引号标识符分支 + read_quoted_ident / predicate_op_follows 两个新函数。回归锁 analyze/deps_test.mbt「backtick identifiers are data for the keyword scan (R268)」「quoted partition column is still a partition predicate (R268)」；变异对照（仓内 temp/deps.mbt.bak 备份后）分别把反引号开启分支置 false、把引号分支改 false，各红 1 条，还原后全绿。实机 native CLI 复验：bt8 幽灵边消失、bt12 读边恢复、bt13/bt14 输出一致。
+## BUG-89 [2026-12-22T14:03:20Z] [high] FIXED
+- summary: [R268] --@sql 段名漏给下一个段：前置 --@block/--@loop 时不消费，--@after f#名 静默指错节点
+- detail: core/scan.mbt::group_segments 只在 flush 普通 SQL 段时清 pending_name；BlockStart / LoopStart 分支清 pending_afters/transform/sink/dialect/render 却漏了 pending_name。于是
+  --@sql frag
+  --@block b { SET a=1; --}
+  SELECT 1;
+产生段 [block(name=b), sql(name=frag)]：`--@sql frag` 静默绑到块之后的普通段（实测 doc_segs[1].name = "frag"）。后果：`--@after f#frag` 解析到 seg#2 而非作者所指的块（seg#1），DAG 连错边且无任何诊断。修：块/循环分支消费 pending_name。
+- reported_by: deveco
+
+### FIXED(2026-12-22T14:05:24Z / BUG-89)
+- evidence: core/scan.mbt::group_segments 的 BlockStart / LoopStart 两个分支各补 pending_name = \"\"（消费待定段名，与既有的 pending_afters/transform/sink/dialect/render 清空并列）。回归锁 tests/seg_name_test.mbt 三条测试（块段消费、循环段消费、普通段仍正常绑定）；变异前实测 doc_segs[1].name == \"frag\"（失败 `\"frag\" != \"\"`），修复后 tests 包 145/145 绿。
+## BUG-90 [2026-12-22T14:03:41Z] [medium] FIXED
+- summary: [R268] --@loop paren 头部右括号不引号感知：分隔符含 ')' 无法表达（E_LOOP_SYNTAX）；<sep> 内 '' 未折一
+- detail: paren 形态 `--@loop [名](<var>[, '<sep>'])` 用 after.find(")") 定位头部右括号：分隔符本身含 `)`（--@loop l(x, ')')）时头部在引号内提前收尾，随后 sep_part 不是成对引号 → 整行 E_LOOP_SYNTAX（实测）。语法允许的 <sep> 无法表达。顺带：<sep> 内的 `` 转义从不折一，'a''b' 得到 a''b（应为 a'b），发出的 SQL 胶水多一个引号。修：新增 find_close_paren（引号感知 + '' 转义）与 unquote_single。
+- reported_by: deveco
+
+### FIXED(2026-12-22T14:05:42Z / BUG-90)
+- evidence: core/scan.mbt：新增 find_close_paren（引号感知 + '' 转义）替换 paren 头部的 after.find(\")\")，新增 unquote_single 处理 <sep> 内的 ''。回归锁 core/core_test.mbt「scan R268: paren sep may contain a closing paren」（含 ')' 分隔符、'' 折一、分隔符后再接 parallel_work_id 三断言）；变异把 find_close_paren 的引号开启分支置 false → 红 1 条（E_LOOP_SYNTAX），还原后 core 188/188 绿。
+## BUG-91 [2026-12-22T14:04:03Z] [low] FIXED
+- summary: [R268] split_sql_lines 尾空行判据偏一：以 \n 结尾的渲染文本多一行幽灵空行，尾语句 end_line 错位
+- detail: analyze/sqltext.mbt::split_sql_lines 想跳过「尾换行产生的空片段」，判据写成 `ends_nl && s.is_empty() && i + 1 == count_lines(text)`。对 "a\nb\n"：parts=["a","b",""]、count_lines=2，i=2 时 3 != 2，判据永不成立 → 多推一行幽灵空行（实测 "a\nb\n" 得 3 行，"SELECT 1\n" 得 2 行），与 count_lines 文档（尾换行不加行）自相矛盾。后果：split_stmt_blocks 尾块 end_line 落到真实末行之后（无 `;` 的尾语句终端）。修：以 count_lines 为唯一行数口径截断。
+- reported_by: deveco
+## BUG-92 [2026-12-22T14:04:22Z] [high] FIXED
+- summary: [R268] project.yaml 的 dialects.default 不生效且被注册成幽灵方言：plain @run 恒 sqlite，@run_default 反而通过
+- detail: AGENTS §4 / PLAN_DAG_MODES §13 写「@run（走配置 dialects.default，缺省 sqlite）」，但 core/config.mbt::parse_config 把 dialects 块里的 `default: <名>` 当普通方言名推入注册表：
+1) 文档写的开关从未生效——resolve_run_dialect(cfg, "") 恒返回 sqlite（实测 default: pg 时仍 sqlite）；
+2) 多出一个幽灵方言名 default（has_dialect(cfg,"default")=true，@run_default 会通过）；
+3) VsqlConfig 没有承载 default 的字段。
+修：新增 VsqlConfig.default_dialect；parse_config 把 default 条目解析成选择器（不注册、不改 cur_dialect、空值 E_RUN_CONFIG）；resolve_run_dialect 对空后缀按它解析（指向未注册方言仍 E_RUN_CONFIG）。已知缺口：CLI run 子命令的 @run 求值链尚未接该解析结果（W8 runtime 面）。
+- reported_by: deveco
+
+
+### FIXED(2026-12-22T14:06:03Z / BUG-91, BUG-92)
+- evidence: BUG-91：analyze/sqltext.mbt::split_sql_lines 改以 count_lines 为唯一行数口径（空文本直接返回空，循环 i < total 截断）；回归锁 analyze/analyze_test.mbt「split_sql_lines: trailing newline adds no phantom line (R268)」，变异前实测 \"a\\nb\\n\" 得 3 行（失败 `2 != 1`）。BUG-92：core/config.mbt 新增 VsqlConfig.default_dialect，parse_config 把 default 条目解析成选择器（空值 E_RUN_CONFIG），resolve_run_dialect 对空后缀按它解析；回归锁 core/config_test.mbt「config R268: dialects.default drives plain @run, is not a dialect name」（default→pg、无幽灵 default 方言、显式后缀优先、缺省 sqlite、未注册 E_RUN_CONFIG、空值 E_RUN_CONFIG、行尾注释）；变异把 name == \"default\" 置 false → 红 1 条。全量 moon test --target js 514/514 绿。
+## BUG-93 [2026-12-22T16:12:53Z] [high] FIXED
+- summary: datefmt 日/周偏移在 Int32 里裸加且算出的日期无域校验 → 静默输出非法日期（-58775850622 / 103590501）
+- detail: 实测（emit-sql --date 20260101，rc=0）：`${run_date+2147483647}` → `-58775850622`；`${run_date-1000000}` → `-7120204`；`${run_date_std+3000000}` → `10239-09-22`（5 位年）。根因：eval_date_expr 的 DDate/DDay/DWeek/DWeekBegin/DWeekEnd 分支用 `z0 + spec.off`（Int32）直接相加，回绕后交给 civil_from_days，再用 fmt_date 无条件格式化；而 parse_base 只接受 4 位年份（1..9999），文档化的输出形态只有 yyyyMMdd / yyyy-MM-dd。于是一个渲染器自己 is_valid_base_date 会拒绝的日期被它自己产出，且 strict 模式也不报 E_DATE_EXPR。修法：新增 min/max_day_number + fmt_z 单一漏斗（Int64 计算、域内校验，越界 InvalidExpr）。
+- reported_by: deveco
+## BUG-94 [2026-12-22T16:12:58Z] [high] FIXED
+- summary: datefmt add_months 无域校验 → 月系偏移产出 00000001（月=0）与 5 位年份
+- detail: 实测（emit-sql --date 20260101，rc=0）：`${run_month-24313}` → `00000001`（年 0 月 0 日 1，total = 24312-24313 = -1，`%` 向零截断得 0）；`${run_month+100000}` → `103590501`。add_months 返回 `(total/12, total%12+1)` 后 fmt_date 无条件格式化，月/年都不在域内也不报错。修法：Int64 计算 + 年 1..9999、月 0..11 双域校验，越界 InvalidExpr。run_month/run_month_begin/run_month_end/月份列表共用该助手，一并收口。
+- reported_by: deveco
+## BUG-95 [2026-12-22T16:13:15Z] [high] FIXED
+- summary: 日期列表先物化再判域 → run_days>2147483647 挂死而不是报 InvalidExpr
+- detail: 实测 `moon test` 之外的 CLI 探针：`emit-sql --date 20260101` 对 `${run_days>2147483647}`（文件名 temp/r24/d4.vsql）10 秒内不返回（Start-Job 超时判 HANG）——列表分支先按 count 物化数组再排序，2^31 次迭代 = 长时间占用 + 内存爆炸，而该列表的每一个元素都必然落在域外（合法域只有 9999 年 ≈ 3.65M 天）。修法：定步长列表（days/weeks）先算远端 `anchor + dir*count*step` 是否在域内、月列表先 `add_months(dir*count)` 试算一次，越界立即 InvalidExpr（现在是瞬时返回、rc=0 透传）。
+- reported_by: deveco
+## BUG-96 [2026-12-22T16:13:21Z] [high] FIXED
+- summary: postgres 重写的表名扫描只认空格 → 换行/TAB 被吞进表名，产出无条件 DELETE（数据丢失）
+- detail: 实测（dialect --dialect postgres，rc=0）：`INSERT OVERWRITE TABLE dwd.t\nSELECT * FROM ods.s;` →
+`DELETE FROM dwd.t\nSELECT;\nINSERT INTO dwd.t\nSELECT * FROM ods.s;`（表名吞了下一行 → 无条件 DELETE 整表 + 语法错，数据丢失级）。`INSERT OVERWRITE TABLE dwd.t<TAB>PARTITION (dt='x')` →
+`DELETE FROM dwd.t\tPARTITION;`（分区谓词整段丢失）。根因：表名扫描 `while core[i].to_int() != 32` 只认 ASCII 空格，TAB/LF/CR 都算表名字符。修法：改用 is_space_code 四类空白。（MCP/playground 的 transform_document 走同一函数，自动收口。）
+- reported_by: deveco
+## BUG-97 [2026-12-22T16:13:37Z] [medium] FIXED
+- summary: deps strip_ident_quotes 剥掉「另一种引号」→ 引号标识符被吞成别的表名（血缘撞车）
+- detail: 实测（deps，rc=0）：`SELECT * FROM `tbl"x`;` → `read tblx`；`SELECT * FROM "a`b";` → `read ab`。即另一种引号风格出现在标识符里时被当成外壳剥掉，表名静默变成 `tblx` / `ab`——可能与真实存在的同名表撞车（血缘/plan deps 全错）。同名缺陷同时影响 CTE 别名（`WITH "c`x" AS ...` 会与 `FROM "c`x"` 不匹配 → 幽灵 read 边）。根因：strip_ident_quotes 对 token 里出现的**每一个**反引号/双引号都剥，而不是只剥真正开启/闭合它的那个定界符。修法：按「当前开启的定界符」状态机逐 run 处理，成对定界符仍还原成一个字面引号（`"a""b"` → `a"b`），另一种引号原样保留；run 仍整段复制（非 BMP 安全）。
+- reported_by: deveco
+
+
+## BUG-98 [2026-12-23T00:00:00Z] [high] FIXED
+- summary: [R270] repeat/pad/pad_right 按 Int32 参数无界物化 → emit-sql 挂死（2^31 次逐字符写）
+- detail: 绑定期字符串函数的次数/宽度只做了 Int32 域校验（R239），没做输出规模判据。实测（native CLI，Start-Job 8s 超时）：`--@var { out <- repeat('ab', '2147483647') --}` 与 `pad('x','2147483647')` 的 emit-sql 均判 HANG（不返回、退出码不来；pad_right 同一循环）。绑定期变量只承载日期/标识/分隔符等元数据，超 1,000,000 字符必是笔误。修：新增 MAX_STRFUNC_OUTPUT=1000000，repeat 用 Int64 先算 字符数×次数、pad/pad_right 先判宽度，超限 BadArg（lenient 上层回退原样透传）。
+- reported_by: deveco
+## BUG-99 [2026-12-23T00:00:02Z] [medium] FIXED
+- summary: [R270] 单行 --@loop 体起始 `{` 定位不引号感知：分隔符含 `{` 的合法写法被判 E_LOOP_SYNTAX
+- detail: 实测 `--@loop l(x, '{') { SELECT '${x}'; --}` → `scan error: [E_LOOP_SYNTAX]`。inline 分支用 `trimmed.find("{")` 找体起始大括号，命中 <sep> 引号内的 `{`，头部被截成 `--@loop l(x, '`（丢失 `)`），后续按 paren 头部解析失败。非 inline 的同一分隔符写法正常（对照）。与 R268 的 `find(")")` 同族：定界符定位必须引号感知。修：新增 find_unquoted_char（引号感知 + '' 转义）替换该 find。
+- reported_by: deveco
+## BUG-100 [2026-12-23T00:00:04Z] [medium] FIXED
+- summary: [R270] lint 不认 `$${X}` 转义：对渲染层原样输出的字面量报 W_VAR_UNBOUND / W_DATE_WITHOUT_BIND
+- detail: 渲染层 escape-wins：`$${X}` 输出字面量 `${X}`（render.mbt 吞掉紧跟 `$$` 的整个 `{…}`，不做替换）。实测 `SELECT '$${nope}' AS x;` 经 emit-sql 输出 `SELECT '${nope}' AS x;`（未替换），但 lint 报 `W:1 W_VAR_UNBOUND variable \`nope\``；同口径的 `$${run_date+1}`（无 run_date 绑定时）会报 W_DATE_WITHOUT_BIND。根因 each_subst_ref 只吞 `$$` 两字符，随后把 `{X}` 当单花括号形态提取。修：吞 `$$` 后再吞一个 `{…}` 组（与渲染器同一消费口径）。
+- reported_by: deveco
+
+### FIXED(2026-12-23T00:00:10Z / BUG-98, BUG-99, BUG-100)
+- evidence: 真源：core/strfunc.mbt（MAX_STRFUNC_OUTPUT + repeat Int64 乘积闸 + pad/pad_right 宽度闸）、core/scan.mbt（新增 find_unquoted_char；inline loop 体起始 `{` 改引号感知定位）、analyze/lint.mbt（each_subst_ref 吞 `$$` 后连吞 `{…}`）。回归锁：core/strfunc_test.mbt「eval_str_func: oversized repeat/pad output is rejected, not materialized (R270)」、core/core_test.mbt「scan R270: inline loop sep may contain a brace」、analyze/lint_test.mbt「lint: $$ escape suppresses placeholder refs (R270)」（三者各含一条「正常形态不受影响」对照）。变异对照（仓内 temp/r25 备份→改→看红→还原→删）：上限改 5 → 红 2 条；find_unquoted_char 引号分支置 false → 红 1 条（E_LOOP_SYNTAX）；lint 吞 `{…}` 分支置 false → 红 1 条。挂死路径用 CLI Start-Job 8s 超时实测：修复前 HANG / 修复后瞬时返回（lenient 透传）。全量门：moon fmt --check rc=0、moon check --deny-warn rc=0、moon test --target all = 521/521/521/531 全绿。
+
+### FIXED(2026-12-22T16:13:55Z / BUG-93, BUG-94, BUG-95, BUG-96, BUG-97)
+- evidence: 真源：core/datefmt.mbt（新增 MIN_YEAR/MAX_YEAR、min/max_day_number、fmt_z 单一格式化漏斗；DDate/DDay/DWeek* 全改 Int64 计算；add_months 改 Result + 年月双域校验；日期列表先算远端再物化）、dialect/postgres.mbt（表名扫描改用 is_space_code）、analyze/deps.mbt（strip_ident_quotes 改「当前定界符」状态机，仅剥开启它的引号）。回归锁：core/datefmt_test.mbt「out-of-domain arithmetic is rejected, not formatted (R269)」+「month offsets across years stay correct (R269)」、dialect/dialect_test.mbt「newline/TAB after table name (R269)」、analyze/deps_test.mbt「quote chars inside the other identifier style are data (R269)」（含非 BMP 与 CTE 别名对照）。变异对照（全部在仓内 temp/r24 备份→改→看红→还原→跑绿）：fmt_z 域闸拆掉→2 例红；add_months 域闸拆掉→2 例红；postgres 回退 `!= 32`→1 例红；strip_ident_quotes 回退「任意引号即闭合」→1 例红。全量门：moon fmt --check rc=0、moon check --deny-warn rc=0、moon test --target all = 518/518/518/528 全绿（--release 同读数）。
+## BUG-101 [2026-12-22T23:24:59Z] [high] FIXED
+- summary: deps 把函数实参里的 FROM 当表引用 → EXTRACT/SUBSTRING 各造一条幽灵读边
+- detail: repo=vsql-mbt。analyze/deps.mbt::find_all_words_in 只认数据区间（引号/注释/美元引用/反引号），没有括号模型，于是任何 from 词都当读边：`SELECT EXTRACT(YEAR FROM dt) AS y, SUBSTRING(name FROM 2 FOR 3) AS s FROM ods.real_tbl WHERE dt = '2026-12-01';` 实测 deps 输出 `S1: read dt` + `S1: read 2` + `S1: read ods.real_tbl`（rc=0）。deps 是 plan/lineage/lint 的共同输入，幽灵边会污染 DAG 节点与 W_UNCOVERED_DEP。
+## BUG-102 [2026-12-22T23:25:14Z] [high] FIXED
+- summary: PG 重写的前缀 trivia 按行判定 → 同行块注释吞掉整条 INSERT OVERWRITE，Spark 语法漏进 PG 产物
+- detail: repo=vsql-mbt。dialect/postgres.mbt::split_leading_trivia 按「整行」判定注释与空白：`/* note */ INSERT OVERWRITE TABLE dwd.t SELECT * FROM ods.s;`（注释与语句同一行）被整行当 trivia 吞掉，core 为空 → 前缀检查失败 → 语句原样返回。实测 `emit-sql --dialect postgres` 输出仍是 Spark 语法（rc=0、无诊断）；多行块注释的收尾行带代码同理。
+## BUG-103 [2026-12-22T23:25:26Z] [medium] FIXED
+- summary: run_query_allowed 用裸 contains(";") 判单句 → 字面量/注释里的分号把合法 @run 单句拒掉
+- detail: repo=vsql-mbt。core/render.mbt::run_query_allowed（@run 取值单句白名单）用裸 `t.contains(";")` 判多语句，字符串/注释/美元引用/反引号里的分号也被算作语句边界，于是合法单句被拒：`SELECT ';' AS sep`、`SELECT 1 -- a; b`、`SELECT $tag$ a;b $tag$` 全返回 false（合法 @run 取不到值）。
+
+
+### FIXED(2026-12-22T23:25:47Z / BUG-101, BUG-102, BUG-103)
+- evidence: 真源与锁（R271，三处均带变异对照 + JS 产物端到端复核）：① analyze/deps.mbt::find_all_words_in 新增括号组分流（group_starts_query / in_expression_group）：组内首个词 SELECT/WITH = 查询组（子查询/派生表/EXISTS/IN 里的 FROM 仍算真读边），其余 = 表达式组（函数实参里的关键字不算结构）；锁 analyze/deps_test.mbt「expression FROM inside a function call is not a read edge (R271)」（含子查询 EXISTS/IN 仍读 2 表、分区谓词仍生效的对照），变异关掉该分支 → 红 `3 != 1`，还原全绿；CLI 实测 p7 只输出 `S1: read ods.real_tbl`。② dialect/postgres.mbt::split_leading_trivia 改为逐字符消费 trivia（空白 / `--` 至行尾 / `/* … */` 整段，注释前缀逐字保留），锁 dialect/dialect_test.mbt「rewrite_insert_overwrite: same-line block comment does not disable it (R271)」（同行注释 + 多行注释收尾行带代码 + transform_document 文档级），变异恢复「跳到行尾」→ 红 1 条，还原全绿；CLI 实测 `emit-sql --dialect postgres` 输出 `/* note */ DELETE FROM dwd.t;` + `INSERT INTO dwd.t SELECT * FROM ods.s;`。③ core/render.mbt::run_query_allowed 改用 split_statements（唯一词法真源）+ 忽略只有注释的尾块，锁 core/core_test.mbt「run_query_allowed: semicolons inside data are not statement boundaries (R271)」，变异加回 contains(";") → 红 2 条，还原全绿。全量门禁：moon fmt --check rc=0、moon check --deny-warn rc=0、moon test --target all = 524/524/524/534 全绿（较基线 521/521/521/531 新增 3 条），moon build --target js rc=0 且 cli.js doctor all checks passed。
+## BUG-104 [2026-12-23T02:32:54Z] [high] FIXED
+- summary: deps group_starts_query 只跳过空白、不跳过注释：子查询首个词是注释时整组被当成表达式组，真实读边全丢
+- detail: analyze/deps.mbt::group_starts_query 决定括号组是查询组(组内首词 SELECT/WITH)还是表达式组。旧实现只跳空白与换行：`SELECT * FROM (/* note */ SELECT id FROM ods.inner_tbl) x;` 与 `FROM (\n-- note\nSELECT ...)` 首词是注释 → 判表达式组 → 组内 FROM/JOIN 一律不计结构 → deps 输出为空（plan / lineage / lint 全部看不到表，rc=0）。实测 CLI deps 对普通子查询输出 `S1: read ods.inner_tbl`，加一行注释后输出空。
+- reported_by: deveco
+## BUG-105 [2026-12-23T02:32:55Z] [medium] FIXED
+- summary: MCP vsql_emit 的 dialect 参数把除精确 "postgres" 外的一切值静默当 spark（pg/postgresql/大小写/拼错都假绿）
+- detail: adapters/mcp/mcp.mbt::run_tool 的 vsql_emit 分支：`Some(d) if d == "postgres" => postgres, _ => spark`。于是 dialect="pg"（CLI 自己的别名）、"PostgreSQL"、"sprak"（拼错）全部静默渲染 Spark 并返回成功：调用方要 PG，却拿到未改写的 `INSERT OVERWRITE TABLE`（本应是 DELETE+INSERT），没有任何诊断。这正是仓库反复收口的「接受即生效 / 未知必须报错」假绿类。修法：与 CLI 共用 @core.parse_dialect_spec 归一，再经 @dialect.select_dialect 要求有渲染器；未知/无渲染器 → 显式工具错误。
+- reported_by: deveco
+
+
+### FIXED(2026-12-23T02:34:08Z / BUG-104, BUG-105)
+- evidence: BUG-104 真源 analyze/deps.mbt::group_starts_query 改为跳过 `--` 行注释与 `/* */` 块注释再判首词，回归锁 analyze/deps_test.mbt「comment before SELECT does not hide a subquery read edge (R272)」（含 `/* */` 与 `\n-- …` 两种注释形态，并对照函数实参 FROM 仍不算读）；仓内 temp/r27 变异（禁掉注释分支）→ 该锁红 `0 != 1`，还原全绿。BUG-105 真源 adapters/mcp/mcp.mbt::resolve_emit_dialect（@core.parse_dialect_spec 归一 + @dialect.select_dialect 要求渲染器，未知报错）替换旧 `d=="postgres" else spark` 分支，回归锁 adapters/mcp/mcp_test.mbt「mcp vsql_emit dialect alias / unknown (R272)」（pg/PostgreSQL 走 PG 改写、sprak 报 E_DIALECT_UNKNOWN 且不产出 DELETE）；仓内 temp/r27 变异（恒 spark）→ 该锁红，还原全绿。

@@ -299,3 +299,156 @@ test "dollar-quoted predicate does not hide a full table scan (R266)" {
   assert_eq(s.reads.length(), 1)
   assert_eq(s.full_table_scan, true)
 }
+
+///|
+/// R268: a backtick identifier is a data region for the keyword scanner too —
+/// `@core.scan_sql_line` already treats it that way when splitting statements,
+/// but the deps keyword scan did not, so one and the same SQL produced two
+/// different structures. Symptoms: a phantom read edge
+/// (`x from phantom_tbl` inside backticks), a LOST read edge (an apostrophe
+/// inside `it's` flipped the quote state and swallowed the rest of the line),
+/// and a comment marker inside backticks swallowing the real `FROM`.
+test "backtick identifiers are data for the keyword scan (R268)" {
+  // Phantom edge suppressed: no table outside the backticks.
+  let r0 = @analyze.extract_deps("SELECT `x from phantom_tbl` AS c;")
+  assert_eq(r0.statements[0].reads.length(), 0)
+  assert_eq(r0.statements[0].full_table_scan, false)
+  assert_eq(r0.nodes.length(), 0)
+  // Apostrophe inside a backtick identifier must not swallow the real FROM.
+  let r1 = @analyze.extract_deps("SELECT `it's` AS c FROM real_tbl;")
+  assert_eq(r1.statements[0].reads.length(), 1)
+  assert_eq(r1.statements[0].reads[0].table, "real_tbl")
+  // A `--` / `/*` marker inside backticks is data, not a comment.
+  let r2 = @analyze.extract_deps("SELECT `a--b` AS c FROM real_tbl;")
+  assert_eq(r2.statements[0].reads.length(), 1)
+  assert_eq(r2.statements[0].reads[0].table, "real_tbl")
+  let r3 = @analyze.extract_deps("SELECT `a/*b*/c` AS c FROM real_tbl;")
+  assert_eq(r3.statements[0].reads.length(), 1)
+  assert_eq(r3.statements[0].reads[0].table, "real_tbl")
+  // A keyword-looking identifier is never extracted as a PARTITION clause.
+  let r4 = @analyze.extract_deps("SELECT `partition` FROM real_tbl;")
+  assert_eq(r4.statements[0].reads.length(), 1)
+  assert_eq(r4.statements[0].partitions.length(), 0)
+}
+
+///|
+/// R268: a quoted partition column still predicates the partition — the shell
+/// (backtick / double quote) is not part of the column name. Used to report a
+/// bogus `full_table_scan` (and a false W_FULL_TABLE_SCAN) for
+/// `WHERE `dt` = 'x'` / `WHERE "dt" = 'x'`.
+test "quoted partition column is still a partition predicate (R268)" {
+  let r0 = @analyze.extract_deps("SELECT a FROM t1 WHERE `dt` = '2026-01-01';")
+  assert_eq(r0.statements[0].reads.length(), 1)
+  assert_eq(r0.statements[0].full_table_scan, false)
+  let r1 = @analyze.extract_deps(
+    "SELECT a FROM t1 WHERE \"dt\" = '2026-01-01';",
+  )
+  assert_eq(r1.statements[0].full_table_scan, false)
+  // Suffix forms and BETWEEN still work through the shell.
+  let r2 = @analyze.extract_deps(
+    "SELECT a FROM t1 WHERE `order_dt` BETWEEN '2026-01-01' AND '2026-01-02';",
+  )
+  assert_eq(r2.statements[0].full_table_scan, false)
+  // A quoted NON-partition column is still a full scan.
+  let r3 = @analyze.extract_deps("SELECT a FROM t1 WHERE `b` = 1;")
+  assert_eq(r3.statements[0].full_table_scan, true)
+  // An unterminated quote is not a crash and not a predicate.
+  let r4 = @analyze.extract_deps("SELECT a FROM t1 WHERE `dt = 1;")
+  assert_eq(r4.statements[0].full_table_scan, true)
+}
+
+///|
+/// R269: a quote character of the OTHER quoting style is data inside an
+/// identifier, not a shell. The old `strip_ident_quotes` dropped every
+/// backtick and double quote in the token, so `` `tbl"x` `` collapsed to
+/// `tblx` and `"a`b"` to `ab` — silent lineage corruption that can collide
+/// with a real table of the collapsed name. Doubling the active delimiter is
+/// still one literal quote, and each quoted run keeps its own delimiter.
+test "quote chars inside the other identifier style are data (R269)" {
+  let r0 = @analyze.extract_deps("SELECT a FROM `tbl\"x`;")
+  assert_eq(r0.statements[0].reads[0].table, "tbl\"x")
+  let r1 = @analyze.extract_deps("SELECT a FROM \"a`b\";")
+  assert_eq(r1.statements[0].reads[0].table, "a`b")
+  // Doubling the ACTIVE delimiter still unescapes to one quote.
+  let r2 = @analyze.extract_deps("SELECT a FROM \"a\"\"b\";")
+  assert_eq(r2.statements[0].reads[0].table, "a\"b")
+  let r3 = @analyze.extract_deps("SELECT a FROM `a``b`;")
+  assert_eq(r3.statements[0].reads[0].table, "a`b")
+  // Per-run quoting: a dotted qualified name keeps one delimiter per run.
+  let r4 = @analyze.extract_deps("SELECT a FROM `db`.`t`;")
+  assert_eq(r4.statements[0].reads[0].table, "db.t")
+  let r5 = @analyze.extract_deps("SELECT a FROM \"db\".\"t\";")
+  assert_eq(r5.statements[0].reads[0].table, "db.t")
+  // A CTE alias with an inner quote matches its reference (no phantom read).
+  let r6 = @analyze.extract_deps(
+    "WITH \"c`x\" AS (SELECT 1 AS a) SELECT a FROM \"c`x\";",
+  )
+  assert_eq(r6.statements[0].reads.length(), 0)
+  // Non-BMP inside a quoted run is still copied whole.
+  let r7 = @analyze.extract_deps("SELECT a FROM `表😀\"x`;")
+  assert_eq(r7.statements[0].reads[0].table, "表😀\"x")
+}
+
+///|
+/// R271: `FROM` inside a **function argument list** is expression syntax, not
+/// a table reference. The keyword scan had no parenthesis model, so
+/// `EXTRACT(YEAR FROM dt)` and `SUBSTRING(name FROM 2 FOR 3)` each produced a
+/// phantom read edge (`read dt` / `read 2`) — bogus DAG nodes, bogus lineage,
+/// bogus `W_UNCOVERED_DEP`.
+///
+/// The rule is per parenthesis group: a group whose first word is
+/// `SELECT` / `WITH` is a query group (subquery / derived table), so its
+/// `FROM` DOES count — including `EXISTS (SELECT …)` and `IN (SELECT …)`,
+/// where a callee-name heuristic would wrongly drop the real read.
+test "expression FROM inside a function call is not a read edge (R271)" {
+  let r = @analyze.extract_deps(
+    "SELECT EXTRACT(YEAR FROM dt) AS y, SUBSTRING(name FROM 2 FOR 3) AS s\nFROM ods.real_tbl WHERE dt = '2026-12-01';",
+  )
+  let s = r.statements[0]
+  assert_eq(s.reads.length(), 1)
+  assert_eq(s.reads[0].table, "ods.real_tbl")
+  // The partition predicate on the real table still counts (no false FTS).
+  assert_eq(s.full_table_scan, false)
+  // `TRIM` + a nested expression group.
+  let t = @analyze.extract_deps("SELECT TRIM(BOTH 'x' FROM col) FROM ods.t2;")
+  assert_eq(t.statements[0].reads.length(), 1)
+  assert_eq(t.statements[0].reads[0].table, "ods.t2")
+  // Subquery / derived table / EXISTS / IN groups keep their real reads.
+  let q = @analyze.extract_deps(
+    "SELECT * FROM (SELECT EXTRACT(YEAR FROM dt) FROM ods.inner_t) x WHERE EXISTS (SELECT 1 FROM ods.other_t);",
+  )
+  let qs = q.statements[0]
+  assert_eq(qs.reads.length(), 2)
+  assert_eq(qs.reads[0].table, "ods.inner_t")
+  assert_eq(qs.reads[1].table, "ods.other_t")
+  let i = @analyze.extract_deps(
+    "SELECT * FROM ods.t3 WHERE cid IN (SELECT cid FROM ods.dim_c);",
+  )
+  assert_eq(i.statements[0].reads.length(), 2)
+}
+
+///|
+/// R272: a comment between `(` and `SELECT` is trivia — the group is still a
+/// query group, so its real `FROM` is a read edge. The old `group_starts_query`
+/// skipped only whitespace, so both comment shapes below classified the group
+/// as an expression group: every keyword inside was ignored and the subquery's
+/// tables vanished from deps (and from plan / lint, which consume deps).
+test "comment before SELECT does not hide a subquery read edge (R272)" {
+  let line = @analyze.extract_deps(
+    "SELECT * FROM (/* leading note */ SELECT id FROM ods.inner_tbl) x;",
+  )
+  assert_eq(line.statements[0].reads.length(), 1)
+  assert_eq(line.statements[0].reads[0].table, "ods.inner_tbl")
+  let dash = @analyze.extract_deps(
+    "SELECT * FROM (\n-- leading note\nSELECT id FROM ods.dash_tbl) x;",
+  )
+  assert_eq(dash.statements[0].reads.length(), 1)
+  assert_eq(dash.statements[0].reads[0].table, "ods.dash_tbl")
+  // The expression-group rule is unchanged: `FROM` inside a function call is
+  // still not a read edge.
+  let fnex = @analyze.extract_deps(
+    "SELECT EXTRACT(YEAR FROM dt) FROM ods.real_tbl;",
+  )
+  assert_eq(fnex.statements[0].reads.length(), 1)
+  assert_eq(fnex.statements[0].reads[0].table, "ods.real_tbl")
+}

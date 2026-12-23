@@ -109,10 +109,7 @@ pub fn eval_date_expr(
   let (by, bm, bd) = base_t
   let z0 = days_from_civil(by, bm, bd)
   match spec.kind {
-    DDate | DDay => {
-      let z = z0 + spec.off
-      Ok(fmt_date(civil_from_days(z), spec.std))
-    }
+    DDate | DDay => fmt_z(z0.to_int64() + spec.off.to_int64(), spec.std)
     DWeek => {
       // base week Monday + (w-1) days + N weeks; w omitted -> base weekday
       let w = match spec.wd {
@@ -122,16 +119,16 @@ pub fn eval_date_expr(
       if w < 1 || w > 7 {
         return Err(InvalidExpr)
       }
-      let monday = z0 - (iso_week(z0) - 1)
-      Ok(fmt_date(civil_from_days(monday + (w - 1) + spec.off * 7), spec.std))
+      let monday = z0.to_int64() - (iso_week(z0) - 1).to_int64()
+      fmt_z(monday + (w - 1).to_int64() + spec.off.to_int64() * 7L, spec.std)
     }
     DWeekBegin => {
-      let monday = z0 - (iso_week(z0) - 1)
-      Ok(fmt_date(civil_from_days(monday + spec.off * 7), spec.std))
+      let monday = z0.to_int64() - (iso_week(z0) - 1).to_int64()
+      fmt_z(monday + spec.off.to_int64() * 7L, spec.std)
     }
     DWeekEnd => {
-      let sunday = z0 - (iso_week(z0) - 1) + 6
-      Ok(fmt_date(civil_from_days(sunday + spec.off * 7), spec.std))
+      let sunday = z0.to_int64() - (iso_week(z0) - 1).to_int64() + 6L
+      fmt_z(sunday + spec.off.to_int64() * 7L, spec.std)
     }
     DMonth => {
       // base month + N months, day from &d or the base day; truncate to
@@ -143,26 +140,37 @@ pub fn eval_date_expr(
       if d < 1 || d > 31 {
         return Err(InvalidExpr)
       }
-      let (ty, tm) = add_months(by, bm, spec.off)
-      let td = if d > days_in_month(ty, tm) { days_in_month(ty, tm) } else { d }
-      Ok(fmt_date((ty, tm, td), spec.std))
+      match add_months(by, bm, spec.off) {
+        Err(e) => Err(e)
+        Ok((ty, tm)) => {
+          let td = if d > days_in_month(ty, tm) {
+            days_in_month(ty, tm)
+          } else {
+            d
+          }
+          Ok(fmt_date((ty, tm, td), spec.std))
+        }
+      }
     }
-    DMonthBegin => {
-      let (ty, tm) = add_months(by, bm, spec.off)
-      Ok(fmt_date((ty, tm, 1), spec.std))
-    }
-    DMonthEnd => {
-      let (ty, tm) = add_months(by, bm, spec.off)
-      Ok(fmt_date((ty, tm, days_in_month(ty, tm)), spec.std))
-    }
+    DMonthBegin =>
+      match add_months(by, bm, spec.off) {
+        Err(e) => Err(e)
+        Ok((ty, tm)) => Ok(fmt_date((ty, tm, 1), spec.std))
+      }
+    DMonthEnd =>
+      match add_months(by, bm, spec.off) {
+        Err(e) => Err(e)
+        Ok((ty, tm)) => Ok(fmt_date((ty, tm, days_in_month(ty, tm)), spec.std))
+      }
     DDates | DWeeks | DMonths => {
       // Date list: always includes the base date itself, then `count`
       // projected dates. ORDER/PROJECTION still pending a vools diff
       // (R4) — the self-consistent choice here is base-first ascending
       // for `>` and base-last descending for `<`.
       let count = if spec.off < 0 { -spec.off } else { spec.off }
-      let item : (Int32, Int32, Int32) = match spec.kind {
-        DDates => civil_from_days(z0)
+      // 对拍(vools EnhancedDateFormatter,2026-12-03 实测):目标集 =
+      // anchor + k×step(k=1..count),并总是包含基准日本身;按时间升序。
+      let anchor_z : Int64 = match spec.kind {
         DWeeks => {
           let w = match spec.wd {
             -1 => iso_week(z0)
@@ -171,48 +179,55 @@ pub fn eval_date_expr(
           if w < 1 || w > 7 {
             return Err(InvalidExpr)
           }
-          civil_from_days(z0 - (iso_week(z0) - 1) + (w - 1))
+          z0.to_int64() - (iso_week(z0) - 1).to_int64() + (w - 1).to_int64()
         }
-        DMonths => {
-          let d = match spec.wd {
-            -1 => bd
-            d => d
+        _ => z0.to_int64()
+      }
+      if anchor_z < min_day_number() || anchor_z > max_day_number() {
+        return Err(InvalidExpr)
+      }
+      let z_items : Array[Int32] = []
+      if spec.kind is DMonths {
+        let dd = match spec.wd {
+          -1 => bd
+          d => d
+        }
+        if dd < 1 || dd > 31 {
+          return Err(InvalidExpr)
+        }
+        // R269: the far end of the list is checked **before** the loop, so an
+        // absurd count (`run_months<2147483647`) fails as InvalidExpr instead
+        // of running for hours and then emitting a wall of out-of-domain
+        // dates.
+        match add_months(by, bm, spec.list_dir * count) {
+          Err(e) => return Err(e)
+          Ok(_) => ()
+        }
+        for k in 1..<=count {
+          let (ty, tm) = match add_months(by, bm, spec.list_dir * k) {
+            Ok(v) => v
+            Err(e) => return Err(e)
           }
-          if d < 1 || d > 31 {
-            return Err(InvalidExpr)
-          }
-          let (ty, tm) = add_months(by, bm, 0)
-          let td = if d > days_in_month(ty, tm) {
+          let td = if dd > days_in_month(ty, tm) {
             days_in_month(ty, tm)
           } else {
-            d
+            dd
           }
-          (ty, tm, td)
+          z_items.push(days_from_civil(ty, tm, td))
         }
-        _ => civil_from_days(z0)
-      }
-      // 对拍(vools EnhancedDateFormatter,2026-12-03 实测):目标集 =
-      // anchor + k×step(k=1..count),并总是包含基准日本身;按时间升序。
-      let anchor_z = days_from_civil(item.0, item.1, item.2)
-      let z_items : Array[Int32] = []
-      for k in 1..<=count {
-        let z_t = match spec.kind {
-          DMonths => {
-            let (ty, tm) = add_months(by, bm, spec.list_dir * k)
-            let dd = match spec.wd {
-              -1 => bd
-              d => d
-            }
-            let td = if dd > days_in_month(ty, tm) {
-              days_in_month(ty, tm)
-            } else {
-              dd
-            }
-            days_from_civil(ty, tm, td)
-          }
-          _ => anchor_z + spec.list_dir * k * step(spec.kind)
+      } else {
+        let step_days = step(spec.kind).to_int64()
+        // R269: same fail-fast shape for fixed-step lists — the walk is
+        // monotone, so the far end decides whether every item stays inside
+        // the supported year range.
+        let far = anchor_z + (spec.list_dir * count).to_int64() * step_days
+        if far < min_day_number() || far > max_day_number() {
+          return Err(InvalidExpr)
         }
-        z_items.push(z_t)
+        for k in 1..<=count {
+          let z_t = anchor_z + (spec.list_dir * k).to_int64() * step_days
+          z_items.push(z_t.to_int())
+        }
       }
       z_items.push(z0)
       // 时间升序(过去式目标在前,未来式基准在前)
@@ -246,6 +261,46 @@ fn step(kind : DateKind) -> Int32 {
     DWeeks => 7
     _ => 1
   }
+}
+
+///|
+/// R269: the output domain of every date expression. `parse_base` only accepts
+/// 4-digit proleptic Gregorian years (`y > 0`), and the documented output
+/// shapes are `yyyyMMdd` / `yyyy-MM-dd` — so a computed date outside
+/// 1..9999 has **no** valid rendering at all. Before this every arithmetic
+/// path (`z0 + off`, `add_months`) ran in unchecked Int32: `run_date+2147483647`
+/// printed `-58775850622`, `run_date-1000000` printed `-7120204`,
+/// `run_month+100000` printed `103590501`, all with exit 0. Reject instead —
+/// the same "invalid date expression" rule already applied to bad w/d.
+const MIN_YEAR : Int32 = 1
+
+///|
+const MAX_YEAR : Int32 = 9999
+
+///|
+/// Lowest supported day number (0001-01-01).
+fn min_day_number() -> Int64 {
+  days_from_civil(MIN_YEAR, 1, 1).to_int64()
+}
+
+///|
+/// Highest supported day number (9999-12-31).
+fn max_day_number() -> Int64 {
+  days_from_civil(MAX_YEAR, 12, 31).to_int64()
+}
+
+///|
+/// The single funnel from a day number to a formatted date: range-checked
+/// first, so Int32 overflow can never leak out as a wrapped / negative year.
+fn fmt_z(z : Int64, std : Bool) -> Result[String, DateExprError] {
+  if z < min_day_number() || z > max_day_number() {
+    return Err(InvalidExpr)
+  }
+  let t = civil_from_days(z.to_int())
+  if t.0 < MIN_YEAR || t.0 > MAX_YEAR {
+    return Err(InvalidExpr)
+  }
+  Ok(fmt_date(t, std))
 }
 
 // ── parsing �──
@@ -553,9 +608,27 @@ fn iso_week(z : Int32) -> Int32 {
 }
 
 ///|
-fn add_months(y : Int32, m : Int32, off : Int32) -> (Int32, Int32) {
-  let total = y * 12 + m - 1 + off
-  (total / 12, total % 12 + 1)
+/// Month arithmetic: computed in Int64 (so `y * 12 + off` stays exact for the
+/// whole Int32 offset domain) and **validated** before it is ever formatted.
+///
+/// R269: the old body returned `(total / 12, total % 12 + 1)` unchecked, and
+/// `fmt_date` printed whatever came out. `run_month-24313` on 20260101 has
+/// `total = -1` → year 0 / month 0 → `00000001`; `run_month+100000` gave a
+/// 5-digit year (`103590501`). No such shape is a `yyyyMMdd` date, so both are
+/// `InvalidExpr` — the same "invalid date expression" rule the grammar already
+/// applies to bad `&K` values (`w/d` out of range).
+fn add_months(
+  y : Int32,
+  m : Int32,
+  off : Int32,
+) -> Result[(Int32, Int32), DateExprError] {
+  let total = y.to_int64() * 12L + (m - 1).to_int64() + off.to_int64()
+  let ty = total / 12L
+  let tm = total % 12L // 0-based; negative totals land below zero
+  if ty < MIN_YEAR.to_int64() || ty > MAX_YEAR.to_int64() || tm < 0L || tm > 11L {
+    return Err(InvalidExpr)
+  }
+  Ok((ty.to_int(), tm.to_int() + 1))
 }
 
 ///|

@@ -287,3 +287,69 @@ test "dialect diff report normalizes BOM and CRLF in the template block (R263)" 
   assert_false(report.contains("\r"))
   assert_true(report.contains("```vsql\nINSERT OVERWRITE TABLE t1 SELECT 1;"))
 }
+
+///|
+/// R269: the table name ends at ANY whitespace byte, not just the ASCII space.
+/// The scan used to run to the first `0x20`, so a newline after the table name
+/// (the ordinary layout) was swallowed into the name and the rewrite emitted
+///     DELETE FROM dwd.t
+///     SELECT;
+///     INSERT INTO dwd.t SELECT * FROM ods.s;
+/// — an unqualified, malformed DELETE of the entire table (= data loss) at
+/// exit 0. A `<TAB>` before `PARTITION (...)` did the same and dropped the
+/// predicate.
+test "rewrite_insert_overwrite: newline/TAB after table name (R269)" {
+  let nl = "INSERT OVERWRITE TABLE dwd.t\nSELECT * FROM ods.s;\n"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(nl),
+    "DELETE FROM dwd.t;\nINSERT INTO dwd.t SELECT * FROM ods.s;",
+  )
+  // CRLF and a TAB+PARTITION variant: name ends correctly, predicate kept.
+  let crlf = "INSERT OVERWRITE TABLE dwd.t\r\nSELECT * FROM ods.s;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(crlf),
+    "DELETE FROM dwd.t;\nINSERT INTO dwd.t SELECT * FROM ods.s;",
+  )
+  let tab = "INSERT OVERWRITE TABLE dwd.t\tPARTITION (dt='x')\nSELECT * FROM ods.s;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(tab),
+    "DELETE FROM dwd.t WHERE dt='x';\nINSERT INTO dwd.t SELECT * FROM ods.s;",
+  )
+  // two-line layout with a partition clause
+  let both = "INSERT OVERWRITE TABLE dwd.t\nPARTITION (dt='x')\nSELECT 1;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(both),
+    "DELETE FROM dwd.t WHERE dt='x';\nINSERT INTO dwd.t SELECT 1;",
+  )
+}
+
+///|
+/// R271: trivia is consumed **by character**, not by whole line. A block
+/// comment that shares its line with the statement used to swallow the code
+/// after it (the whole line was classified as trivia), so the prefix check saw
+/// no `insert overwrite table` and the Spark statement leaked into PostgreSQL
+/// output at exit 0 with no diagnostic.
+test "rewrite_insert_overwrite: same-line block comment does not disable it (R271)" {
+  let inline = "/* note */ INSERT OVERWRITE TABLE dwd.t SELECT * FROM ods.s;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(inline),
+    "/* note */ DELETE FROM dwd.t;\nINSERT INTO dwd.t SELECT * FROM ods.s;",
+  )
+  // The closing line of a multi-line block comment may also carry the code.
+  let multi = "/* multi\n   line */ INSERT OVERWRITE TABLE dwd.t PARTITION (dt='x') SELECT 1;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(multi),
+    "/* multi\n   line */ DELETE FROM dwd.t WHERE dt='x';\nINSERT INTO dwd.t SELECT 1;",
+  )
+  // A comment-only document stays identity (nothing to rewrite).
+  let only = "/* note */\n"
+  assert_eq(@dialect.rewrite_insert_overwrite(only), only)
+  // The document-level path (the one the CLI/MCP actually use) agrees.
+  let d = @dialect.PostgresDialect() as &@dialect.Dialect
+  let got = @dialect.transform_document(
+    d, "--@sql s1\n/* note */ INSERT OVERWRITE TABLE dwd.t SELECT * FROM ods.s;\n",
+  )
+  assert_true(got.contains("DELETE FROM dwd.t;"))
+  assert_true(got.contains("INSERT INTO dwd.t SELECT * FROM ods.s;"))
+  assert_false(got.contains("INSERT OVERWRITE"))
+}

@@ -168,6 +168,47 @@ test "eval_str_func: int args reject overflow instead of wrapping" {
 }
 
 ///|
+/// R270: repeat / pad / pad_right 的输出规模必须**先判域再物化**。
+/// 旧实现把 Int32 内的次数/宽度直接当循环上限：`repeat('ab','2147483647')`
+/// 与 `pad('x','2147483647')` 逐字符写 2^31 次，`emit-sql` 实测 8s 不返回
+/// (挂死/OOM，退出码永远不来)。现在按 1,000,000 字符上限记 BadArg。
+test "eval_str_func: oversized repeat/pad output is rejected, not materialized (R270)" {
+  match @core.eval_str_func("repeat", ["ab", "2147483647"]) {
+    Err(e) => assert_true(e is @core.StrFuncError::BadArg(_, _))
+    Ok(v) =>
+      abort(
+        "huge repeat should be BadArg, got length: " + v.length().to_string(),
+      )
+  }
+  match @core.eval_str_func("pad", ["x", "2147483647"]) {
+    Err(e) => assert_true(e is @core.StrFuncError::BadArg(_, _))
+    Ok(v) =>
+      abort("huge pad should be BadArg, got length: " + v.length().to_string())
+  }
+  match @core.eval_str_func("pad_right", ["x", "2147483647"]) {
+    Err(e) => assert_true(e is @core.StrFuncError::BadArg(_, _))
+    Ok(v) =>
+      abort(
+        "huge pad_right should be BadArg, got length: " + v.length().to_string(),
+      )
+  }
+  // 上限之内仍正常（含多字符 * 次数的乘积判定）。
+  match @core.eval_str_func("repeat", ["ab", "3"]) {
+    Ok(v) => assert_eq(v, "ababab")
+    Err(_) => abort("repeat 3 should still work")
+  }
+  match @core.eval_str_func("pad", ["x", "3"]) {
+    Ok(v) => assert_eq(v, "00x")
+    Err(_) => abort("pad 3 should still work")
+  }
+  // 宽度已够时原样返回（不走补零路径，也不该被上限误伤）。
+  match @core.eval_str_func("pad_right", ["abcdef", "3"]) {
+    Ok(v) => assert_eq(v, "abcdef")
+    Err(_) => abort("pad_right shrink should still work")
+  }
+}
+
+///|
 /// R249: 字符串函数以「字符(Unicode 码点)」为坐标，与文档 §2 的
 /// 「length = 字符长度」一致。旧实现按 UTF-16 码元计数/切片：length('😀') = 2，
 /// substr('😀abc','0','1') 切出孤立代理项后被静默丢弃（空串），非 BMP 数据被无声截断。

@@ -53,6 +53,41 @@ test "mcp tools/call vsql_emit postgres frame (W3 identity transform)" {
 }
 
 ///|
+/// R272: `dialect` is normalized (same aliases as the CLI) and must resolve to
+/// a shipped renderer. The old branch treated every value except the exact
+/// string `"postgres"` as Spark, so `dialect:"pg"` silently emitted Spark (an
+/// `INSERT OVERWRITE TABLE` left unrewritten) and a typo exited 0.
+test "mcp vsql_emit dialect alias / unknown (R272)" {
+  let tmpl = "INSERT OVERWRITE TABLE dwd.t SELECT * FROM ods.s;\\n"
+  let pg = @mcp.tools_call_response(
+    12,
+    "{\"name\":\"vsql_emit\",\"arguments\":{\"template\":\"" +
+    tmpl +
+    "\",\"dialect\":\"pg\"}}",
+  )
+  assert_true(has_sub(pg, "DELETE FROM dwd.t;"))
+  assert_true(has_sub(pg, "INSERT INTO dwd.t SELECT * FROM ods.s;"))
+  assert_false(has_sub(pg, "INSERT OVERWRITE"))
+  assert_false(has_sub(pg, "isError"))
+  let pg_alias = @mcp.tools_call_response(
+    13,
+    "{\"name\":\"vsql_emit\",\"arguments\":{\"template\":\"" +
+    tmpl +
+    "\",\"dialect\":\"PostgreSQL\"}}",
+  )
+  assert_true(has_sub(pg_alias, "DELETE FROM dwd.t;"))
+  let bad = @mcp.tools_call_response(
+    14,
+    "{\"name\":\"vsql_emit\",\"arguments\":{\"template\":\"" +
+    tmpl +
+    "\",\"dialect\":\"sprak\"}}",
+  )
+  assert_true(has_sub(bad, "isError\":true"))
+  assert_true(has_sub(bad, "E_DIALECT_UNKNOWN"))
+  assert_false(has_sub(bad, "DELETE FROM dwd.t;"))
+}
+
+///|
 test "mcp tools/call vsql_emit inline fragments" {
   let params = "{\"name\":\"vsql_emit\",\"arguments\":{\"template\":\"--@var s ods\\n--@include f.sql\\nSELECT 2;\\n\"," +
     "\"fragments\":{\"f.sql\":\"SELECT 1 FROM ${s}.t;\\n\"}}}"

@@ -139,10 +139,22 @@ pub fn rewrite_insert_overwrite(stmt : String) -> String {
     return stmt
   }
   let body_start = prefix.length()
-  // table name: up to the first ASCII space
+  // table name: up to the first whitespace character.
+  //
+  // R269: the scan used to stop at the ASCII space only (0x20), so the very
+  // common layout
+  //     INSERT OVERWRITE TABLE dwd.t
+  //     SELECT * FROM ods.s;
+  // swallowed the next line into the table name and emitted
+  //     DELETE FROM dwd.t
+  //     SELECT;
+  //     INSERT INTO dwd.t SELECT * FROM ods.s;
+  // — an unqualified, malformed DELETE of the whole table. A `<TAB>` before
+  // `PARTITION (...)` had the same effect (`DELETE FROM dwd.t<TAB>PARTITION;`,
+  // predicate lost). Any of the four whitespace bytes ends the name.
   let n = core.length()
   let mut i = body_start
-  while i < n && core[i].to_int() != 32 {
+  while i < n && !is_space_code(core[i].to_int()) {
     i += 1
   }
   let table = core[body_start:i].to_owned()
@@ -209,28 +221,31 @@ pub fn rewrite_insert_overwrite(stmt : String) -> String {
 ///|
 /// Splits `stmt` into (leading trivia, code). Leading trivia is the exact
 /// prefix made of blank lines, `--` line comments and `/* ... */` block
-/// comments; `code` starts at the first real statement line (R257).
+/// comments; `code` starts at the first real statement character (R257).
+///
+/// R271: 旧实现按「整行」判定注释 —— 一行里先有 `/* note */` / `/* …` +
+/// 收尾行,后面紧跟代码时被整行当 trivia 吞掉,于是
+/// `/* note */ INSERT OVERWRITE TABLE t SELECT 1;` 的前缀检查看不到
+/// `insert overwrite table`,**整条 Spark 语法原样漏进 PostgreSQL 产物**
+/// (rc=0、无任何诊断)。现在按字符游标消耗 trivia:同行注释结束后继续看
+/// 下一个字符,代码在哪就从哪开始。
 fn split_leading_trivia(s : String) -> (String, String) {
   let n = s.length()
   let mut i = 0
   while i < n {
-    let mut e = i
-    while e < n && s[e].to_int() != 0x0A {
-      e = e + 1
-    }
-    let t = s[i:e].trim()
-    let next = if e < n { e + 1 } else { e }
-    if t.is_empty() || t.has_prefix("--") {
-      i = next
+    let c = s[i].to_int()
+    if c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D {
+      i = i + 1
       continue
     }
-    if t.has_prefix("/*") {
-      if t.has_suffix("*/") {
-        i = next
-        continue
+    if c == 0x2D && i + 1 < n && s[i + 1].to_int() == 0x2D {
+      while i < n && s[i].to_int() != 0x0A {
+        i = i + 1
       }
-      // Multi-line block comment: scan to its `*/`, then to end of line.
-      let mut k = i
+      continue
+    }
+    if c == 0x2F && i + 1 < n && s[i + 1].to_int() == 0x2A {
+      let mut k = i + 2
       let mut closed = false
       while k + 1 < n {
         if s[k].to_int() == 0x2A && s[k + 1].to_int() == 0x2F {
@@ -241,13 +256,11 @@ fn split_leading_trivia(s : String) -> (String, String) {
         k = k + 1
       }
       if !closed {
+        // Unterminated block comment: not trivia (same as before — the caller
+        // then sees a non-`INSERT` head and passes the statement through).
         break
       }
-      let mut m = k
-      while m < n && s[m].to_int() != 0x0A {
-        m = m + 1
-      }
-      i = if m < n { m + 1 } else { m }
+      i = k
       continue
     }
     break

@@ -159,12 +159,14 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
       let mut inline_body = ""
       let mut header = trimmed
       if trimmed.has_suffix("--}") {
-        match trimmed.find("{") {
-          Some(bp) => {
-            inline_body = trimmed[bp + 1:trimmed.length() - 3].trim().to_owned()
-            header = trimmed[0:bp + 1].to_owned()
-          }
-          None => ()
+        // R270: the body brace must be found OUTSIDE the quoted separator.
+        // `trimmed.find("{")` hit a `{` inside `<sep>` (`--@loop l(x, '{') { … --}`)
+        // and sliced the header there; the header then lost its `)` and the
+        // whole line died as E_LOOP_SYNTAX for a legal inline loop.
+        let bp = find_unquoted_char(trimmed, 0x7B)
+        if bp >= 0 {
+          inline_body = trimmed[bp + 1:trimmed.length() - 3].trim().to_owned()
+          header = trimmed[0:bp + 1].to_owned()
         }
       }
       let inline_loop = header.length() < trimmed.length()
@@ -191,14 +193,16 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
         }
         let name = rest[0:p].trim().to_owned()
         let after = rest[p + 1:]
-        let close = match after.find(")") {
-          Some(j) => j
-          None =>
-            return Err(
-              VsqlError(
-                "E_LOOP_SYNTAX", line_no, "loop syntax: `--@loop <name>(<var>[, '<sep>'])` or `--@loop <name> in <start>..<end>`",
-              ),
-            )
+        // R268: the closing `)` must be found OUTSIDE the quoted separator.
+        // `after.find(")")` closed the head at a `)` inside the separator, so
+        // `--@loop l(x, ')')` (a legal `<sep>` shape) died as E_LOOP_SYNTAX.
+        let close = find_close_paren(after[:], 0)
+        if close < 0 {
+          return Err(
+            VsqlError(
+              "E_LOOP_SYNTAX", line_no, "loop syntax: `--@loop <name>(<var>[, '<sep>'])` or `--@loop <name> in <start>..<end>`",
+            ),
+          )
         }
         let inner = after[0:close].to_owned()
         let tail = after[close + 1:].trim().to_owned()
@@ -217,7 +221,9 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
         let sp = sep_part.trim().to_owned()
         if sp != "" {
           if sp.length() >= 2 && sp.has_prefix("'") && sp.has_suffix("'") {
-            sep = sp[1:sp.length() - 1].to_owned()
+            // R268: `''` inside the separator is one quote (same rule every
+            // other single-quoted literal in this repo follows).
+            sep = unquote_single(sp[1:sp.length() - 1].to_owned())
           } else {
             return Err(
               VsqlError(
@@ -1046,6 +1052,36 @@ fn split_comma(s : String) -> Array[String] {
 }
 
 ///|
+/// Index of the first `ch` in `s` that is NOT inside a single-quoted literal
+/// (`''` escapes one quote); `-1` when there is none.
+///
+/// R270: the inline loop form locates its body brace with this — a plain
+/// `find("{")` matched a `{` inside the quoted `<sep>` and truncated the head.
+fn find_unquoted_char(s : String, ch : Int32) -> Int32 {
+  let n = s.length()
+  let mut in_squote = false
+  let mut i = 0
+  while i < n {
+    let c = s[i].to_int()
+    if in_squote {
+      if c == 0x27 {
+        if i + 1 < n && s[i + 1].to_int() == 0x27 {
+          i = i + 2
+          continue
+        }
+        in_squote = false
+      }
+    } else if c == 0x27 {
+      in_squote = true
+    } else if c == ch {
+      return i
+    }
+    i = i + 1
+  }
+  -1
+}
+
+///|
 /// True for a 1-based segment number: digits only, no leading zero, not "0".
 /// (`--@after file#0` / `#01` are rejected as `E_AFTER_SEG`.)
 fn is_seq_num(s : String) -> Bool {
@@ -1507,6 +1543,11 @@ fn group_segments(
         pending_s = []
         pending_d = []
         pending_r = []
+        // R268: `--@sql <name>` names the segment that follows it. A block
+        // carries its own name, so the pending name is CONSUMED here — it
+        // used to survive onto the next plain SQL segment, so
+        // `--@after f#<name>` silently addressed a different node.
+        pending_name = ""
         i = next_i
         continue
       }
@@ -1558,6 +1599,9 @@ fn group_segments(
         pending_s = []
         pending_d = []
         pending_r = []
+        // R268: same consume rule as the block branch above (a loop segment
+        // names itself; the pending `--@sql` name must not leak forward).
+        pending_name = ""
         i = next_i
         continue
       }
@@ -1647,6 +1691,70 @@ fn split_first_ws(s : String) -> (String, String) {
     i = i + 1
   }
   (s, "")
+}
+
+///|
+/// Strips one level of single-quote escaping: `''` → `'`.
+///
+/// R268: the `--@loop` separator is written `'<sep>'`; a `''` escape inside it
+/// used to be kept verbatim, so the emitted glue carried two quotes where the
+/// author meant one.
+fn unquote_single(s : String) -> String {
+  if !s.contains("''") {
+    return s
+  }
+  let sb = StringBuilder()
+  let n = s.length()
+  let mut i = 0
+  let mut seg = 0
+  while i < n {
+    if s[i] == 0x27 && i + 1 < n && s[i + 1] == 0x27 {
+      if i > seg {
+        sb.write_stringview(s[seg:i])
+      }
+      sb.write_string("'")
+      i = i + 2
+      seg = i
+      continue
+    }
+    i = i + 1
+  }
+  if n > seg {
+    sb.write_stringview(s[seg:])
+  }
+  sb.to_string()
+}
+
+///|
+/// Index of the first `)` in `s` at or after `from` that is NOT inside a
+/// single-quoted literal (`''` escapes one quote); `-1` when there is none.
+///
+/// R268: the `--@loop [名](<var>[, '<sep>'])` head used a plain `find(")")`,
+/// so a separator that itself carries `)` (`--@loop l(x, ')')`) closed the
+/// head at the wrong place and the line died as `E_LOOP_SYNTAX` — a `<sep>`
+/// the grammar allows was simply unexpressible.
+fn find_close_paren(s : StringView, from : Int32) -> Int32 {
+  let n = s.length()
+  let mut i = from
+  let mut in_squote = false
+  while i < n {
+    let c = s[i]
+    if in_squote {
+      if c == 0x27 {
+        if i + 1 < n && s[i + 1] == 0x27 {
+          i = i + 2
+          continue
+        }
+        in_squote = false
+      }
+    } else if c == 0x27 {
+      in_squote = true
+    } else if c == 0x29 {
+      return i
+    }
+    i = i + 1
+  }
+  -1
 }
 
 ///|

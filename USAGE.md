@@ -56,12 +56,14 @@ vsql emit-sql <template.vsql> [-o out.sql] [--dialect spark|postgres]
 - 渲染注解（`${var}` 替换、`--@include` 片段内联），再套用 `--dialect` 指定的编译器方言（默认 `spark`，`postgres`/`pg` 为 PostgreSQL）。`--@sql <段名>` 只命名段，不负责文件内联。
 - **PostgreSQL `INSERT OVERWRITE` 改写**：`--dialect postgres|pg` 会把每条（多语句逐条）`INSERT OVERWRITE TABLE <t> [PARTITION (col = val)]` 改写成 `DELETE FROM <t> [WHERE col = val];` + `INSERT INTO <t> ...`。PARTITION 子句从原文原样保留大小写与引号——`PARTITION (region='EU-West')` 得到 `WHERE region='EU-West'`（不会被小写化），引号内的 `)` 不会截断子句。逐条改写的切分口径与语句边界一致：双引号标识符（`"a;b"`）与 `/* … */` 块注释内的 `;` 不切；文档里没有可改写语句时输出逐字节原样（连语句间空行都不动）。
 - **多列 PARTITION 与语句上方注释**：`PARTITION (dt='x', region='y')` 按顶层逗号拆成 `WHERE dt='x' AND region='y'`（旧实现直接拼逗号，产出非法 SQL）；语句上方的前导 `--` / `/* */` 注释不再让改写整体失效（旧实现只在语句首字符匹配前缀，注释在头就跳过改写，Spark 语法会漏进 PG 产物）。
+- **表名以任意空白结束（R269）**：`INSERT OVERWRITE TABLE dwd.t` 换行接 `SELECT` 是最常见的排版，旧扫描只认 ASCII 空格，把下一行吞进表名后产出 `DELETE FROM dwd.t\nSELECT;`——**无条件 DELETE 整表**且语法错；`<TAB>PARTITION (...)` 同理会丢掉谓词。现在换行 / TAB / CR 都会结束表名，`DELETE FROM dwd.t;` + `INSERT INTO dwd.t SELECT …` 与 `DELETE FROM dwd.t WHERE dt='x';` 各自正确。
+- **同行块注释不吞语句（R271）**：`/* note */ INSERT OVERWRITE TABLE dwd.t SELECT 1;`（注释与语句同一行）此前按「整行是注释」处理，前缀检查看不到 `insert overwrite table`，于是 Spark 语法原样漏进 PostgreSQL 产物且 exit=0。现在前缀 trivia 逐字符消费（空白 / `--` 至行尾 / `/* … */` 整段），注释前缀逐字保留、代码照常改写；多行块注释的收尾行带代码同理。
 - **loop 展开边界**：默认 `emit-sql` 不展开 `--@loop`（循环体保留原样注解透传，供执行层/调度消费）；需要编译期静态展开（字面范围 ≤100 且两端可落进 Int32）时显式加 `--expand-loops`。这与 executor/dag 层的 `expand_loops()` 契约一致——文档即实现。实例数上限 5000（`lint` 报 `E_LOOP_LIMIT`）：负下界（`-1..1000000`）与超出 Int32 的字面量（`0..4294967296`）同样计入，不会被跳过或回绕成小范围。**展开的迭代体继承 `--date` 与 `--render-mode`**：循环体内的 `${run_date-1}` 与 `{run_date}` 照样按基准日求值，strict 模式下循环体内的未绑定变量同样报错（循环内/外口径一致）。**`parallel_work_id` 两种写法都收**（R264）：规范形态 `--@loop lp1(i) parallel_work_id="w1" {` 与 range 形态 `--@loop r1 in 1..2 parallel_work_id="w1" {`（`<TAB>` 分隔同样算数），括号写法 `[parallel_work_id="w1"]` 作为兼容形态保留；未知/畸形参数一律 `E_LOOP_PARAM` fail-closed。该属性是纯调度属性（不改图），落在 `plan.json` 的 `loops[].parallel_work_id`。
-- **单行区块形态**：`--@block b { SET x=1; --}` 与 `--@loop i in 1..2 { SELECT …; --}` 与多行形态语义完全一致（一个节点、字面量范围照常判 `static`）。渲染时它们会规范化为「头部 / 块体 / `--}`」三行，块体只输出一次；终结符行尾的 SQL（`SELECT 2; --}`）也只出现一次。
+- **单行区块形态**：`--@block b { SET x=1; --}` 与 `--@loop i in 1..2 { SELECT …; --}` 与多行形态语义完全一致（一个节点、字面量范围照常判 `static`）。渲染时它们会规范化为「头部 / 块体 / `--}`」三行，块体只输出一次；终结符行尾的 SQL（`SELECT 2; --}`）也只出现一次。`<sep>` 里含 `{` 的合法写法（`--@loop l(x, '{') { SELECT …; --}`）同样可用（R270：体起始 `{` 的定位按引号感知，不再命中分隔符里的 `{`）。
 - `--@save` 声明的落盘路径会被写入（与 `-o` 并存）。plan 里的 `saves[].path` 按 POSIX 形态落库（`out\a.sql` → `out/a.sql`，与 `template` / `segments[].key` 同口径），CLI 自身仍写到原始路径。
 - 未识别语句原样透传（`pass_through`）。
 - 两阶段渲染（可选）：`--date YYYYMMDD` 注入基准日期（日期表达式如 `${run_date-1}`、`{run_month-1&1}`、`${run_week&1}` 在编译期算掉）；`--render-mode lenient|strict` 选渲染严格度（默认 lenient——未绑定占位符原样透传留给执行层；strict 模拟执行层,未绑定即报错）。单日期形如 `run_(week|month)(_begin|_end)?(_std)?([+-]N)?(&K)?`，`[+-]N` 与 `&K` 都可单独出现：`run_week&1` = 基准周周一、`run_month&15` = 基准月 15 日、`run_month-1&31` = 上月末（月短自动截断）；裸 `run_week` / `run_month`（既不偏移也不 `&K`）仍判非法。
-不传 `--date` 时日期表达式原样下沉。选项可放在模板路径前或后（含首位）；偏移/计数超出 Int32 的日期表达式按非法处理（lenient 透传、strict 报错），不会回绕成小偏移。日期按 proleptic Gregorian 换算，`1970` 年前与 `2000` 年前的历史基准日同样准确（`--date 19991231` → `19991231`，1970 年前的 `run_week_begin` / `run_week_end` 正确落在 ISO 周一到周日）。
+不传 `--date` 时日期表达式原样下沉。选项可放在模板路径前或后（含首位）；偏移/计数超出 Int32 的日期表达式按非法处理（lenient 透传、strict 报错），不会回绕成小偏移。**算出的日期也必须在输出域内（年 1..9999）**：`${run_date+2147483647}`、`${run_month-24313}`、`${run_month+100000}` 一律按非法处理（lenient 透传、strict 报 `E_DATE_EXPR`），不会输出 `-58775850622` / `00000001` / `103590501` 这类非 `yyyyMMdd` 形态；`run_days>2147483647` 这类整表落在域外的列表同样立即判非法（不再先造 21 亿个元素）。日期按 proleptic Gregorian 换算，`1970` 年前与 `2000` 年前的历史基准日同样准确（`--date 19991231` → `19991231`，1970 年前的 `run_week_begin` / `run_week_end` 正确落在 ISO 周一到周日）。
   - 基准日只接受 `yyyyMMdd` 与 `yyyy-MM-dd` 两种形式（后者要求位置 4/7 是 `-`、三段全数字）；`2026/12/03`、`20261301` 这类非法值直接退出 2，不会被静默丢掉基准日再输出未渲染文本。
   - 语句切分口径：行尾 `--` 注释先剥离再判定（单引号字面量、双引号标识符与 `/* … */` 块注释内的 `--` 都不算注释），只有「括号深度 0 且不在引号/块注释内」的 `;` 才是终结符——多行字面量里的 `;`、注释里的撇号都不会改变语句边界。块注释可跨行。
 - `--@var` 块式两种写法等价（R263）：opener 行直接带条目（`--@var { x <- 'a' ;` 后接 `--}`）与行内终结（`--@var { x <- 'a' --}`）都会绑定 `x`——前者此前被整行静默丢弃。`@run` 家族的 SQL 必须单引号（`@run_pg 'SELECT …'`）；双引号形态报 `E_VAR_ENTRY`，因为引号字符会原样留在绑定值里、产出非法 SQL。
@@ -77,6 +79,8 @@ vsql emit-sql <template.vsql> [-o out.sql] [--dialect spark|postgres]
   - 求值失败（未知函数名 / 参数数量不符 / 括号不配对）时按 lenient 语义**原样透传**，不阻断编译。金样：`tests/golden/project/365_strfunc.{vsql,sql}`。
   - `substr(s, start[, len])`：负 `start` 从串尾计；`start` 越界（含负向越界）返回空串；`len` 必须非负（负值按 `BadArg` 处理，不阻断、原样透传）；`len` 超出「起点到串尾」时钳到串尾（`substr('abc','1','2147483647')` → `bc`）。
   - 整型参数（长度/起点/宽度/`repeat` 次数等）必须落在 Int32 范围内：越界（如 `repeat('ab','4294967297')`、`2147483648`）记 `BadArg`，不再静默回绕成错值。
+  - **输出规模上限 1,000,000 字符**（R270）：`repeat` 的 `字符数 × 次数`、`pad`/`pad_right` 的宽度超过上限记 `BadArg`（lenient 原样透传）。这些数值本身是 Int32 内的合法整数，但 `repeat('ab','2147483647')` / `pad('x','2147483647')` 旧实现会逐字符写 21 亿次、**挂死渲染**（实测 8 s 无返回）；绑定期变量本只承载日期/标识/分隔符等元数据，超限即视为笔误。
+  - lint 不再把 `$${X}` 当引用（R270）：渲染层 escape-wins，`$${X}` 输出字面量 `${X}`，因此 `$${nope}` / `$${run_date+1}` 不会再报 `W_VAR_UNBOUND` / `W_DATE_WITHOUT_BIND`；非转义的 `${nope}` 仍照常提示。
   - `--@var` 引号值里的 `;` 属于值本身（`A <- 'x;y'` 是一个条目）；只有引号外的 `;` 才分隔条目。值可含任意 Unicode（含 emoji）。
 
 输入 `examples/daily_etl.vsql`（节选）：
@@ -169,6 +173,9 @@ vsql deps <template.vsql> [-o deps.txt]
 - 从渲染后 SQL 反演表级依赖：每条语句的 read / write 边（含分区谓词与行号），再列出汇总边。
 - 依赖方向单向：写表 ← 读表。
 - 表名支持反引号与双引号标识符（`FROM "ods"."t"` → `ods.t`，`""` 转义折叠）；语句内 CTE 别名（`WITH c AS (…) … FROM c`）不计入 read 边。
+- **另一种引号在标识符里是数据（R269）**：只剥真正开启该标识符的定界符——`FROM `tbl"x`` → `tbl"x`、`FROM "a`b"` → `a`b`（旧实现把两种引号一起剥，塌成 `tblx` / `ab`，可能与真实表撞名）；成对定界符仍折叠成一个字面引号（`"a""b"` → `a"b`），CTE 别名与 read 边用同一规则，不会多出幽灵读边。
+- **反引号标识符是数据区（R268）**：`` SELECT `x from t` `` 不会产出 `t` 的读边，`` `it's` `` 里的撇号也不会吞掉真正的 `FROM`（与语句切分同一套词法边界）。分区列带壳同样算谓词：`WHERE `dt` = '2026-01-01'` / `WHERE "dt" = …` 不再误报 `full_table_scan`。
+- **括号组前的注释是 trivia（R272）**：`FROM (/* note */ SELECT … FROM ods.t)`、`FROM (\n-- note\nSELECT …)` 仍按查询组解析，子查询的表照常算读边；注释不会被当成组的首个词（旧实现只跳空白，整组被判表达式组、读边全丢）。函数实参里的 `FROM`（`EXTRACT(YEAR FROM dt)`）依旧不算读边。
 
 输出（`deps examples/daily_etl.vsql`）：
 
@@ -235,6 +242,7 @@ vsql lint <template.vsql> [-o lint.txt]
 - **`W_VAR_UNBOUND` 只对「名字」报，不对字符串字面量报**：PG 美元引用 `$tag$ … $tag$` 是**字符串**，开标记的 tag 不是变量名——旧实现把 `SELECT $tag$ hi $tag$;` 报成两条一模一样的 `W_VAR_UNBOUND variable \`tag\``（R265 已收口；配对的闭标记整段吞掉，不再逐字符重扫）。裸 `$x` / `{x}` 的提醒保留（渲染器不替换它们，见 §4 占位符裁定）。
 
 - **依赖归属按语句块计（R267）**：`DocSeg.stmts` 与 plan 的语句切分同口径——顶层 `;` **和空行**都是语句边界，美元引用（`$tag$ … $tag$`）、反引号标识符与注释是数据。于是空行分隔（无分号）模板里的每条语句都参与 `W_UNCOVERED_DEP` / `E_ORDER_CONFLICT` 归属；`--@block` 整块按 1 条计。
+- **函数实参里的 `FROM` 不是表引用（R271）**：`deps` 的读边按括号组分流——组内首个词是 `SELECT` / `WITH` 的是查询组（子查询、派生表，含 `EXISTS (…)` / `IN (…)`），其中的 `FROM` 是真读边；表达式组（函数实参列表）里的关键字不算 SQL 结构。所以 `SELECT EXTRACT(YEAR FROM dt), SUBSTRING(name FROM 2 FOR 3) FROM ods.t` 只报 `read ods.t` 一条（旧实现另造 `read dt` / `read 2` 两条幽灵依赖，连带污染 plan 节点与 `W_UNCOVERED_DEP`）。
 - 渲染失败时退回透传文本做结构检查（未定义变量等仍能报）。
 - 退出码：存在 error 级发现 → 1（诊断在 stdout，摘要摘到 stderr）。
 - **severity 覆盖**：模板同目录的 `project.yaml` 可写 `lint:` 块把某条码升降级（`W_DANGEROUS: error` 后 `DELETE` 直接让 `lint` / `preflight` 退出 1）。level 只认 `error` / `warning`（可带行尾注释）；写成 `Error` / `err` / 空值或缺冒号的行一律 `E_RUN_CONFIG` fail-closed（退出 1），不再静默丢弃——否则「以为升级了 severity、实际仍是 warning」的假绿会直接放过危险语句。
@@ -374,6 +382,7 @@ vsql run <template.vsql> --db data.db [--date YYYYMMDD] [--render-mode lenient|s
 ```
 
 - `--db <sqlite 文件>`：启用内嵌 sqlite 执行。`@run`（缺省）与 `@run_sqlite` 的取值查询在该库上真执行（白名单 SQL、单列、limit 1000、NULL 跳过、`,` 拼接），结果内联渲染进输出 SQL。
+- **单句白名单的 `;` 按数据区间判（R271）**：`run_query_allowed` 用语句切分器（`split_statements`）数语句块，字符串字面量、注释、美元引用、反引号标识符里的分号是数据——`SELECT ';' AS sep`、`SELECT 1 -- a; b`、`SELECT $tag$ a;b $tag$` 都是合法单句；只有**真正的第二条语句**才被拒（`SELECT 1; SELECT 2`）。只有注释的尾块不算第二句（`SELECT 1; -- done` 仍通过）。
 - 方言守卫：`@run_pg` / `@run_mysql` / `@run_oracle` / `@run_spark` 遇 `--db` 报 `E_RUN_CONFIG`（各自方言的执行器在对应 runtime，见 `runtime/jvm/`）。
 
 ### `@run` 家族与 runtime-bound 归属（R225 汇总）
@@ -391,6 +400,20 @@ vsql run <template.vsql> --db data.db [--date YYYYMMDD] [--render-mode lenient|s
 - 不传 `--db` 时 `@run` 变量原样透传（同 lenient 语义）。
 - R1 合规：执行只发生在 `run` 子命令；`build` 路径（emit-sql / emit-plan / deps / graph / lint）永不执行任何 SQL。
 
+### `project.yaml` 的 `dialects:` 注册表与 `default`（R268）
+
+```yaml
+dialects:
+  default: pg          # plain `@run` 解析到哪个方言（缺省 sqlite）
+  pg:
+    host: 127.0.0.1
+    port: 5432
+```
+
+- `default:` 是**选择器不是方言**：`resolve_run_dialect("")`（即 plain `@run`）按它解析；缺省不写仍回落到内嵌 `sqlite`。`default:` 里的名字若不在注册表内、或值写成空，一律 `E_RUN_CONFIG` fail-closed。
+- 缩进 2 空格 = 方言名（进注册表），更深 = 该方言的字段明细（`*_ref` 收进 `credential_refs`，须 `env:` / `file:` 前缀）。
+- 已知缺口：本仓的 `run` 子命令目前只真跑内嵌 sqlite；`@run_pg` 一类按契约归属 runtime，`resolve_run_dialect` 的结果在 runtime 侧消费。
+
 ## MCP server（进程级接入）
 
 `adapters/mcp_stdio` 暴露 JSON-RPC（stdio）MCP server，四工具：
@@ -403,6 +426,8 @@ vsql run <template.vsql> --db data.db [--date YYYYMMDD] [--render-mode lenient|s
 | `vsql_lint` | `{template, fragments?}` | lint 诊断 |
 
 `template` 为自包含注解 SQL 文本；`fragments` 为可选 `{path: content}` 对象（替代文件加载）。供外部 Agent / mcp-watcher 的 `mcp_tool_call` 触发。
+
+`vsql_emit` 的 `dialect` 与 CLI 同一套别名归一（`pg`/`postgresql` → postgres、`sparksql` → spark、大小写无关）；未知名或合法但无渲染器的名字（`sqlite`/`oracle`）返回显式错误，不再静默按 spark 渲染（R272）。
 
 ---
 

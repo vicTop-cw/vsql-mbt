@@ -9,6 +9,15 @@
 // 纯函数实现，无 IO，js/native/wasm 三后端可测。
 
 ///|
+/// R270: 绑定期字符串函数输出的字符上限。`repeat('ab','2147483647')` 与
+/// `pad('x','2147483647')` 旧实现按次数/宽度逐字符物化 —— 2^31 次循环让
+/// `emit-sql` 直接挂死(实测 8s 无返回)、内存爆掉，而这类绑定期变量
+/// 本来只承载日期/标识/分隔符等元数据。超过该长度的「结果」必是笔误，
+/// 按 `BadArg` 拒绝(lenient 调用方回退原样透传，不阻断)。
+/// 注意：这里约束的是**输出规模**，不是语法上限——合法的小规模调用不受影响。
+const MAX_STRFUNC_OUTPUT : Int32 = 1000000
+
+///|
 /// 字符串函数求值错误。
 pub enum StrFuncError {
   /// 未识别的函数名
@@ -176,6 +185,13 @@ pub fn eval_str_func(
         Some(v) => v
         None => return Err(BadArg(name, "width must be an integer"))
       }
+      // R270: 宽度直接决定补零次数(逐字符物化)，必须先于循环判域，
+      // 否则 `pad('x','2147483647')` 会挂死(见 MAX_STRFUNC_OUTPUT)。
+      if w > MAX_STRFUNC_OUTPUT {
+        return Err(
+          BadArg(name, "width exceeds the 1000000-character output limit"),
+        )
+      }
       let s = args[0]
       // R249: 宽度按字符(码点)计，与 length 同坐标系；码元数会让 emoji 多占宽度。
       let sl = s.char_length()
@@ -202,6 +218,12 @@ pub fn eval_str_func(
       let w = match pw {
         Some(v) => v
         None => return Err(BadArg(name, "width must be an integer"))
+      }
+      // R270: 同 pad —— 宽度先判域再物化。
+      if w > MAX_STRFUNC_OUTPUT {
+        return Err(
+          BadArg(name, "width exceeds the 1000000-character output limit"),
+        )
       }
       let s = args[0]
       // R249: 宽度按字符(码点)计，见 pad 分支。
@@ -231,6 +253,18 @@ pub fn eval_str_func(
         None => return Err(BadArg(name, "count must be an integer"))
       }
       let s = args[0]
+      // R270: 输出规模 = 字符数 × 次数，必须先用 Int64 判域再进循环：
+      // 旧实现直接 `while i < n` 写满 n 遍，`repeat('ab','2147483647')`
+      // 挂死(见 MAX_STRFUNC_OUTPUT)。负次数保持原语义(空串)。
+      if n > 0 &&
+        s.char_length().to_int64() * n.to_int64() >
+        MAX_STRFUNC_OUTPUT.to_int64() {
+        return Err(
+          BadArg(
+            name, "repeated length exceeds the 1000000-character output limit",
+          ),
+        )
+      }
       let sb = StringBuilder()
       let mut i = 0
       while i < n {

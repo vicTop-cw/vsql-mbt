@@ -202,3 +202,24 @@ test "split_stmt_blocks and count_stmt_blocks agree (R267)" {
     assert_eq(blocks.length(), @core.count_stmt_blocks(lines))
   }
 }
+
+///|
+/// R268 invariant: a trailing newline does not add a line (the docs of
+/// `split_sql_lines` / `count_lines` say so). The skip guard compared
+/// `i + 1 == count_lines(text)`, which is off by one — every multi-line
+/// rendered text got a phantom empty last line, so the trailing statement's
+/// `end_line` pointed one past the real last line.
+test "split_sql_lines: trailing newline adds no phantom line (R268)" {
+  assert_eq(@analyze.split_sql_lines("SELECT 1\n").length(), 1)
+  assert_eq(@analyze.split_sql_lines("SELECT 1").length(), 1)
+  assert_eq(@analyze.split_sql_lines("a\nb\n").length(), 2)
+  assert_eq(@analyze.split_sql_lines("a\n\nb\n").length(), 3)
+  // The last real line still carries its text and 1-based number.
+  let ls = @analyze.split_sql_lines("a\nb\n")
+  assert_eq(ls[1].line, 2)
+  assert_eq(ls[1].text, "b")
+  // The trailing statement's block end is the real last line.
+  let blocks = @analyze.split_stmt_blocks(@analyze.split_sql_lines("a\nb"))
+  assert_eq(blocks.length(), 1)
+  assert_eq(blocks[0].end_line, 2)
+}

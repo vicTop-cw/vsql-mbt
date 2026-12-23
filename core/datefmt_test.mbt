@@ -237,3 +237,63 @@ test "datefmt: is_valid_base_date accepts documented forms only (R247)" {
   assert_false(@core.is_valid_base_date(""))
   assert_false(@core.is_valid_base_date("abcd1234"))
 }
+
+///|
+/// R269: every computed date must land in the documented `yyyyMMdd` /
+/// `yyyy-MM-dd` domain (years 1..9999, months 1..12); anything else is an
+/// invalid date expression. Three silent-corruption paths were open:
+///   (a) `add_months` returned `(total / 12, total % 12 + 1)` without a domain
+///       check, so a negative month total produced month 0 —
+///       `run_month-24313` on 20260101 printed `00000001`;
+///   (b) day/week offsets were added in unchecked Int32 — `run_date+2147483647`
+///       wrapped to a negative day number and printed `-58775850622`;
+///   (c) a date list materialised `count` items before consulting the domain —
+///       `run_days>2147483647` ran for hours instead of failing.
+test "datefmt: out-of-domain arithmetic is rejected, not formatted (R269)" {
+  let base : String? = Some("20260101")
+  // (a) negative month total: month 0 / negative year used to be formatted.
+  assert_true(@core.eval_date_expr("run_month-24313", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_month_begin-24313", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_month_end-24313", base) is Err(_))
+  // (b) Int32 overflow on day / week offsets.
+  assert_true(@core.eval_date_expr("run_date+2147483647", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_date-1000000", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_week+400000000", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_week_begin+400000000", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_week_end-400000000", base) is Err(_))
+  // (c) out-of-domain years (5-digit / negative) have no valid shape.
+  assert_true(@core.eval_date_expr("run_date_std-3000000", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_month+100000", base) is Err(_))
+  // (c) a 2^31-item list is rejected up front instead of hanging.
+  assert_true(@core.eval_date_expr("run_days>2147483647", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_months<2147483647", base) is Err(_))
+  assert_true(@core.eval_date_expr("run_days<2147483647", base) is Err(_))
+  // the domain edges themselves still evaluate.
+  assert_eq(
+    @core.eval_date_expr("run_date-1", Some("00010102")),
+    Ok("00010101"),
+  )
+  assert_true(@core.eval_date_expr("run_date-1", Some("00010101")) is Err(_))
+  assert_eq(
+    @core.eval_date_expr("run_date+1", Some("99991230")),
+    Ok("99991231"),
+  )
+  assert_true(@core.eval_date_expr("run_date+1", Some("99991231")) is Err(_))
+}
+
+///|
+/// R269: the month-domain fix must not shift the offsets that already worked
+/// (`-13` months from 20260101 is still 20241201, `&31` still truncates to the
+/// month end) and month lists walk the same helper.
+test "datefmt: month offsets across years stay correct (R269)" {
+  let base : String? = Some("20260101")
+  assert_eq(@core.eval_date_expr("run_month-13", base), Ok("20241201"))
+  assert_eq(@core.eval_date_expr("run_month-13&31", base), Ok("20241231"))
+  assert_eq(@core.eval_date_expr("run_month-25", base), Ok("20231201"))
+  assert_eq(
+    @core.eval_date_expr("run_months<2", base),
+    Ok("'20251101'，'20251201'，'20260101'"),
+  )
+  // a month list whose far end leaves the domain is rejected, not truncated
+  assert_true(@core.eval_date_expr("run_months<100000", base) is Err(_))
+}

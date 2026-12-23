@@ -271,6 +271,67 @@ test "config dialects: nested field details are skipped" {
 }
 
 ///|
+/// R268: `dialects: default: <name>` is the dialect a plain `@run` resolves to
+/// (AGENTS §4 / §13), not a registered dialect name. The parser used to push
+/// it into the registry, so `@run` still went to sqlite (the documented switch
+/// did nothing) while a phantom dialect `default` resolved successfully.
+test "config R268: dialects.default drives plain @run, is not a dialect name" {
+  let c = match
+    @core.parse_config(
+      "dialects:\n  default: pg\n  pg:\n    host: db\n    port: 5432\n",
+    ) {
+    Ok(cfg) => cfg
+    Err(m) => abort("parse_config: \{m}")
+  }
+  assert_eq(c.default_dialect, "pg")
+  // No phantom `default` dialect; the real one is registered.
+  assert_true(!@core.has_dialect(c, "default"))
+  assert_true(@core.has_dialect(c, "pg"))
+  assert_eq(c.dialects.length(), 2)
+  // A plain `@run` now follows the config, not the built-in sqlite.
+  match @core.resolve_run_dialect(c, "") {
+    Ok(d) => assert_eq(d, "pg")
+    Err(m) => abort("resolve_run_dialect: \{m}")
+  }
+  // An explicit suffix still wins over the default.
+  match @core.resolve_run_dialect(c, "sqlite") {
+    Ok(d) => assert_eq(d, "sqlite")
+    Err(m) => abort("resolve_run_dialect: \{m}")
+  }
+  // Without the key the built-in default still applies.
+  let c2 = match @core.parse_config("") {
+    Ok(cfg) => cfg
+    Err(m) => abort("parse_config: \{m}")
+  }
+  assert_eq(c2.default_dialect, "")
+  match @core.resolve_run_dialect(c2, "") {
+    Ok(d) => assert_eq(d, "sqlite")
+    Err(m) => abort("resolve_run_dialect: \{m}")
+  }
+  // A default pointing at an UNREGISTERED dialect stays fail-closed.
+  let c3 = match @core.parse_config("dialects:\n  default: oracle\n") {
+    Ok(cfg) => cfg
+    Err(m) => abort("parse_config: \{m}")
+  }
+  match @core.resolve_run_dialect(c3, "") {
+    Err(m) => assert_true(m.contains("E_RUN_CONFIG"))
+    Ok(d) => abort("expected E_RUN_CONFIG, got " + d)
+  }
+  // An empty value on the key is E_RUN_CONFIG (fail-closed, no silent sqlite).
+  match @core.parse_config("dialects:\n  default:\n") {
+    Err(m) => assert_true(m.contains("E_RUN_CONFIG"))
+    Ok(_) => abort("expected E_RUN_CONFIG for empty dialects.default")
+  }
+  // Inline comment and inline value are handled like the other entries.
+  let c4 = match
+    @core.parse_config("dialects:\n  default: pg   # runtime default\n") {
+    Ok(cfg) => cfg
+    Err(m) => abort("parse_config: \{m}")
+  }
+  assert_eq(c4.default_dialect, "pg")
+}
+
+///|
 /// 凭据引用（T0r2.4.3）：dialect 内 `*_ref` 收进 credential_refs，
 /// env:/file: 前缀合法、保序、键名 `<dialect>.<key>`。
 test "config creds: env/file refs collected in order" {

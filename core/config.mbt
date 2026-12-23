@@ -27,6 +27,14 @@ pub struct VsqlConfig {
   dialects : Array[String]
   lint_severity : Array[(String, String)]
   credential_refs : Array[(String, String)]
+  /// `dialects: default: <name>` — the dialect a plain `@run` resolves to
+  /// (§13 / AGENTS §4). Empty means the built-in default `sqlite`.
+  ///
+  /// R268: the parser used to treat the `default:` entry as just another
+  /// dialect NAME, so `@run` still went to sqlite (the documented
+  /// `dialects.default` switch did nothing) **and** a phantom dialect
+  /// `default` became registered — `@run_default` resolved happily.
+  default_dialect : String
 }
 
 ///|
@@ -57,6 +65,7 @@ pub fn parse_config(content : String) -> Result[VsqlConfig, String] {
   let mut dialect : String = ""
   let lint_severity : Array[(String, String)] = []
   let credential_refs : Array[(String, String)] = []
+  let mut default_dialect : String = ""
   let mut in_dialects = false
   let mut in_lint = false
   let mut cur_dialect : String = "" // 当前注册方言名（字段明细归属）
@@ -126,7 +135,18 @@ pub fn parse_config(content : String) -> Result[VsqlConfig, String] {
           match t.find(":") {
             Some(p) => {
               let name = t[0:p].trim().to_owned()
-              if !name.is_empty() {
+              if name == "default" {
+                // R268: `dialects: default: <name>` selects the dialect for a
+                // plain `@run` — it is NOT a registered dialect.
+                let v = cfg_strip_comment(t[p + 1:])
+                if v.is_empty() {
+                  return Err(
+                    "E_RUN_CONFIG: 'dialects.default' needs a dialect name",
+                  )
+                }
+                default_dialect = v
+                cur_dialect = ""
+              } else if !name.is_empty() {
                 cfg_push_unique(dialects, name)
                 cur_dialect = name
               }
@@ -221,7 +241,7 @@ pub fn parse_config(content : String) -> Result[VsqlConfig, String] {
     }
   }
   let d = if dialect.is_empty() { "sqlite" } else { dialect }
-  Ok({ dialect: d, dialects, lint_severity, credential_refs, })
+  Ok({ dialect: d, dialects, lint_severity, credential_refs, default_dialect, })
 }
 
 ///|
@@ -239,16 +259,22 @@ pub fn has_dialect(config : VsqlConfig, name : String) -> Bool {
 ///|
 /// Resolves the runtime dialect of one `@run` family entry against the
 /// config (§11.4 / §13): plain `@run` (`entry_dialect` empty) resolves to
-/// the built-in default `sqlite`; `@run_<X>` resolves to its explicit
-/// suffix dialect `X`; a dialect not registered in project.yaml is
-/// `E_RUN_CONFIG` (fail-closed, no silent fallback). Static validation
-/// only — evaluation happens at render/run time or in a runtime (R1: this
-/// never executes anything).
+/// `dialects.default` when that is declared, else to the built-in default
+/// `sqlite` (R268); `@run_<X>` resolves to its explicit suffix dialect `X`;
+/// a dialect not registered in project.yaml is `E_RUN_CONFIG` (fail-closed,
+/// no silent fallback). Static validation only — evaluation happens at
+/// render/run time or in a runtime (R1: this never executes anything).
 pub fn resolve_run_dialect(
   config : VsqlConfig,
   entry_dialect : String,
 ) -> Result[String, String] {
-  let target = if entry_dialect.is_empty() { "sqlite" } else { entry_dialect }
+  let target = if !entry_dialect.is_empty() {
+    entry_dialect
+  } else if !config.default_dialect.is_empty() {
+    config.default_dialect
+  } else {
+    "sqlite"
+  }
   if has_dialect(config, target) {
     Ok(target)
   } else {

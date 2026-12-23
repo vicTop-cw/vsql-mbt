@@ -389,6 +389,40 @@ test "lint no duplicate extraction for ${X} form" {
 }
 
 ///|
+/// R270: `$${X}` is an ESCAPED placeholder — the renderer outputs the literal
+/// `${X}` (escape-wins, render.mbt consumes the whole `{…}` group after `$$`),
+/// so `X` is never substituted. The extractor swallowed only `$$` and then read
+/// `{X}` as a single-brace reference: lint reported W_VAR_UNBOUND for `nope`
+/// and W_DATE_WITHOUT_BIND for `run_date+1` on text the renderer leaves alone.
+test "lint: $$ escape suppresses placeholder refs (R270)" {
+  let src = "SELECT '$${nope}' AS a;\nSELECT '$${run_date+1}' AS b;\n"
+  match @core.scan(src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, src)
+      for f in r.findings {
+        assert_false(f.code == "W_VAR_UNBOUND")
+        assert_false(f.code == "W_DATE_WITHOUT_BIND")
+      }
+    }
+  }
+  // 非转义形态的提取不被误伤：`${nope}` 仍报 W_VAR_UNBOUND。
+  match @core.scan("--@var a 1\nSELECT '${nope}';\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "SELECT '${nope}';\n")
+      let mut found = false
+      for f in r.findings {
+        if f.code == "W_VAR_UNBOUND" && f.message.contains("nope") {
+          found = true
+        }
+      }
+      assert_true(found)
+    }
+  }
+}
+
+///|
 /// R265: a pg dollar-quoted literal (`$tag$ … $tag$`) is a string, not a
 /// variable. The old extractor took the opening tag for a bare `$X` and also
 /// re-scanned the body, so `SELECT $tag$ hi $tag$;` produced TWO identical

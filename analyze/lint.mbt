@@ -455,6 +455,17 @@ fn each_subst_ref(text : String) -> Array[String] {
       if c1 == 0x24 {
         // $$ 转义: 吞 2 字符
         i = i + 2
+        // R270: escape-wins —— `$${X}` 渲染后是字面量 `${X}`(render.mbt 连
+        // 紧跟 `$$` 的整个 `{…}` 一起吞掉、不做替换)，因此 `X` 不是引用。
+        // 旧实现只吞 `$$`，接下来把 `{X}` 当单花括号形态提取，于是对一段
+        // 渲染器根本不会替换的文本报 W_VAR_UNBOUND / W_DATE_WITHOUT_BIND。
+        if i < n && text[i].to_int() == 0x7B {
+          let mut m = i + 1
+          while m < n && text[m].to_int() != 0x7D {
+            m = m + 1
+          }
+          i = if m < n { m + 1 } else { n }
+        }
         continue
       }
       if c1 == 0x7B {

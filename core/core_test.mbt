@@ -998,6 +998,26 @@ test "run_query_allowed: §2.2 whitelist" {
 }
 
 ///|
+/// R271: the `;` test must follow the data-region ruling (§AB/§AC): a
+/// semicolon inside a string literal / comment / dollar-quoted body / backtick
+/// identifier is **data**, not a statement boundary. The old raw
+/// `contains(";")` rejected legal single-statement `@run` queries
+/// (`SELECT ';'`, `SELECT 1 -- a; b`), so the executor could never fetch them.
+test "run_query_allowed: semicolons inside data are not statement boundaries (R271)" {
+  assert_true(@core.run_query_allowed("SELECT ';' AS sep"))
+  assert_true(@core.run_query_allowed("SELECT 'a;b' AS x FROM t"))
+  assert_true(@core.run_query_allowed("SELECT \"a;b\" FROM t"))
+  assert_true(@core.run_query_allowed("SELECT `a;b` FROM t"))
+  assert_true(@core.run_query_allowed("SELECT $tag$ a;b $tag$ AS x"))
+  assert_true(@core.run_query_allowed("SELECT 1 -- a; b"))
+  // A comment-only tail is not a second statement (`;` already closed it).
+  assert_true(@core.run_query_allowed("SELECT 1; -- done"))
+  // Real multi-statement input is still rejected.
+  assert_true(!@core.run_query_allowed("SELECT ';'; SELECT 2"))
+  assert_true(!@core.run_query_allowed("SELECT 1;\nSELECT 2"))
+}
+
+///|
 test "split_statements: top-level semicolons, quotes and comments (W2)" {
   // 顶层 ; 切分,语句保留原文含分号,trim 去空段。
   assert_eq(@core.split_statements("SELECT a;\nSELECT b;"), [
@@ -1080,6 +1100,64 @@ test "scan A1: paren sep default" {
   }
   assert_eq(doc2.loops[0].sep, ",")
   assert_eq(doc2.loops[0].loop_var, "v")
+}
+
+///|
+/// R268: the loop head's closing `)` is found quote-aware, so a separator that
+/// itself contains `)` is expressible. The plain `find(")")` closed the head
+/// inside the quoted `<sep>` and the whole line died as `E_LOOP_SYNTAX`.
+test "scan R268: paren sep may contain a closing paren" {
+  let doc = match
+    @core.scan("--@loop lp3(v, '); ')\nSELECT ${v};\n--@endloop") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code} \{e.message}")
+  }
+  assert_eq(doc.loops.length(), 1)
+  assert_eq(doc.loops[0].name, "lp3")
+  assert_eq(doc.loops[0].sep, "); ")
+  assert_eq(doc.loops[0].loop_var, "v")
+  // A `''` escape inside the separator is one quote, and a `(` in it is fine.
+  let d2 = match
+    @core.scan("--@loop lp4(v, 'a'')b(c')\nSELECT 1;\n--@endloop") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code} \{e.message}")
+  }
+  assert_eq(d2.loops[0].sep, "a')b(c")
+  // The tail parameter still parses after a `)`-carrying separator.
+  let d3 = match
+    @core.scan(
+      "--@loop lp5(v, ')') parallel_work_id=\"w1\"\nSELECT 1;\n--@endloop",
+    ) {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code} \{e.message}")
+  }
+  assert_eq(d3.loops[0].sep, ")")
+  assert_eq(d3.loops[0].parallel_work_id, "w1")
+}
+
+///|
+/// R270: the inline loop body's `{` must be found OUTSIDE the quoted `<sep>`.
+/// The plain `find("{")` matched a `{` inside the separator, sliced the header
+/// there, and the legal form `--@loop l(x, '{') { … --}` died as E_LOOP_SYNTAX.
+test "scan R270: inline loop sep may contain a brace" {
+  let doc = match @core.scan("--@loop lp6(v, '{') { SELECT 1; --}") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code} \{e.message}")
+  }
+  assert_eq(doc.loops.length(), 1)
+  assert_eq(doc.loops[0].name, "lp6")
+  assert_eq(doc.loops[0].sep, "{")
+  assert_eq(doc.loops[0].loop_var, "v")
+  assert_eq(doc.loops[0].end_line, 1)
+  assert_eq(doc.doc_segs.length(), 1)
+  assert_eq(doc.doc_segs[0].kind, "loop")
+  // 普通单行 inline 形态不受影响（无引号 `{` 仍正常切分）。
+  let d2 = match @core.scan("--@loop i in 1..2 { SELECT '${i}'; --}") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code} \{e.message}")
+  }
+  assert_eq(d2.loops[0].end, "2")
+  assert_eq(d2.loops[0].mode, "static")
 }
 
 ///|

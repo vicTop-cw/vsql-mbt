@@ -69,6 +69,7 @@
   - 单日期:`run_(week|month)(_begin|_end)?(_std)?([+-]N)?(&K)?`(周 w∈1..7 周一=1,月 d∈1..31 超月末截断,`_begin`/`_end` 强制对齐);`run_(date|day)(_std)?([+-]N)?`——date/day 系**不支持** `_begin`/`_end` 与 `&K` 截断组,带之报 `E_DATE_EXPR`。
   - 日期列表:`run_(days|weeks|months)(_std)?([<>]N)(&K)?`;`>` 向未来、`<` 向过去;结果含基准日,单引号包裹、中文逗号连接。
   - 非法 w/d(0、8、32 等)报表达式错误,不静默降级;lenient 下非法/无 base 的日期表达式原样保留。
+  - 值域:`yyyyMMdd` / `yyyy-MM-dd` 的年份域与基准日同口径(1..9999),**算出的日期**(而非只有字面量偏移/计数)越域即非法——`${run_date+2147483647}`、`${run_month-24313}`、`${run_month+100000}` 报表达式错误(lenient 原样保留、strict `E_DATE_EXPR`);列表整体越域(`run_days>2147483647`)同样立即判非法。
 - 执行层强制:使用 `run_date*` 表达式的模板必须显式 `run_date <- run_date ;`(strict 报 `E_DATE_UNBOUND`;lenient 仅 lint 出 `W_DATE_WITHOUT_BIND`)。
 
 ---
