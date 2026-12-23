@@ -31,11 +31,13 @@
   "saves": [
     {
       "path": "out/a.sql",
-      "line": 4
+      "line": 4,
+      "mode": "overwrite"
     },
     {
       "path": "out/b.sql",
-      "line": 5
+      "line": 5,
+      "mode": "overwrite"
     }
   ],
   "segments": [

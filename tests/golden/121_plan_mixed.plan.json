@@ -70,7 +70,8 @@
   "saves": [
     {
       "path": "out/mixed.sql",
-      "line": 6
+      "line": 6,
+      "mode": "overwrite"
     }
   ],
   "segments": [

@@ -68,7 +68,7 @@ pub fn build_plan(
   // literal path; only the exchanged plan is normalized.
   let saves : Array[@core.SaveSpec] = []
   for sv in doc.saves {
-    saves.push(@core.SaveSpec(posix_path(sv.path), sv.line))
+    saves.push(@core.SaveSpec(posix_path(sv.path), sv.line, sv.mode))
   }
 
   @core.Plan(
@@ -183,6 +183,8 @@ pub fn plan_to_json(plan : @core.Plan) -> @json.Json {
     let p : Array[(String, @json.Json)] = []
     p.push(("path", @json.Json::string(sv.path)))
     p.push(("line", @json.Json::number(sv.line.to_double())))
+    // G3：mode 写模式进 plan.json（SaveMode 4 态，下游 runtime 按此渲染写语义）
+    p.push(("mode", @json.Json::string(sv.mode)))
     saves.push(obj(p))
   }
   let segs : Array[@json.Json] = []

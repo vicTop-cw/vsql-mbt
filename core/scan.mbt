@@ -604,12 +604,42 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
           VsqlError("E_SAVE_EMPTY", line_no, "--@save requires a path"),
         )
       }
+      // G3（PLAN_CLIP_FEATURE_GAP_20261223）：mode= 写模式解析——SaveMode 4 态
+      // （clip vkit DataFrameApi.saveMode 对账）：overwrite（默认）/append/ignore/error。
+      // `path mode=<m>` 尾部 token 形态；非法 mode fail-closed E_SAVE_MODE。
+      let mut save_mode = "overwrite"
+      let mut bare_path = path
+      let mode_eq = path.find("mode=")
+      match mode_eq {
+        Some(pos) => {
+          let mv = path[pos + 5:].trim().to_owned()
+          if !is_valid_save_mode(mv) {
+            return Err(
+              VsqlError(
+                "E_SAVE_MODE",
+                line_no,
+                "--@save mode must be overwrite/append/ignore/error (got: " +
+                mv +
+                ")",
+              ),
+            )
+          }
+          save_mode = mv
+          bare_path = path[0:pos].trim().to_owned()
+          if bare_path.is_empty() {
+            return Err(
+              VsqlError("E_SAVE_EMPTY", line_no, "--@save requires a path"),
+            )
+          }
+        }
+        None => ()
+      }
       // canonical 两形态(A3):`dir:'目录'` / `'…sql'`(引号);
       // 裸路径保留为兼容形态(映射 file),不破坏存量语料。
       // 引号形态剥引号后存储,save 路径对消费者保持干净。
-      let mut store = path
-      if path.has_prefix("dir:") {
-        let d = path[4:].trim().to_owned()
+      let mut store = bare_path
+      if bare_path.has_prefix("dir:") {
+        let d = bare_path[4:].trim().to_owned()
         if !(d.length() >= 2 && d.has_prefix("'") && d.has_suffix("'")) {
           return Err(
             VsqlError(
@@ -617,12 +647,12 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
             ),
           )
         }
-      } else if path.length() >= 2 &&
-        path.has_prefix("'") &&
-        path.has_suffix("'") {
-        store = path[1:path.length() - 1].to_owned()
+      } else if bare_path.length() >= 2 &&
+        bare_path.has_prefix("'") &&
+        bare_path.has_suffix("'") {
+        store = bare_path[1:bare_path.length() - 1].to_owned()
       }
-      saves.push(SaveSpec(store, line_no))
+      saves.push(SaveSpec(store, line_no, save_mode))
       segments.push(Save(store, line_no, line))
     } else if is_annotation(trimmed, "--@transform") {
       let rest = trimmed[12:].trim().to_owned()

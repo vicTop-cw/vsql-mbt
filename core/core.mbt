@@ -103,14 +103,33 @@ pub fn SqlInclude::SqlInclude(path : String, line : Int32) -> SqlInclude {
 
 ///|
 /// A `--@save <path>` save target.
+///
+/// G3（PLAN_CLIP_FEATURE_GAP_20261223）：`mode` 是写模式（SaveMode 4 态，
+/// clip vkit DataFrameApi.saveMode 对账）——`overwrite`（默认，存量兼容）/
+/// `append` / `ignore` / `error`。plan 期声明，目标方言 SQL 按 mode 渲染
+/// （overwrite→INSERT OVERWRITE、append→INSERT INTO）；非法 mode 在 scan 层
+/// fail-closed（E_SAVE_MODE）。真写表由下游 runtime 做（vsql-mbt 不连库）。
 pub struct SaveSpec {
   path : String
   line : Int32
+  mode : String
 }
 
 ///|
-pub fn SaveSpec::SaveSpec(path : String, line : Int32) -> SaveSpec {
-  { path, line, }
+pub fn SaveSpec::SaveSpec(
+  path : String,
+  line : Int32,
+  mode : String,
+) -> SaveSpec {
+  { path, line, mode, }
+}
+
+///|
+/// G3：SaveMode 4 态校验（clip vkit DataFrameApi.saveMode 对账）——
+/// 合法集 overwrite/append/ignore/error；非法 mode 返回 false（scan 层据此
+/// fail-closed E_SAVE_MODE）。空串视为非法（必须显式声明或走默认构造路径）。
+pub fn is_valid_save_mode(m : String) -> Bool {
+  m == "overwrite" || m == "append" || m == "ignore" || m == "error"
 }
 
 ///|

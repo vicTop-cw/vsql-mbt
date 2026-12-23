@@ -1865,3 +1865,62 @@ test "split_statements: dollar-quoted and backtick regions never split (R267)" {
     1,
   )
 }
+
+///|
+/// G3（PLAN_CLIP_FEATURE_GAP_20261223）：@save mode=append 解析——mode 进 SaveSpec，
+/// plan.json saves 携带写模式（clip vkit DataFrameApi.saveMode 对账）。
+test "scan save mode append lands in spec" {
+  match @core.scan("--@save out.tbl mode=append\nSELECT 1;\n") {
+    Err(e) => abort("unexpected scan error: " + e.code)
+    Ok(doc) => {
+      assert_eq(doc.saves.length(), 1)
+      assert_eq(doc.saves[0].path, "out.tbl")
+      assert_eq(doc.saves[0].mode, "append")
+    }
+  }
+}
+
+///|
+/// G3：@save 无 mode= 默认 overwrite（存量兼容——旧语料不破坏）。
+test "scan save default mode overwrite" {
+  match @core.scan("--@save out.tbl\nSELECT 1;\n") {
+    Err(e) => abort("unexpected scan error: " + e.code)
+    Ok(doc) => {
+      assert_eq(doc.saves.length(), 1)
+      assert_eq(doc.saves[0].mode, "overwrite")
+    }
+  }
+}
+
+///|
+/// G3：非法 mode fail-closed E_SAVE_MODE（clip saveMode 非法即 IllegalArgumentException）。
+test "scan save invalid mode rejected" {
+  match @core.scan("--@save out.tbl mode=bogus\nSELECT 1;\n") {
+    Err(e) => assert_eq(e.code, "E_SAVE_MODE")
+    Ok(_) => abort("expected E_SAVE_MODE")
+  }
+}
+
+///|
+/// G3：mode= 与引号路径形态组合（`'…sql' mode=ignore` 剥引号 + mode 解析）。
+test "scan save quoted path with mode" {
+  match @core.scan("--@save 'out.sql' mode=ignore\nSELECT 1;\n") {
+    Err(e) => abort("unexpected scan error: " + e.code)
+    Ok(doc) => {
+      assert_eq(doc.saves.length(), 1)
+      assert_eq(doc.saves[0].path, "out.sql")
+      assert_eq(doc.saves[0].mode, "ignore")
+    }
+  }
+}
+
+///|
+/// G3：is_valid_save_mode 4 态白名单（overwrite/append/ignore/error 合法，其余非法）。
+test "save mode whitelist" {
+  assert_true(@core.is_valid_save_mode("overwrite"))
+  assert_true(@core.is_valid_save_mode("append"))
+  assert_true(@core.is_valid_save_mode("ignore"))
+  assert_true(@core.is_valid_save_mode("error"))
+  assert_false(@core.is_valid_save_mode("bogus"))
+  assert_false(@core.is_valid_save_mode(""))
+}
