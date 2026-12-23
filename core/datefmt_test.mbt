@@ -297,3 +297,42 @@ test "datefmt: month offsets across years stay correct (R269)" {
   // a month list whose far end leaves the domain is rejected, not truncated
   assert_true(@core.eval_date_expr("run_months<100000", base) is Err(_))
 }
+
+///|
+/// G4（PLAN_CLIP_FEATURE_GAP_20261223）：run_date_std 形态对账——clip vkit SqlRender
+/// 的 `{run_date_std}`（yyyy-MM-dd）与 `{run_date}`（yyyyMMdd）并存语义显式锁。
+/// `_std` 后缀已完整支持（take_std + fmt_date），本测试对账 clip 语义不漂移。
+test "datefmt: run_date_std vs run_date dual format (G4 clip 对账)" {
+  let base : String? = Some("20261128")
+  // 基础形态 yyyyMMdd
+  assert_eq(@core.eval_date_expr("run_date", base), Ok("20261128"))
+  // 标准形态 yyyy-MM-dd（clip SqlRender {run_date_std}）
+  assert_eq(@core.eval_date_expr("run_date_std", base), Ok("2026-11-28"))
+  // 偏移组合：_std 前缀 + 偏移
+  assert_eq(@core.eval_date_expr("run_date_std-1", base), Ok("2026-11-27"))
+  assert_eq(@core.eval_date_expr("run_date+1", base), Ok("20261129"))
+  // 两形态同源（同日不同格式，非独立计算）
+  let std_v = match @core.eval_date_expr("run_date_std", base) {
+    Ok(v) => v
+    Err(_) => abort("run_date_std 应 Ok")
+  }
+  let basic_v = match @core.eval_date_expr("run_date", base) {
+    Ok(v) => v
+    Err(_) => abort("run_date 应 Ok")
+  }
+  // std 是 basic 的连字符形态（去连字符相等）
+  assert_eq(std_v.replace_all(old="-", new=""), basic_v)
+}
+
+///|
+/// G4：looks_like_date_expr 对 run_date_std 族判定（白名单 date_std 首位匹配）——
+/// clip SqlRender datePattern 的 `{run_date(_std)?([+-]\d+)?}` 语义对账。
+test "datefmt: looks_like covers run_date_std family (G4 clip 对账)" {
+  assert_true(@core.looks_like_date_expr("run_date_std"))
+  assert_true(@core.looks_like_date_expr("run_date_std-1"))
+  assert_true(@core.looks_like_date_expr("run_date_std+5"))
+  assert_true(@core.looks_like_date_expr("run_date"))
+  // 非日期表达式族不误判
+  assert_false(@core.looks_like_date_expr("unknown_var"))
+  assert_false(@core.looks_like_date_expr("biz"))
+}
