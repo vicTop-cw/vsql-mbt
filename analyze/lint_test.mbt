@@ -728,3 +728,33 @@ test "lint: multi-line comment body is not a dangerous statement (R273)" {
     }
   }
 }
+
+///|
+/// G1：W_DYNAMIC_TABLE——动态表名占位 `{X}` 报 warning（依赖图可能漏边，
+/// 点名供人工核对；clip vkit SqlParser dynamic=true 同口径）。
+test "lint reports dynamic_table_placeholder" {
+  match @core.scan("SELECT * FROM {dt_tbl};\n") {
+    Err(e) => abort("unexpected scan error: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "SELECT * FROM {dt_tbl};\n")
+      assert_true(count_finding_code(r, "W_DYNAMIC_TABLE") >= 1)
+      // 占位符文本在 finding 消息中点名
+      let found = r.findings.any(fn(f) {
+        f.code == "W_DYNAMIC_TABLE" && f.message.contains("{dt_tbl}")
+      })
+      assert_true(found)
+    }
+  }
+}
+
+///|
+/// G1：W_DYNAMIC_TABLE 不触发——固定表名（无占位符）零 W_DYNAMIC_TABLE（不误报）。
+test "lint_no_dynamic_table_when_fixed_name" {
+  match @core.scan("SELECT * FROM real_tbl;\n") {
+    Err(e) => abort("unexpected scan error: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "SELECT * FROM real_tbl;\n")
+      assert_eq(count_finding_code(r, "W_DYNAMIC_TABLE"), 0)
+    }
+  }
+}

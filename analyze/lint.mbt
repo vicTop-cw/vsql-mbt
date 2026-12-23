@@ -353,6 +353,20 @@ fn full_scan_findings(rendered : String) -> Array[LintFinding] {
         ),
       )
     }
+    // G1：动态表名占位——`{X}`/`${X}` 渲染前无法解析真实表，依赖图可能漏边，
+    // 点名供人工核对（warning 级，不拒发；clip vkit SqlParser dynamic=true 同口径）。
+    for d in s.dynamic_reads {
+      out.push(
+        LintFinding(
+          "W_DYNAMIC_TABLE",
+          "warning",
+          s.start_line,
+          "dynamic table placeholder " +
+          d +
+          " — dependency graph may miss edges (render before deps)",
+        ),
+      )
+    }
   }
   out
 }

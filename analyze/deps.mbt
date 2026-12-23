@@ -36,6 +36,11 @@ pub struct DepStmt {
   writes : Array[DepEdge]
   partitions : Array[@core.PartitionSpec]
   full_table_scan : Bool
+  /// G1（PLAN_CLIP_FEATURE_GAP_20261223）：动态表名占位清单——`{X}`/`${X}` 形态的
+  /// FROM/JOIN 表名（渲染前是占位符，deps 无法解析真实表）。clip vkit SqlParser
+  /// 标 `dynamic=true` 不猜；本仓口径：这些位**不进 reads**（避免幽灵边），单独
+  /// 收集供 lint 报 W_DYNAMIC_TABLE（依赖图可能漏边，提示人工核对）。
+  dynamic_reads : Array[String]
 }
 
 ///|
@@ -46,8 +51,17 @@ pub fn DepStmt::DepStmt(
   writes : Array[DepEdge],
   partitions : Array[@core.PartitionSpec],
   full_table_scan : Bool,
+  dynamic_reads : Array[String],
 ) -> DepStmt {
-  { start_line, end_line, reads, writes, partitions, full_table_scan, }
+  {
+    start_line,
+    end_line,
+    reads,
+    writes,
+    partitions,
+    full_table_scan,
+    dynamic_reads,
+  }
 }
 
 ///|
@@ -87,11 +101,11 @@ pub fn extract_deps(rendered : String) -> DepsReport {
   for b in blocks {
     // One lowercase per block: every keyword search below runs on `tl`.
     let tl = b.text.to_lower()
-    let (reads, writes) = extract_block_deps(b, tl)
+    let (reads, writes, dyn_reads) = extract_block_deps(b, tl)
     let parts = extract_partition_specs(b.text, tl)
     let fts = has_full_table_scan(tl, reads)
     statements.push(
-      DepStmt(b.start_line, b.end_line, reads, writes, parts, fts),
+      DepStmt(b.start_line, b.end_line, reads, writes, parts, fts, dyn_reads),
     )
   }
   let (nodes, edges) = flatten_graph(statements)
@@ -136,6 +150,11 @@ pub fn render_deps_text(r : DepsReport) -> String {
     if s.full_table_scan {
       sb.write_stringview(label + ": full_table_scan\n")
     }
+    // G1：动态表名占位——`{X}`/`${X}` 渲染前无法解析真实表，点名供人工核对
+    // （不进 reads 避免幽灵边；lint 据此报 W_DYNAMIC_TABLE）。
+    for d in s.dynamic_reads {
+      sb.write_stringview(label + ": dynamic_table " + d + "\n")
+    }
   }
   for e in r.edges {
     sb.write_stringview(
@@ -171,10 +190,12 @@ pub fn kind_name(k : @core.DepKind) -> String {
 fn extract_block_deps(
   b : StmtBlock,
   tl : String,
-) -> (Array[DepEdge], Array[DepEdge]) {
+) -> (Array[DepEdge], Array[DepEdge], Array[String]) {
   let label = stmt_label(b.start_line)
   let mut reads : Array[DepEdge] = []
   let mut writes : Array[DepEdge] = []
+  // G1：动态表名占位（{X}/${X}）——不进 reads，单独收集。
+  let mut dynamic_reads : Array[String] = []
   // R255: a CTE alias is not a table. `WITH c AS (...) SELECT * FROM c`
   // reported a phantom read edge to `c` (and a bogus `c` node/lineage).
   let ctes = cte_names(tl)
@@ -188,6 +209,17 @@ fn extract_block_deps(
   }
 
   for (pos, line_in_blk) in find_all_words_in(tl, "from") {
+    // G1：动态表名占位探测——`FROM {X}` / `FROM ${X}` 渲染前是占位符，
+    // table_token 会吞掉花括号/is_ident 判非表名 ⇒ 当前静默丢失。先探测占位
+    // 形态收集到 dynamic_reads，不进 reads（避免幽灵边）。
+    let after_from = skip_ws(b.text[pos + 4:])
+    if is_dynamic_table_placeholder(after_from) {
+      dynamic_reads = add_unique_str(
+        dynamic_reads,
+        extract_placeholder_text(after_from),
+      )
+      continue
+    }
     let tbl = table_token(b.text[pos + 4:])
     if !tbl.is_empty() && !is_cte_name(tbl, ctes) && tbl != del_tbl {
       reads = add_edge(
@@ -200,6 +232,14 @@ fn extract_block_deps(
     }
   }
   for (pos, line_in_blk) in find_all_words_in(tl, "join") {
+    let after_join = skip_ws(b.text[pos + 4:])
+    if is_dynamic_table_placeholder(after_join) {
+      dynamic_reads = add_unique_str(
+        dynamic_reads,
+        extract_placeholder_text(after_join),
+      )
+      continue
+    }
     let tbl = table_token(b.text[pos + 4:])
     if !tbl.is_empty() && !is_cte_name(tbl, ctes) {
       reads = add_edge(
@@ -280,7 +320,7 @@ fn extract_block_deps(
         b.start_line + line_in_blk,
       )
   }
-  (reads, writes)
+  (reads, writes, dynamic_reads)
 }
 
 ///|
@@ -574,6 +614,63 @@ fn add_edge(
   }
   let out = list
   out.push(DepEdge(stmt, table, kind, line))
+  out
+}
+
+///|
+/// G1：探测 `FROM`/`JOIN` 后的 token 是否动态表名占位——`{X}` 或 `${X}` 形态。
+/// clip vkit SqlParser 对 `{var}`/`${var}` 动态表名标 `dynamic=true` 不猜真实表；
+/// 本仓同口径：占位符不进 reads（避免幽灵边），单独收集到 dynamic_reads。
+/// 判定：skip 掉前导空白后首字符是 `{`（0x7b）或 `$`（0x24）紧跟 `{`。
+fn is_dynamic_table_placeholder(s : StringView) -> Bool {
+  if s.is_empty() {
+    return false
+  }
+  let c0 = s[0]
+  if c0 == 0x7b { // `{`
+    return true
+  }
+  if c0 == 0x24 && s.length() > 1 && s[1] == 0x7b { // `$` + `{`
+    return true
+  }
+  false
+}
+
+///|
+/// G1：从占位 token 提取人读文本——`{X}` → `{X}`、`${X}` → `${X}`（完整保留
+/// 占位形态供 lint W_DYNAMIC_TABLE 点名；截到配对闭括号或空白为止，防吞后续 SQL）。
+fn extract_placeholder_text(s : StringView) -> String {
+  let n = s.length()
+  let start = if !s.is_empty() && s[0] == 0x24 { 1 } else { 0 } // 跳过 `$`
+  // 从 `{` 起收集到配对 `}` 或空白/分号止
+  let mut j = start
+  while j < n {
+    let c = s[j]
+    if c == 0x7d { // `}` 闭括号——含入后停
+      j = j + 1
+      break
+    }
+    if c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0x3b { // 空白/分号
+      break
+    }
+    j = j + 1
+  }
+  (if start == 1 { "$" } else { "" }) + s[start:j].to_owned()
+}
+
+///|
+/// G1：字符串数组去重追加（dynamic_reads 收集——同一占位符多次出现只记一次）。
+fn add_unique_str(list : Array[String], item : String) -> Array[String] {
+  if item == "" {
+    return list
+  }
+  for s in list {
+    if s == item {
+      return list
+    }
+  }
+  let out = list
+  out.push(item)
   out
 }
 

@@ -482,3 +482,56 @@ test "comment before WITH does not turn a CTE alias into a read edge (R273)" {
   assert_eq(joined.statements[0].reads[0].table, "ods.t4")
   assert_eq(joined.statements[0].reads[1].table, "ods.t5")
 }
+
+///|
+/// G1（PLAN_CLIP_FEATURE_GAP_20261223）：动态表名 `{X}` 不进 reads（避免幽灵边），
+/// 单独收集到 dynamic_reads（clip vkit SqlParser dynamic=true 同口径）。
+test "dynamic_table_brace_collected_not_in_reads" {
+  let r = @analyze.extract_deps("SELECT * FROM {dt_tbl};\n")
+  let s = r.statements[0]
+  // 动态表名不进 reads（当前静默丢失的修复：改为点名）
+  assert_eq(s.reads.length(), 0)
+  // dynamic_reads 收集占位符
+  assert_eq(s.dynamic_reads.length(), 1)
+  assert_eq(s.dynamic_reads[0], "{dt_tbl}")
+}
+
+///|
+/// G1：`${X}` 形态动态表名同样收集到 dynamic_reads（不进 reads）。
+test "dynamic_table_dollar_brace_collected" {
+  let r = @analyze.extract_deps("SELECT * FROM ${part_tbl};\n")
+  let s = r.statements[0]
+  assert_eq(s.reads.length(), 0)
+  assert_eq(s.dynamic_reads.length(), 1)
+  assert_eq(s.dynamic_reads[0], "${part_tbl}")
+}
+
+///|
+/// G1：混合——固定表名进 reads、动态表名进 dynamic_reads（两视图并存）。
+test "dynamic_table_mixed_fixed_and_placeholder" {
+  let r = @analyze.extract_deps("SELECT * FROM real_tbl JOIN {x_tbl} ON 1=1;\n")
+  let s = r.statements[0]
+  // 固定表名仍正常抽边
+  assert_eq(s.reads.length(), 1)
+  assert_eq(s.reads[0].table, "real_tbl")
+  // 动态表名单独点名
+  assert_eq(s.dynamic_reads.length(), 1)
+  assert_eq(s.dynamic_reads[0], "{x_tbl}")
+}
+
+///|
+/// G1：边界四问·空输入——无动态表名的普通 SQL，dynamic_reads 为空（不误收）。
+test "dynamic_table_empty_when_no_placeholder" {
+  let r = @analyze.extract_deps("SELECT * FROM real_tbl;\n")
+  let s = r.statements[0]
+  assert_eq(s.reads.length(), 1)
+  assert_eq(s.dynamic_reads.length(), 0)
+}
+
+///|
+/// G1：render_deps_text 渲染 dynamic_table 行（CLI deps 输出点名占位符）。
+test "dynamic_table_rendered_in_deps_text" {
+  let r = @analyze.extract_deps("SELECT * FROM {dt_tbl};\n")
+  let text = @analyze.render_deps_text(r)
+  assert_true(text.contains("dynamic_table {dt_tbl}"))
+}
