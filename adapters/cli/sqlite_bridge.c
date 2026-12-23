@@ -1,12 +1,18 @@
 /*
  * sqlite bridge (native-stub): minimal @run sqlite evaluation.
  *
- * vsql_sqlite_eval executes the (already whitelisted) SQL against the db
- * at `path` and writes the single-column result rows joined by "," into
- * `out` (NULL rows skipped, capped at out_cap-1 bytes, NUL-terminated).
+ * vsql_sqlite_eval executes the (already whitelisted, see the R274 gate in
+ * sqlite_ffi.native.mbt::sqlite_eval) SQL against the db at `path` and writes
+ * the single-column result rows joined by "," into `out` (NULL rows skipped,
+ * capped at out_cap-1 bytes, NUL-terminated).
+ *
+ * The result must be exactly one column (§2.2 "必须单列"): `sqlite3_prepare_v2`
+ * does not execute anything, so rejecting a multi-column statement here costs
+ * no side effects (before R274 a `SELECT a, b` silently returned column a).
+ *
  * Returns the written length, or a negative error code:
  *   -1 open failed   -2 step failed   -3 prepare failed
- *   -4 no columns    -5 buffer too small
+ *   -4 no columns    -5 buffer too small   -6 multi-column result
  */
 
 #include <stdint.h>
@@ -36,6 +42,13 @@ int32_t vsql_sqlite_eval(
     sqlite3_finalize(st);
     sqlite3_close(db);
     return -4;
+  }
+  /* §2.2: @run must select exactly one column — reject multi-column instead of
+   * silently reading column 0. Nothing has been stepped yet, so no side effect. */
+  if (sqlite3_column_count(st) > 1) {
+    sqlite3_finalize(st);
+    sqlite3_close(db);
+    return -6;
   }
   int n = 0;
   int first = 1;

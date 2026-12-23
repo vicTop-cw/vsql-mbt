@@ -386,6 +386,8 @@ vsql run <template.vsql> --db data.db [--date YYYYMMDD] [--render-mode lenient|s
 
 - `--db <sqlite 文件>`：启用内嵌 sqlite 执行。`@run`（缺省）与 `@run_sqlite` 的取值查询在该库上真执行（白名单 SQL、单列、limit 1000、NULL 跳过、`,` 拼接），结果内联渲染进输出 SQL。
 - **单句白名单的 `;` 按数据区间判（R271）**：`run_query_allowed` 用语句切分器（`split_statements`）数语句块，字符串字面量、注释、美元引用、反引号标识符里的分号是数据——`SELECT ';' AS sep`、`SELECT 1 -- a; b`、`SELECT $tag$ a;b $tag$` 都是合法单句；只有**真正的第二条语句**才被拒（`SELECT 1; SELECT 2`）。只有注释的尾块不算第二句（`SELECT 1; -- done` 仍通过）。
+- **白名单在真执行那一层生效（R274）**：`@run` / `@run_sqlite` 的取值必须是**单句只读** `SELECT`/`WITH`，否则执行前就报 `E_RUN_DENIED`（策略拒绝）——实测前 `PRAGMA journal_mode = WAL`、`DELETE … RETURNING` 这类非只读语句会被真的执行进 `--db` 库。判首词时**前导注释/空白不算代码**，所以 `/* nightly */ SELECT 1`、`-- daily` 换行后的 `SELECT 1` 都是合法取值；关键字要求**词边界**（`selectx` 不是 `SELECT`）。多语句（`SELECT 1; SELECT 2`）同样按 §2.2「必须单句」直接拒绝，不再「只执行首条」。
+- **结果必须单列（R274）**：`SELECT a, b FROM t` 报 `E_RUN_CONFIG`（`multi-column result; @run must select exactly one column`），不再静默取第 0 列；取值失败时错误信息逐码给出原因（打不开库 / prepare 失败 / 无列 / 多列 / 缓冲不足）。
 - 方言守卫：`@run_pg` / `@run_mysql` / `@run_oracle` / `@run_spark` 遇 `--db` 报 `E_RUN_CONFIG`（各自方言的执行器在对应 runtime，见 `runtime/jvm/`）。
 
 ### `@run` 家族与 runtime-bound 归属（R225 汇总）

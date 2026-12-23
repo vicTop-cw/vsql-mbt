@@ -702,9 +702,20 @@ pub fn render_run(
 
 ///|
 /// Run-value whitelist (§2.2 取值规则): a `@run` query must be a single
-/// read-only statement — it starts with `SELECT` or `WITH`
-/// (case-insensitive) and contains no further `;` beyond trailing ones.
-/// Enforced by the executor side of `render_run` before hitting sqlite.
+/// read-only statement — its **first token** is `SELECT` or `WITH`
+/// (case-insensitive) and it is one statement (`;` inside data regions does
+/// not split).
+///
+/// R274: two defects closed here.
+/// (a) the check used to look at the raw text's prefix, so a perfectly legal
+/// read statement that opens with a comment (`/* nightly */ SELECT 1`) was
+/// rejected — the same "comments are not code" rule that `deps`/`run_query_
+/// allowed`'s statement counter already follow (R271/BUG-104 family);
+/// (b) it was a bare prefix test, so `selectx 1` passed the whitelist and only
+/// failed later inside sqlite — judge a **word** (`SELECT` followed by a
+/// non-identifier char), not a prefix.
+/// Enforced by the executor side of `render_run` before hitting sqlite
+/// (`adapters/cli/sqlite_ffi.native.mbt::sqlite_eval`).
 
 ///|
 /// `$` 字符(Int 36 转 Char, 避开 JS 后端对 "${" 字面量的模板插值误解析)。
@@ -726,9 +737,6 @@ fn write_placeholder(sb : StringBuilder, name : String) -> Unit {
 ///|
 pub fn run_query_allowed(sql : String) -> Bool {
   let t = sql.trim().to_owned()
-  if !starts_with_ci(t, "select") && !starts_with_ci(t, "with") {
-    return false
-  }
   // R271: 分号判定必须走**数据区间**裁定(§AB/§AC 的同一条教训): 旧实现用
   // `t.contains(";")`, 于是字符串字面量/注释里的分号也把合法单句判成多句 ——
   // `SELECT ';' AS sep`、`SELECT 1 -- a; b` 一律被拒(合法 @run 取不到值)。
@@ -747,7 +755,78 @@ pub fn run_query_allowed(sql : String) -> Bool {
       count = count + 1
     }
   }
-  count == 1
+  if count != 1 {
+    return false
+  }
+  // R274: 首词判定落在**代码区间**且要求词边界 —— 前导注释/空白不是代码,
+  // `selectx` 不是 SELECT(旧实现按原始文本前缀判, 两条都判错)。
+  starts_with_word_after_comments(t, "select") ||
+  starts_with_word_after_comments(t, "with")
+}
+
+///|
+/// R274: true when the first **code** token of `sql` is `word` (ASCII
+/// case-insensitive) followed by a non-identifier char. Leading whitespace and
+/// leading `--` / `/* */` comments are skipped (they are data, not structure);
+/// an unterminated block comment leaves no code at all.
+fn starts_with_word_after_comments(sql : String, word : String) -> Bool {
+  let n = sql.length()
+  let mut i = 0
+  let mut progressed = true
+  while progressed {
+    progressed = false
+    while i < n {
+      let c = sql[i].to_int()
+      if c == 32 || c == 9 || c == 10 || c == 13 {
+        i = i + 1
+        progressed = true
+      } else {
+        break
+      }
+    }
+    if i + 1 < n && sql[i].to_int() == 45 && sql[i + 1].to_int() == 45 {
+      // `--` line comment: runs to (not including) the newline.
+      while i < n && sql[i].to_int() != 10 {
+        i = i + 1
+      }
+      progressed = true
+    } else if i + 1 < n && sql[i].to_int() == 47 && sql[i + 1].to_int() == 42 {
+      // `/* ... */` block comment: skip through the closing `*/`.
+      let mut j = i + 2
+      let mut closed = false
+      while j + 1 < n {
+        if sql[j].to_int() == 42 && sql[j + 1].to_int() == 47 {
+          j = j + 2
+          closed = true
+          break
+        }
+        j = j + 1
+      }
+      if !closed {
+        return false
+      }
+      i = j
+      progressed = true
+    }
+  }
+  let wl = word.length()
+  if i + wl > n {
+    return false
+  }
+  if !starts_with_ci(sql[i:n].to_owned(), word) {
+    return false
+  }
+  let k = i + wl
+  if k >= n {
+    return true
+  }
+  // Word boundary: `selectx` / `withhold` are not the keywords.
+  let b = sql[k].to_int()
+  let is_ident = b == 95 ||
+    (b >= 48 && b <= 57) ||
+    (b >= 65 && b <= 90) ||
+    (b >= 97 && b <= 122)
+  !is_ident
 }
 
 ///|

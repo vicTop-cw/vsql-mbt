@@ -64,7 +64,7 @@
 | 跨文件 | **只认 `--@after`**：`file` / `file#N` / `file#[1,3,5]` / `file#<段名>`，可堆叠，吸附到紧随段 |
 | 血缘 | **不建边**，只喂 `@check` 闸门清单 + lint 审计（`E_ORDER_CONFLICT` / `W_UNCOVERED_DEP`） |
 | `@var` | 块式、置顶、文件内至多一个；`<-` 字面量/表达式、`<~` 文件（+KEY 映射）、`@run` 家族 |
-| `@run` 家族 | `@run`（走配置 `dialects.default`，缺省 sqlite）/ `@run_sqlite` / `@run_pg` / `@run_mysql` / `@run_oracle` / `@run_spark`；取值规则同现网（select/with 白名单、单列、limit 1000、`,` 拼接、NULL 跳过、0 行空串） |
+| `@run` 家族 | `@run`（走配置 `dialects.default`，缺省 sqlite）/ `@run_sqlite` / `@run_pg` / `@run_mysql` / `@run_oracle` / `@run_spark`；取值规则同现网（select/with 白名单、单列、limit 1000、`,` 拼接、NULL 跳过、0 行空串）；内嵌 sqlite 执行面在**执行前**按该白名单硬校验（违者 `E_RUN_DENIED`，R274） |
 | `@loop` | `--@loop [名](var[, 'sep']) [parallel_work_id=".."] { ... --}`；节点名 `{name}__N`；无名为 `loopN__N`；不支持嵌套 |
 | 展开策略 | 编译期可解且 **≤100 → 静态展开**；否则 `mode=dynamic`（图上 1 个 loop 节点 + 实例数）；`dynamic` 实例 ≤ **5000** |
 | `parallel_work_id` | 可省略，**省略 ≡ `''` = 并行**；非空 = 全部迭代钉该 id 串行（纯调度属性，不改图） |

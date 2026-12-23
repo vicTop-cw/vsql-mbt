@@ -62,10 +62,74 @@ test "sqlite_eval: limit 1000 rows (BUG-1 回归)" {
 }
 
 ///|
-test "sqlite_eval: 多语句仅执行首条(注入面安全语义)" {
+/// R274: the whitelist is enforced on the **execution** path now, so a
+/// multi-statement value is rejected outright instead of "executing only the
+/// first statement". Before, the C bridge prepared just the first statement
+/// and this test documented that accident as the safety story — but §2.2 says
+/// a `@run` value must be a single read statement, and the leftover statements
+/// were never validated (nor were `PRAGMA`-style side effects: see below).
+test "R274: 多语句 @run 值被拒(E_RUN_DENIED), 不再「只执行首条」" {
   match sqlite_eval(":memory:", "select 1; drop table nothing; select 2", 1) {
+    Err(e) => assert_eq(e.code, "E_RUN_DENIED")
+    Ok(v) => abort("expected E_RUN_DENIED, got \{v}")
+  }
+}
+
+///|
+/// R274 (the defect this lock is for): before the gate existed,
+/// `run_query_allowed` had **no caller**, so any statement that happened to
+/// return at least one column ran for real. `PRAGMA journal_mode = WAL` is the
+/// measured proof — it mutates the database file and returns one row, so it
+/// executed with rc=0 on the old code. Non-read statements must now fail
+/// before sqlite is touched.
+test "R274: 非只读语句被拒(实测过的 PRAGMA 写落库)" {
+  match sqlite_eval(":memory:", "PRAGMA journal_mode = WAL", 1) {
+    Err(e) => assert_eq(e.code, "E_RUN_DENIED")
+    Ok(v) => abort("expected E_RUN_DENIED, got \{v}")
+  }
+  // `DELETE … RETURNING` returns one column and would have mutated rows.
+  match sqlite_eval(":memory:", "delete from t returning id", 1) {
+    Err(e) => assert_eq(e.code, "E_RUN_DENIED")
+    Ok(v) => abort("expected E_RUN_DENIED, got \{v}")
+  }
+  match sqlite_eval(":memory:", "insert into t select 1 returning id", 1) {
+    Err(e) => assert_eq(e.code, "E_RUN_DENIED")
+    Ok(v) => abort("expected E_RUN_DENIED, got \{v}")
+  }
+}
+
+///|
+/// R274: §2.2 says `@run` must select exactly one column. The bridge used to
+/// read column 0 of a multi-column result, so `SELECT 1, 2` silently produced
+/// `1` — a wrong value with no diagnostic. `sqlite3_prepare_v2` executes
+/// nothing, so rejecting at that point has no side effects.
+test "R274: 多列结果被拒(§2.2 单列要求)" {
+  match sqlite_eval(":memory:", "select 1 as a, 2 as b", 1) {
+    Err(e) => {
+      assert_eq(e.code, "E_RUN_CONFIG")
+      assert_true(e.message.contains("one column"))
+    }
+    Ok(v) => abort("expected multi-column rejection, got \{v}")
+  }
+  // Single column still works (control).
+  match sqlite_eval(":memory:", "select 1 as a", 1) {
     Ok(v) => assert_eq(v, "1")
-    Err(e) => abort("sqlite_eval failed: \{e.message}")
+    Err(e) => abort("single column rejected: \{e.message}")
+  }
+}
+
+///|
+/// R274: a legal read statement that opens with a comment must run — the
+/// whitelist now judges the first **code** token, so the gate does not turn
+/// `/* note */ SELECT …` into E_RUN_DENIED.
+test "R274: 前导注释后的 SELECT 正常取值" {
+  match sqlite_eval(":memory:", "/* nightly */ select 41 + 1", 1) {
+    Ok(v) => assert_eq(v, "42")
+    Err(e) => abort("leading-comment select rejected: \{e.message}")
+  }
+  match sqlite_eval(":memory:", "-- daily\nselect 7", 1) {
+    Ok(v) => assert_eq(v, "7")
+    Err(e) => abort("leading line comment rejected: \{e.message}")
   }
 }
 

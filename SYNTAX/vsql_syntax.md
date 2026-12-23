@@ -278,6 +278,7 @@ canonical 两形态:
 | `W_DATE_WITHOUT_BIND` | warning | run_date* 表达式未显式 `run_date <- run_date`(执行层将拒绝) |
 | `E_BLOCK_IN_LOOP` | error | `--@block` 出现在 loop 内(禁) |
 | `E_RUN_CONFIG` | error | `@run` 执行配置缺失或 eval 失败(如 sqlite 未就绪) |
+| `E_RUN_DENIED` | error | `@run` 取值不满足只读白名单(非单句 / 首词非 `SELECT`/`WITH`),执行前即拒绝 |
 | `E_TRANSFORM_VALUE` | error | transform 参数值非法 |
 | `E_VAR_BAD_NAME` | error | 渲染期占位符变量名非法 |
 | `W_AFTER_PRUNED` | warning | `--@after` 在去重/裁剪中被移除 |

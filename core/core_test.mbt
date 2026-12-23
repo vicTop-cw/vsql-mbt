@@ -1018,6 +1018,34 @@ test "run_query_allowed: semicolons inside data are not statement boundaries (R2
 }
 
 ///|
+/// R274: the first **word** is judged on code, not on the raw text prefix.
+/// A read statement that opens with a comment (`/* nightly */ SELECT 1`,
+/// `-- c\nSELECT 1`) is legal and must pass — the old raw-prefix test rejected
+/// it, so the executor could never fetch it (same defect family as R271). And
+/// the keyword must be a whole word: `selectx` / `withhold` are not `SELECT` /
+/// `WITH`, they only failed later, inside sqlite.
+test "run_query_allowed: leading comments skipped, keyword must be a word (R274)" {
+  assert_true(@core.run_query_allowed("/* nightly */ SELECT 1"))
+  assert_true(@core.run_query_allowed("-- daily\nSELECT 1"))
+  assert_true(
+    @core.run_query_allowed(
+      "/* a */ -- b\n  /* c */ WITH x AS (SELECT 1) SELECT * FROM x",
+    ),
+  )
+  // Comments between the keyword and the rest are fine (word boundary is `/`).
+  assert_true(@core.run_query_allowed("SELECT/*c*/1"))
+  // Non-read statements behind a comment are still rejected.
+  assert_true(!@core.run_query_allowed("/* nightly */ DROP TABLE t"))
+  assert_true(!@core.run_query_allowed("-- c\nINSERT INTO t VALUES (1)"))
+  // Bare prefix is not the keyword.
+  assert_true(!@core.run_query_allowed("selectx 1"))
+  assert_true(!@core.run_query_allowed("withhold 1"))
+  // Comment-only input has no statement at all.
+  assert_true(!@core.run_query_allowed("-- nothing here"))
+  assert_true(!@core.run_query_allowed("/* unterminated"))
+}
+
+///|
 test "split_statements: top-level semicolons, quotes and comments (W2)" {
   // 顶层 ; 切分,语句保留原文含分号,trim 去空段。
   assert_eq(@core.split_statements("SELECT a;\nSELECT b;"), [

@@ -6,6 +6,13 @@
 
 `v0.1.4` 之后到本轮发布前的全部仓库变更（R260–R273 巡检修复 + W7/W8 功能面收尾）。
 
+### 巡检修复（2026-12-23，R274）
+
+- **`@run` 只读白名单此前是死代码（高，可写用户库）**：`@core.run_query_allowed` 自 W6 就有判据、也有用例，但**全仓零调用**——`adapters/cli/sqlite_ffi.native.mbt::sqlite_eval` 直接把 SQL 送进 C 桥，C 注释写着「already whitelisted」。实测（native `run --db`，rc=0）：`@run_sqlite 'PRAGMA journal_mode = WAL'` 真的执行并落库（再读仍是 `wal`）；唯一的兜底是 C 桥「0 列 → -4」的巧合（挡掉 `CREATE/INSERT/DROP`），但 `DELETE/UPDATE/INSERT … RETURNING`（≥1 列）与返回列的 `PRAGMA` 照样真执行。现在白名单落在**唯一真正执行的那一层**：`sqlite_eval` 先判 `run_query_allowed`，拒绝返回新码 `E_RUN_DENIED`（策略拒绝，不是 config/FFI 失败）；FFI 失败码改为逐码 message（打不开库 / step / prepare / 无列 / 多列 / 缓冲不足）。（锁：`adapters/cli/sqlite_ffi_test.native.mbt`「R274: 非只读语句被拒(实测过的 PRAGMA 写落库)」三条 + 「R274: 多语句 @run 值被拒(E_RUN_DENIED), 不再「只执行首条」」；仓内 temp 变异 `if false &&` 门禁 → native 锁红，还原全绿。）
+- **首词判在 code 上、且必须是词（中）**：`run_query_allowed` 用原始文本前缀判 `select`/`with`，于是以注释开头的合法只读单句（`/* nightly */ SELECT 1`、`-- daily` 换行后的 `SELECT 1`）被拒，而 `selectx` / `withhold` 反而通过（只能在 sqlite prepare 阶段才失败）。现在先消费前导 trivia（空白 + `--` 行注释 + `/* */` 块注释，未闭合块注释 = 无代码）再按**词边界**比关键字；语句数判定仍复用 `split_statements` + `scan_sql_line`（R271 数据区间口径不变）。（锁：`core/core_test.mbt`「run_query_allowed: leading comments skipped, keyword must be a word (R274)」+ native「R274: 前导注释后的 SELECT 正常取值」；变异回退原始前缀版 → js 锁红。）
+- **多列 `@run` 结果不再静默取第 0 列（中）**：文档（AGENTS §4 / §2.2）写着「必须单列」，C 桥只判「无列」——`SELECT 1 AS a, 2 AS b` 实测返回 `1`、无诊断。现在 `sqlite3_prepare_v2`（不执行）之后按 `column_count > 1` 拒绝（-6 → `E_RUN_CONFIG` + `multi-column result; @run must select exactly one column`），零副作用；单列对照仍正常取值。（锁：native「R274: 多列结果被拒(§2.2 单列要求)」，含单列正对照。）
+- 三处变异对照均在仓内 `temp/p29/mut`（备份 `sqlite_ffi.native.mbt.bak` / `render.mbt.bak` → 改 → 看红 → 整文件还原 → 跑绿，跑完即删）；全量门：`moon fmt --check` rc=0、`moon check --deny-warn` rc=0、`moon test --target all` = 530/530/530/543 全绿（基线 529/529/529/539，+1 全目标 + 4 native）、`moon build --target native/js` rc=0。
+
 ### 巡检修复（2026-12-23，R273）
 
 - **CTE 扫描不再被前导注释/指令行废掉（高）**：`analyze/deps.mbt::cte_scan` 用 `skip_ws` 之后判 `with` 前缀，只跳空白不跳注释；而语句块会保留前导 `--` 注释 / `/* */` / `--@sql` 指令行，于是 `--@sql s1` + `WITH c AS (SELECT * FROM ods.t1) SELECT * FROM c;` 一个 CTE 别名都没收集到，`FROM c` 变成**幻灵读边**（plan/lineage 多一个 DAG 节点，lint 多一条假 `W_UNCOVERED_DEP ... c`）。现在起始改 `skip_ws_comments`，与同族的 `lead_kw_pos` 同口径。（锁：`analyze/deps_test.mbt`「comment before WITH does not turn a CTE alias into a read edge (R273)」，含 `--` / `/* */` / `--@sql` 三种前置 + JOIN 位过滤。）
