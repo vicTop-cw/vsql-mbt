@@ -100,3 +100,46 @@ test "check six: mode normalization matches 331-336 golden semantics" {
   let s336 = @core.parse_check_spec("rows_loaded > 0", 6)
   assert_eq(s336.mode, "legacy")
 }
+
+///|
+/// G2（PLAN_CLIP_FEATURE_GAP_20261223）：@depgate growth= 维度——PartitionGrowth
+/// 声明（clip Checker.CheckMode.PartitionGrowth 对账），growth=<col> 进 opts。
+test "check parse: growth dimension lands in opts" {
+  let spec = @core.parse_check_spec("depgate need=ods.t1 growth=dt", 1)
+  assert_eq(spec.mode, "dep")
+  match @core.opt_get(spec.opts, "growth") {
+    Some(v) => assert_eq(v, "dt")
+    None => abort("growth 未进 opts")
+  }
+  // need 与 growth 并存（同依赖表既须存在又须日增）
+  match @core.opt_get(spec.opts, "need") {
+    Some(v) => assert_eq(v, "ods.t1")
+    None => abort("need 未进 opts")
+  }
+}
+
+///|
+/// G2：growth= 空值拒（E_CHECK_PARAM）——growth 无列名无意义（下游 runtime 无法比较）。
+test "check parse: growth empty value rejected" {
+  let spec = @core.parse_check_spec("depgate growth=", 1)
+  assert_true(spec.codes.length() >= 1)
+  assert_eq(spec.codes[0], @core.E_CHECK_PARAM)
+  // 空 growth 不进 opts（拒收后不残留）
+  match @core.opt_get(spec.opts, "growth") {
+    Some(_) => abort("空 growth 不应进 opts")
+    None => ()
+  }
+}
+
+///|
+/// G2：growth 非 depgate 模式也收（k=v 通收，mode 由 head 定）——result/assert 带 growth
+/// 不报 E_CHECK_PARAM（growth 是通用维度键，非 dep 专属；clip PartitionGrowth 在
+/// TableCheck 上亦可挂 result 侧产出校验）。
+test "check parse: growth accepted in non-dep modes" {
+  let spec = @core.parse_check_spec("resgate growth=ds", 1)
+  assert_eq(spec.mode, "result")
+  match @core.opt_get(spec.opts, "growth") {
+    Some(v) => assert_eq(v, "ds")
+    None => abort("growth 未进 result opts")
+  }
+}

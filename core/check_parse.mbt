@@ -100,6 +100,8 @@ pub fn parse_check_spec(spec : String, line : Int32) -> CheckSpec {
   let mut skip : Bool = false
   let mut need = ""
   let mut need_present : Bool = false
+  let mut growth = ""
+  let mut growth_present : Bool = false
   let mut expect = ""
   let mut expect_present : Bool = false
   let mut min = ""
@@ -146,6 +148,15 @@ pub fn parse_check_spec(spec : String, line : Int32) -> CheckSpec {
             if k == "need" {
               need = v
               need_present = true
+            } else if k == "growth" {
+              // G2：PartitionGrowth 声明——growth=<col> 该依赖表须日增（clip 对账）。
+              // 空值拒（E_CHECK_PARAM）：growth 无列名无意义（下游 runtime 无法比较）。
+              if v == "" {
+                codes.push(E_CHECK_PARAM)
+              } else {
+                growth = v
+                growth_present = true
+              }
             } else if k == "expect" {
               expect = v
               expect_present = true
@@ -220,6 +231,9 @@ pub fn parse_check_spec(spec : String, line : Int32) -> CheckSpec {
   let opts : Array[(String, String)] = []
   if need_present {
     opts.push(("need", need))
+  }
+  if growth_present {
+    opts.push(("growth", growth))
   }
   if wait_val != "" {
     opts.push(("wait", wait_val))
@@ -326,6 +340,9 @@ fn is_known_key(k : String) -> Bool {
   let keys : Array[String] = [
     "need", "wait", "expect", "min", "max", "result", "skip", "meta", "rule", "tb",
     "table", "part", "fixed", "metric", "col", "op", "thr", "predict",
+    // G2（PLAN_CLIP_FEATURE_GAP_20261223）：PartitionGrowth 依赖就绪门——
+    // `growth=<col>` 声明「该依赖表须日增」（clip Checker.CheckMode.PartitionGrowth）。
+     "growth",
   ]
   keys.contains(k)
 }
