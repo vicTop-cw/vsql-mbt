@@ -1,0 +1,7 @@
+--@var {
+  dt <- '2026-11-28';
+--}
+--@transform py:etl.clean
+--@sink hive:dw.t1
+--@dialect pg
+SELECT x FROM dwh.s1 WHERE dt = '${dt}';

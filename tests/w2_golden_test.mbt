@@ -250,6 +250,11 @@ test "w2 golden 121 plan mixed" {
 }
 
 ///|
+test "w2 golden 122 plan sink transform" {
+  run_plan_golden("122_plan_sink_transform")
+}
+
+///|
 test "w2 golden 200 deps 20 tables" {
   run_deps_golden("200_deps_20tables")
 }
