@@ -79,24 +79,53 @@ pub impl Dialect for PostgresDialect with fn transform_statement(
 /// top-level statements and rewrite each; documents where nothing changes are
 /// returned byte-identically (identity stays identity).
 pub fn transform_document(d : &Dialect, text : String) -> String {
+  match transform_document_checked(d, text) {
+    Ok(s) => s
+    // R277: 动态分区无法表达成静态 DELETE。旧接口保持「原样透传」——半改写
+    // 的文档（部分语句 DELETE+INSERT、另一条还是 Spark 语法）比原样更坏；
+    // 需要 fail-closed 的调用方（CLI / MCP）走 checked 形态显式报错。
+    Err(_) => text
+  }
+}
+
+///|
+/// R277: `transform_document` with an explicit error channel.
+///
+/// The PostgreSQL rewrite of `INSERT OVERWRITE` needs a **static** DELETE
+/// predicate. A Spark dynamic partition (`PARTITION (dt)` / `PARTITION (dt, hr)`)
+/// has no `=` for that key — the old code pasted the bare column name into
+/// WHERE (`DELETE FROM t WHERE dt`, `… AND hr`), which is not valid PostgreSQL
+/// (a boolean expression is required) and exited 0. Measured:
+/// `INSERT OVERWRITE TABLE t PARTITION (dt) SELECT …` → `DELETE FROM t WHERE dt;`
+/// and `PARTITION (dt='x', hr)` → `DELETE FROM t WHERE dt='x' AND hr;`.
+/// Faking a predicate (bare key → `IS NOT NULL`) would delete the wrong rows,
+/// so the honest answer is a diagnostic: `Err(message)` for the caller to
+/// surface as a hard failure instead of emitting broken SQL.
+pub fn transform_document_checked(
+  d : &Dialect,
+  text : String,
+) -> Result[String, String] {
   if d.name() != "postgres" {
-    return d.transform_statement(text)
+    return Ok(d.transform_statement(text))
   }
   let stmts = @core.split_statements(text)
   if stmts.length() <= 1 {
-    return rewrite_insert_overwrite(text)
+    return rewrite_insert_overwrite_checked(text)
   }
   let parts : Array[String] = []
   let mut changed = false
   for s in stmts {
-    let r = rewrite_insert_overwrite(s)
+    let r = match rewrite_insert_overwrite_checked(s) {
+      Ok(v) => v
+      Err(message) => return Err(message)
+    }
     if r != s {
       changed = true
     }
     parts.push(r)
   }
   if !changed {
-    return text
+    return Ok(text)
   }
   let sb = StringBuilder()
   let mut first = true
@@ -110,9 +139,9 @@ pub fn transform_document(d : &Dialect, text : String) -> String {
   }
   let body = sb.to_string()
   if text.has_suffix("\n") {
-    body + "\n"
+    Ok(body + "\n")
   } else {
-    body
+    Ok(body)
   }
 }
 
@@ -127,6 +156,23 @@ pub fn transform_document(d : &Dialect, text : String) -> String {
 ///   statement pass through unchanged (identity) — PostgreSQL has no
 ///   equivalent for a filesystem write.
 pub fn rewrite_insert_overwrite(stmt : String) -> String {
+  match rewrite_insert_overwrite_checked(stmt) {
+    Ok(s) => s
+    // R277: 动态分区（`PARTITION (dt)`）不可静态表达 → 原样透传；
+    // fail-closed 的调用方走 checked 形态（见 transform_document_checked）。
+    Err(_) => stmt
+  }
+}
+
+///|
+/// R277: `rewrite_insert_overwrite` with an error channel. `Err` currently
+/// means「PARTITION 里有动态分区列（无 `=`）」——那是 Spark 的「按查询结果写
+/// 分区」，PostgreSQL 的静态 `DELETE … WHERE` 表达不了；旧实现把裸列名塞进
+/// WHERE，产出 `DELETE FROM t WHERE dt` / `… AND hr` 这种非法 SQL（rc=0、
+/// 无诊断）。只有 `key = 'literal'` 形态的静态分区可以改写。
+pub fn rewrite_insert_overwrite_checked(
+  stmt : String,
+) -> Result[String, String] {
   // R257: leading comment / blank lines must not hide the statement. A Spark
   // job almost always documents the load right above it (`-- refresh daily`),
   // and the prefix check used to look at the raw head of the chunk, so ANY
@@ -151,13 +197,13 @@ pub fn rewrite_insert_overwrite(stmt : String) -> String {
     -1
   }
   if cte_head < 0 {
-    return stmt
+    return Ok(stmt)
   }
   let cte_part = core[0:cte_head].trim().to_owned()
   let core = core[cte_head:]
   let low = low[cte_head:]
   if !low.has_prefix(prefix) {
-    return stmt
+    return Ok(stmt)
   }
   let body_start = prefix.length()
   // table name: up to the first whitespace character.
@@ -213,15 +259,25 @@ pub fn rewrite_insert_overwrite(stmt : String) -> String {
             for p in split_top_level_commas(part) {
               let t = p.trim().to_owned()
               if !t.is_empty() {
+                // R277: 动态分区列（无 `=`）不能当 WHERE 条件用。裸列名塞进
+                // DELETE 产出 `WHERE dt` / `… AND hr`（非法 SQL、rc=0）；
+                // 补 `IS NOT NULL` 之类会删错数据。判为不可改写，交调用方报错。
+                if !is_static_partition_predicate(t) {
+                  return Err(
+                    "E_DIALECT_PARTITION: dynamic partition key '" +
+                    t +
+                    "' in PARTITION(...) has no `=` value — a Spark dynamic partition cannot be expressed as a PostgreSQL DELETE predicate (only `key = 'literal'` partitions are rewritten)",
+                  )
+                }
                 conds.push(t)
               }
             }
             where_clause = " WHERE " + conds.join(" AND ")
             i = j + c + 1
           }
-          None => return stmt
+          None => return Ok(stmt)
         }
-      None => return stmt
+      None => return Ok(stmt)
     }
   } else {
     i = j
@@ -243,7 +299,41 @@ pub fn rewrite_insert_overwrite(stmt : String) -> String {
   sb.write_string(table)
   sb.write_string(" ")
   sb.write_string(select_body.trim().to_owned())
-  sb.to_string()
+  Ok(sb.to_string())
+}
+
+///|
+/// R277: true when a `PARTITION (...)` entry is a **static** predicate — it
+/// carries a top-level `=` outside quotes/parentheses (`dt='2026-01-01'`,
+/// `dt = 'x'`). A bare column (`dt`, `hr`) is a Spark *dynamic* partition and
+/// yields `false`. Quote/paren aware so a value such as `dt='a=b'` still counts.
+fn is_static_partition_predicate(t : String) -> Bool {
+  let n = t.length()
+  let mut depth : Int32 = 0
+  let mut in_quote = false
+  let mut i = 0
+  while i < n {
+    let c = t[i].to_int()
+    if in_quote {
+      if c == 0x27 {
+        if i + 1 < n && t[i + 1].to_int() == 0x27 {
+          i = i + 2
+          continue
+        }
+        in_quote = false
+      }
+    } else if c == 0x27 {
+      in_quote = true
+    } else if c == 0x28 {
+      depth = depth + 1
+    } else if c == 0x29 {
+      depth = depth - 1
+    } else if c == 0x3D && depth == 0 {
+      return true
+    }
+    i = i + 1
+  }
+  false
 }
 
 ///|

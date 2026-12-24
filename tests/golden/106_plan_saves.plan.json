@@ -32,12 +32,14 @@
     {
       "path": "out/a.sql",
       "line": 4,
-      "mode": "overwrite"
+      "mode": "overwrite",
+      "kind": "file"
     },
     {
       "path": "out/b.sql",
       "line": 5,
-      "mode": "overwrite"
+      "mode": "overwrite",
+      "kind": "file"
     }
   ],
   "segments": [

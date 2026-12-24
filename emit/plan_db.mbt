@@ -127,14 +127,24 @@ pub fn plan_to_sql(plan : @core.Plan) -> String {
     )
   }
   // saves。
-  out.push("CREATE TABLE saves (path TEXT, line INTEGER);")
+  // R278：plan.json 的 saves[] 一直是 `{path, line, mode}`，plan.db 却停在
+  // `(path, line)`——G3 加 mode 时只落了 JSON 一侧。两个视图同内容（AGENTS §1），
+  // 缺列即缺陷：读 sqlite 的执行器拿到 append/overwrite 全是空，写语义退回
+  // 「不知道该覆盖还是追加」。同时补 R278 的 `kind`（file/dir 落盘语义）。
+  out.push(
+    "CREATE TABLE saves (path TEXT, line INTEGER, mode TEXT, kind TEXT);",
+  )
   for sv in plan.saves {
     out.push(
       "INSERT INTO saves VALUES ('" +
       sql_quote(sv.path) +
       "', " +
       sv.line.to_string() +
-      ");",
+      ", '" +
+      sql_quote(sv.mode) +
+      "', '" +
+      sql_quote(sv.kind) +
+      "');",
     )
   }
   // segments。

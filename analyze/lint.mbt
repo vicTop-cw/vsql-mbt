@@ -79,6 +79,7 @@ pub fn lint(doc : @core.Document, rendered : String) -> LintReport {
   // （417_preflight_scan_error 是故意构造的行式缺值场景：scan 失败无 lint 阶段，不受影响。）
   append_all(findings, var_line_findings(doc))
   append_all(findings, check_spec_findings(doc))
+  append_all(findings, no_segment_findings(doc))
   let mut errors : Int32 = 0
   let mut warnings : Int32 = 0
   for f in findings {
@@ -89,6 +90,28 @@ pub fn lint(doc : @core.Document, rendered : String) -> LintReport {
     }
   }
   LintReport(findings, errors, warnings)
+}
+
+///|
+/// W_NO_SEGMENT (M4 / 矩阵 §15 缺口 3): the document produces **zero**
+/// segments — only `--@var` / annotations, no SQL body and no block/loop.
+/// Python treats this as a hard parse error (`E_NO_NODE`, vsql.py:1134);
+/// vsql-mbt deliberately stays more permissive at the compile-time front end
+/// (producing an empty plan is legitimate for a header-only template), but the
+/// condition must be **visible** instead of silently passing. Warning level.
+///
+/// `doc.doc_segs` empty ⇔ no sql/block/loop segment was produced, which is
+/// exactly "only annotations, no node".
+fn no_segment_findings(doc : @core.Document) -> Array[LintFinding] {
+  let out : Array[LintFinding] = []
+  if doc.doc_segs.length() == 0 {
+    out.push(
+      LintFinding(
+        "W_NO_SEGMENT", "warning", 1, "document produces no SQL segment (only annotations) — plan will be empty (Python E_NO_NODE counterpart)",
+      ),
+    )
+  }
+  out
 }
 
 ///|
@@ -212,19 +235,46 @@ fn loop_findings(doc : @core.Document) -> Array[LintFinding] {
 }
 
 ///|
+/// The (text, line) pairs a reference scan should read: for a `Raw` segment the
+/// line's **code + quoted-literal** text via `@core.scan_sql_line` (comments
+/// and dollar-quoted bodies removed, single/double/backtick literal contents
+/// kept — a template placeholder inside `'…'` is still a real reference);
+/// for `--@…` annotation segments the raw text (they are semantic, not
+/// comments). Lexical state carries across `Raw` lines so a multi-line block
+/// comment / literal cannot leak its body into the scan.
+fn code_lines_of(doc : @core.Document) -> Array[(String, Int32)] {
+  let out : Array[(String, Int32)] = []
+  let mut st = @core.SqlScanState::initial()
+  for seg in doc.segments {
+    match seg {
+      @core.Raw(t, l) => {
+        let code = @core.scan_sql_line(t, st)
+        st = code.1
+        out.push((code.0, l))
+      }
+      @core.Check(_spec, l, t) => out.push((t, l))
+      @core.LoopStart(_n, _s, _e, l, t) => out.push((t, l))
+      @core.LoopEnd(t, l) => out.push((t, l))
+      _ => ()
+    }
+  }
+  out
+}
+
+///|
 /// `${name}` references on rendered lines that no `--@var` defines.
+///
+/// R276: the reference scan runs on the line's **code + quoted literals**
+/// (`@core.scan_sql_line`, the same lexer deps/lint already share), never on
+/// raw text. A documentation comment that merely *mentions* `${OTHER_BIZ_DATE}`
+/// used to report `W_VAR_UNBOUND` for a variable nobody referenced — the
+/// comment body was read as code. This is the same 数据区间 口径 R273 applied
+/// to `W_DANGEROUS`; `--@…` annotation lines are semantic (not comments) and
+/// keep their raw text.
 fn var_findings(doc : @core.Document) -> Array[LintFinding] {
   let out : Array[LintFinding] = []
-  for seg in doc.segments {
-    let (text, line) = match seg {
-      @core.Raw(t, l) => (t, l)
-      @core.Check(_spec, l, t) => (t, l)
-      @core.LoopStart(_n, _s, _e, l, t) => (t, l)
-      @core.LoopEnd(t, l) => (t, l)
-      _ => continue
-    }
-    let _ = text
-    let _ = line
+  for pair in code_lines_of(doc) {
+    let (text, line) = pair
     for name in each_subst_ref(text) {
       let defined = @core.find_var(doc.vars, name)
       let mut is_loop_var = false
@@ -988,28 +1038,53 @@ fn loop_save_findings(
     // `${<绑定变量>}` 占位符引用判定,子串包含对单字母变量误放行(如 "fixed")。
     // R259: 绑定变量 = paren 款的 loop_var / range 款的 loop 名(旧实现恒取
     // loop 名,`--@loop months(m)` 下正确写法 `out/m_${m}.parquet` 反被报错)。
+    // R278: `dir:` 形态的路径是**目录**，文件名由段名 + 迭代值自动生成，
+    // 因此不该要求路径里出现循环变量；此时改判「能否在编译期枚举迭代值」——
+    // dynamic loop 无法命名（CLI 侧 fail-closed E_SAVE_DIR_LOOP），在 lint 期
+    // 就报出来，别让代码跑到写盘才炸。
     if seg.kind == "loop" && seg.name != "" {
       let dollar_i = 36
       let dollar = dollar_i.to_char().unwrap()
       let bound = loop_binding_var(doc, seg.name)
       let placeholder = dollar.to_string() + "{" + bound + "}"
+      let mut loop_mode = ""
+      for lp in doc.loops {
+        if lp.name == seg.name {
+          loop_mode = lp.mode
+        }
+      }
       for sv in doc.saves {
-        if sv.line >= seg.line &&
-          sv.line <= seg.end_line &&
-          !sv.path.contains(placeholder) {
-          out.push(
-            LintFinding(
-              "E_SAVE_LOOP_FIXED",
-              "error",
-              sv.line,
-              "--@save inside loop `" +
-              seg.name +
-              "` must reference its iteration variable `" +
-              bound +
-              "` in the path: " +
-              sv.path,
-            ),
-          )
+        if sv.line >= seg.line && sv.line <= seg.end_line {
+          if sv.kind == "dir" {
+            if loop_mode != "static" {
+              out.push(
+                LintFinding(
+                  "E_SAVE_DIR_LOOP",
+                  "error",
+                  sv.line,
+                  "save dir form inside dynamic loop `" +
+                  seg.name +
+                  "` has no compile-time iteration value; use the quoted full-path form with `" +
+                  bound +
+                  "` instead",
+                ),
+              )
+            }
+          } else if !sv.path.contains(placeholder) {
+            out.push(
+              LintFinding(
+                "E_SAVE_LOOP_FIXED",
+                "error",
+                sv.line,
+                "--@save inside loop `" +
+                seg.name +
+                "` must reference its iteration variable `" +
+                bound +
+                "` in the path: " +
+                sv.path,
+              ),
+            )
+          }
         }
       }
     }

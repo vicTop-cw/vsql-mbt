@@ -185,3 +185,11 @@ R273 巡检（T0r29，第二十八轮）：本轮三处缺口都是 R272「入�
 ## 2026-12-23T10:59:42Z
 
 R275（T0r31 巡检第三十轮）：主题是「判据只认一种写法」。三处都是文档承诺在**合法输入**上不生效，而不是新语法：① E_PARALLEL_VAR 只认整串 `${X}`，`"job-${nope}"` 静默通过（error 门禁 fail-open）→ 改用 @core.render_sites（与渲染守卫/each_subst_ref 同源，天然 escape-wins）；② deps 动态表名只看 token 首字符，`dwd.t_${sfx}` 被截成幽灵读边 `dwd.t_`（不存在的表进 DAG + 假 W_UNCOVERED_DEP）→ 改按整段表表达式（标识符字符/`.`/引号/`$`/`{}`，遇空白/,/;/)/注释起始/就止）；③ CLI json_escape 漏 C0（mcp 侧 R248 已补，CLI 漏一半）⇒ `--json` 非法 JSON。教训：①「判据的形态自由度」和「判据的入口」是两件事，上一轮修入口，这一轮修形态；② 幽灵边的判据要**先定 token 集合再判内容**，不能只看首字符（首字符判据在「前缀固定 + 变量」这种最自然的写法上必失效）；③ 同一个工具函数存在两份实现时，其修复必须成对落地并各自有锁——跨包共享比双份+锁更容易漂。变异对照三处（仓内 temp/p30/mut，跑完已删）。
+
+## 2026-12-23T22:13:47Z
+
+R277（T0r33 巡检）：本轮两条都是「输入合法、但输出必须替它编一个不存在的语义」——实现选了「编一个」。
+① 判据：不可静态表达就报错，不要伪造。PG 改写把 Spark 动态分区（PARTITION (dt) / PARTITION (dt='x', hr)，裸列名）原样拼进 WHERE → DELETE FROM t WHERE dt / … AND hr（非法 SQL、rc=0）。两条「编一个」的诱惑都要拒：补 IS NOT NULL 删错行、退全表 DELETE 删错分区。正解是 checked 形态 fail-closed（E_DIALECT_PARTITION）+ 旧 String 接口原样透传（绝不半改写）；且 CLI/MCP/playground 三个调用方都要切 checked，否则「有判据没人用」就是 R274 老坑。
+② 判据：协议字段回显不做类型收窄。MCP handle_line 只匹配 Number id，String id 落到「通知」分支 ⇒ 一个字节不回（客户端悬挂）。id 按线上原样回显，只有「没有 id」才是通知；同一语义不留两份帧构造器（Int32 版本降为薄包装，旧的删除）。
+流程：moon check/build/test 全量定位（基线 568/568/568/581）；两处修复各带回归锁 + 仓内 temp/r32/mut 变异对照（改回 None → mcp 锁红 "" != …；动态分区拒判 && false → dialect 锁红 DELETE FROM dwd.t WHERE dt），SHA256 核对还原一致后删目录；收口 570/570/570/583 全绿 + fmt/check rc=0 + js/native build + cli.js doctor 全 OK。
+PS 5.1 坑复现：Set-Content -Encoding UTF8 会写 BOM（dialect_test.mbt 首字节 239 187 191），Add-Content 追加不写 BOM；改完一律用 [System.IO.File]::WriteAllText + UTF8Encoding($false) 并字节级核对。另：PowerShell 管道喂 mcp_stdio 的 stdin 会偶发吞首行，验 MCP 传输要用文件重定向（cmd /c "< exe < file"）。

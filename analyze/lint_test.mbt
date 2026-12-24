@@ -84,11 +84,31 @@ test "lint ok for clean annotated document" {
 
 ///|
 test "lint render text empty report is ok" {
+  // M4：一份只有注解、没有任何 SQL 段的文档不再渲染 "ok"——W_NO_SEGMENT 会
+  // 提示「plan 为空」（Python E_NO_NODE 的编译期可见化）。这里改用一份**有
+  // 段且无发现**的干净文档来断言 "ok" 的渲染形态。
+  match @core.scan("--@var {\n  d <- '2026-11-28';\n--}\nSELECT 1;\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "SELECT 1;\n")
+      assert_true(r.ok())
+      assert_eq(r.findings.length(), 0)
+      assert_eq(@analyze.render_lint_text(r), "ok")
+    }
+  }
+}
+
+///|
+test "M4: annotation-only document warns W_NO_SEGMENT (no error)" {
   match @core.scan("--@var {\n  a <- 1;\n--}\n--@check c > 0\n") {
     Err(e) => abort("unexpected: \{e.code}")
     Ok(doc) => {
       let r = @analyze.lint(doc, "")
-      assert_eq(@analyze.render_lint_text(r), "ok")
+      // 编译期前端仍产空 plan（不硬拒），但必须**可见**——warning 不是 error。
+      assert_true(r.ok())
+      assert_eq(r.errors, 0)
+      assert_eq(r.warnings, 1)
+      assert_eq(r.findings[0].code, "W_NO_SEGMENT")
     }
   }
 }
@@ -593,6 +613,35 @@ test "lint E_SAVE_LOOP_FIXED follows the paren loop variable, not the loop name 
 }
 
 ///|
+/// R278: `dir:` 形态的路径是**目录**，文件名由段名 + 迭代值自动生成，故不该
+/// 要求路径里出现循环变量（旧规则会把 `--@save dir:'out'` 报成
+/// E_SAVE_LOOP_FIXED，而它本来就不需要变量）。判据改为「能否在编译期枚举
+/// 迭代值」：静态展开的 range loop 放行，dynamic loop 报 E_SAVE_DIR_LOOP。
+test "lint dir save inside loop checks expandability, not the path variable (R278)" {
+  // (a) 静态 range loop + dir 形态 → 不报（文件名自动带迭代值）。
+  let static_src = "--@loop months in 1..3\n--@save dir:'out'\nSELECT ${months};\n--}\n"
+  match @core.scan(static_src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let text = @analyze.render_lint_text(@analyze.lint(doc, static_src))
+      assert_true(!text.contains("E_SAVE_LOOP_FIXED"))
+      assert_true(!text.contains("E_SAVE_DIR_LOOP"))
+    }
+  }
+  // (b) 列表式（运行期才知道迭代值）→ dynamic：编译期无法命名 → 报错。
+  let dyn_src = "--@loop months(m)\n--@save dir:'out'\nSELECT 1 AS m;\n--}\n"
+  match @core.scan(dyn_src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let text = @analyze.render_lint_text(@analyze.lint(doc, dyn_src))
+      assert_true(text.contains("E_SAVE_DIR_LOOP"))
+      assert_true(!text.contains("E_SAVE_LOOP_FIXED"))
+      assert_true(text.contains("`m`"))
+    }
+  }
+}
+
+///|
 /// R259: `--@block` (v2 core construct) and `--@render` are vsql annotations,
 /// so a file whose ONLY annotation is one of them is not "plain SQL". The old
 /// `W_MISSING_ANNOTATION` premise ("no vsql annotations found") was simply
@@ -791,6 +840,30 @@ test "lint_no_dynamic_table_when_fixed_name" {
     Ok(doc) => {
       let r = @analyze.lint(doc, "SELECT * FROM real_tbl;\n")
       assert_eq(count_finding_code(r, "W_DYNAMIC_TABLE"), 0)
+    }
+  }
+}
+
+///|
+/// R276（M4 巡检批）：注释里的 `${X}` 不是引用——整行注释 / 行尾注释 /
+/// 多行块注释都应被词法器剥掉，不再误报 W_VAR_UNBOUND。
+/// 对照：同样的占位符出现在 SQL 代码里（含单引号字符串内）仍必须报。
+test "R276: comment text is not a variable reference" {
+  let src = "-- 说明：${nope} 由上层注入\nSELECT 1; -- 尾注释里也写了 ${nope2}\n/* 块注释\n   ${nope3}\n*/\nSELECT '${real}' AS v;\n"
+  match @core.scan(src) {
+    Err(e) => abort("unexpected scan error: \{e.code}")
+    Ok(doc) => {
+      let r = @analyze.lint(doc, "")
+      assert_eq(count_finding_code(r, "W_VAR_UNBOUND"), 1)
+      let mut only_real = false
+      for f in r.findings {
+        if f.code == "W_VAR_UNBOUND" {
+          if f.message.contains("`real`") {
+            only_real = true
+          }
+        }
+      }
+      assert_true(only_real)
     }
   }
 }

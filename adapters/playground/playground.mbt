@@ -38,7 +38,14 @@ pub fn vsql_emit(template : String, dialect : String) -> String {
       match render_selfcontained(doc) {
         Err(e) => render_err(e)
         // R251: statement-sequence transform (every `INSERT OVERWRITE`).
-        Ok(r) => @dialect.transform_document(d, r)
+        // R277: checked form — a dynamic PartitionSpec is not expressible as a
+        // static DELETE, so the tab reports the diagnostic instead of printing
+        // broken PostgreSQL (`DELETE FROM t WHERE dt`).
+        Ok(r) =>
+          match @dialect.transform_document_checked(d, r) {
+            Ok(sql) => sql
+            Err(message) => "dialect error: " + message
+          }
       }
   }
 }

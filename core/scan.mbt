@@ -606,13 +606,14 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
       }
       // G3（PLAN_CLIP_FEATURE_GAP_20261223）：mode= 写模式解析——SaveMode 4 态
       // （clip vkit DataFrameApi.saveMode 对账）：overwrite（默认）/append/ignore/error。
-      // `path mode=<m>` 尾部 token 形态；非法 mode fail-closed E_SAVE_MODE。
+      // R278：`mode=` 只在**空白分隔的尾 token** 上才当写模式。旧实现用
+      // `path.find("mode=")` 任意位置匹配，于是合法路径 `out/mode=1.sql` 被
+      // 当成 mode token 拒掉（E_SAVE_MODE，rc=1）——路径里有 `mode=` 这三个
+      // 字符并不等于作者在声明写模式。
       let mut save_mode = "overwrite"
       let mut bare_path = path
-      let mode_eq = path.find("mode=")
-      match mode_eq {
-        Some(pos) => {
-          let mv = path[pos + 5:].trim().to_owned()
+      match split_trailing_mode_token(path) {
+        Some((head, mv)) => {
           if !is_valid_save_mode(mv) {
             return Err(
               VsqlError(
@@ -625,7 +626,7 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
             )
           }
           save_mode = mv
-          bare_path = path[0:pos].trim().to_owned()
+          bare_path = head
           if bare_path.is_empty() {
             return Err(
               VsqlError("E_SAVE_EMPTY", line_no, "--@save requires a path"),
@@ -636,8 +637,11 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
       }
       // canonical 两形态(A3):`dir:'目录'` / `'…sql'`(引号);
       // 裸路径保留为兼容形态(映射 file),不破坏存量语料。
-      // 引号形态剥引号后存储,save 路径对消费者保持干净。
+      // R278：引号形态剥引号后存储,save 路径对消费者保持干净——`dir:` 形态
+      // 也一并剥掉前缀与引号（旧实现只校验引号、把 `dir:'out'` 原样存下来,
+      // 于是 plan.json 出现一个不是路径的 path、CLI 写盘 rc=3）。
       let mut store = bare_path
+      let mut save_kind = "file"
       if bare_path.has_prefix("dir:") {
         let d = bare_path[4:].trim().to_owned()
         if !(d.length() >= 2 && d.has_prefix("'") && d.has_suffix("'")) {
@@ -647,12 +651,19 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
             ),
           )
         }
+        store = d[1:d.length() - 1].to_owned()
+        if store.trim().is_empty() {
+          return Err(
+            VsqlError("E_SAVE_EMPTY", line_no, "--@save requires a path"),
+          )
+        }
+        save_kind = "dir"
       } else if bare_path.length() >= 2 &&
         bare_path.has_prefix("'") &&
         bare_path.has_suffix("'") {
         store = bare_path[1:bare_path.length() - 1].to_owned()
       }
-      saves.push(SaveSpec(store, line_no, save_mode))
+      saves.push(SaveSpec(store, line_no, save_mode, save_kind))
       segments.push(Save(store, line_no, line))
     } else if is_annotation(trimmed, "--@transform") {
       let rest = trimmed[12:].trim().to_owned()
@@ -796,6 +807,17 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
     )
   }
 
+  // M4（PY_MBT_VSQL_SYNC_20261223 / 矩阵 §15 缺口 1-2）：`--@sink` /
+  // `--@transform` / `--@dialect` 都挂在「单条语句」上，而 `--@block` 是
+  // 多语句原子段（段内顶层 `;` 切出多条语句）——把端点/变换/方言挂到多语句段
+  // 语义不明。Python 真源在这里抛错（vsql.py:549/551），旧实现静默放行
+  // （fail-open，R275 BUG-112 同族）。裁决：**拒**（与 Python 一致，也避免
+  // 「文档承诺拒而实现静默过」的假 GREEN）。判据在 segments 平面流上按
+  // group_segments 的 pending 吸附规则重放（修饰符只在「真产出段」时被清空）。
+  match block_modifier_error(segments) {
+    Err(e) => return Err(e)
+    Ok(_) => ()
+  }
   let doc_segs = group_segments(segments, afters)
   Ok(
     Document(
@@ -803,6 +825,90 @@ pub fn scan(text : String) -> Result[Document, VsqlError] {
       var_line_deprecated, transforms, sinks, dialects, renders,
     ),
   )
+}
+
+///|
+/// Rejects a per-statement modifier (`--@sink` / `--@transform` / `--@dialect`)
+/// that would attach to a `--@block` (a multi-statement atomic segment).
+///
+/// Replays `group_segments`'s pending rules on the flat segment stream: a
+/// modifier stays pending until a real segment is produced (a flushed SQL
+/// body, a block, or a loop); a block is produced *with* whatever modifiers
+/// are pending at that moment, so any pending modifier at a `BlockStart` is
+/// the ambiguity we refuse.
+///
+/// Code per modifier kind: `E_SINK_BLOCK` / `E_TRANSFORM_BLOCK` /
+/// `E_DIALECT_BLOCK` (Python parity: `vsql.py:549/551`).
+fn block_modifier_error(segs : Array[Segment]) -> Result[Unit, VsqlError] {
+  // 第一个待吸附修饰符的 (code, line)；空 = 无待吸附修饰符。
+  let mut pend_code : String = ""
+  let mut pend_line : Int32 = 0
+  let mut body_has_text : Bool = false
+  let mut i : Int32 = 0
+  while i < segs.length() {
+    let s = segs[i]
+    match s {
+      Raw(t, _ln) => {
+        if !t.trim().is_empty() {
+          body_has_text = true
+        }
+        i = i + 1
+        continue
+      }
+      _ => ()
+    }
+    // 一个「真产出段」到来了：先按 group_segments 的口径清空 body，再判
+    // 段类型。SQL body 有内容 ⇒ 修饰符被该 sql 段消费掉。
+    if body_has_text {
+      pend_code = ""
+      pend_line = 0
+      body_has_text = false
+    }
+    match s {
+      BlockStart(_name, line, _raw) =>
+        if pend_code != "" {
+          let whose = if pend_code == "E_SINK_BLOCK" {
+            "--@sink"
+          } else if pend_code == "E_TRANSFORM_BLOCK" {
+            "--@transform"
+          } else {
+            "--@dialect"
+          }
+          return Err(
+            VsqlError(
+              pend_code,
+              line,
+              whose +
+              " (line " +
+              pend_line.to_string() +
+              ") does not support --@block (multi-statement segment): attach it to a single statement",
+            ),
+          )
+        }
+      LoopStart(_n, _st, _en, _ln, _raw) => {
+        pend_code = ""
+        pend_line = 0
+      }
+      Transform(_, line, _raw) =>
+        if pend_code == "" {
+          pend_code = "E_TRANSFORM_BLOCK"
+          pend_line = line
+        }
+      Sink(_, line, _raw) =>
+        if pend_code == "" {
+          pend_code = "E_SINK_BLOCK"
+          pend_line = line
+        }
+      Dialect(_, line, _raw) =>
+        if pend_code == "" {
+          pend_code = "E_DIALECT_BLOCK"
+          pend_line = line
+        }
+      _ => ()
+    }
+    i = i + 1
+  }
+  Ok(())
 }
 
 ///|
@@ -1678,6 +1784,38 @@ fn split_once_str(s : String, sep : String) -> (String, String) {
     None => (s, "")
     Some(p) => (s[0:p].to_owned(), s[p + sep.length():].to_owned())
   }
+}
+
+///|
+/// R278: 从 `--@save` 的载荷里切出**尾部的写模式 token**。
+///
+/// 只有「最后一个空白分隔的 token 恰好以 `mode=` 开头」才算写模式声明；
+/// 返回 `(head, mode)`，否则 `None`（整个载荷都是路径）。旧实现用
+/// `path.find("mode=")` 任意位置匹配，`--@save out/mode=1.sql` 因此被当成
+/// `mode=1.sql` 而拒掉——路径里出现 `mode=` 不代表作者在声明写模式。
+/// 引号内的空白不算分隔（`dir:'a b'` 是同一个 token）。
+fn split_trailing_mode_token(path : String) -> (String, String)? {
+  let n = path.length()
+  let mut in_quote = false
+  let mut last_ws : Int32 = -1
+  let mut i = 0
+  while i < n {
+    let c = path[i]
+    if c == 0x27 {
+      in_quote = !in_quote
+    } else if !in_quote && (c == 0x20 || c == 0x09) {
+      last_ws = i
+    }
+    i = i + 1
+  }
+  if last_ws < 0 {
+    return None
+  }
+  let tail = path[last_ws + 1:].trim().to_owned()
+  if !tail.has_prefix("mode=") {
+    return None
+  }
+  Some((path[0:last_ws].trim().to_owned(), tail[5:].trim().to_owned()))
 }
 
 ///|

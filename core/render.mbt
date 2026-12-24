@@ -674,6 +674,157 @@ pub fn expand_loops(
 }
 
 ///|
+/// R278: `dir:` 形态的 `--@save` 需要「每段一个文件」——本函数把文档渲染成
+/// `(文件名主干, 渲染结果)` 数组，供 CLI 落盘。命名口径（SYNTAX §4.7）：
+///
+/// - 普通逻辑段（`--@sql <名>` / `--@block <名>` / 裸 SQL）：`<段名>.sql`，
+///   无名段用 `seg<doc_seg 序号>`；
+/// - 静态展开的 `@loop`：每迭代一个文件 `<循环名>_<循环变量>=<值>.sql`。
+///
+/// `mode=dynamic` 的 loop（非字面量区间或 >100）无法在编译期枚举迭代值，
+/// 故 fail-closed 报 `E_SAVE_DIR_LOOP`——不猜一个名字出来（猜出来的名字
+/// 会被下一次迭代覆盖，正是 `dir:` 要防的事）。循环内想按迭代落盘请用
+/// 引号全路径形态 `--@save 'out/m_${m}.sql'`（lint 已有 E_SAVE_LOOP_FIXED 守护）。
+pub fn render_segments_named(
+  doc : Document,
+  resolve_fragment : (String) -> Result[String, String],
+  mode~ : RenderMode = Lenient,
+  base~ : String? = None,
+) -> Result[Array[(String, String)], VsqlError] {
+  let out : Array[(String, String)] = []
+  let all = doc.segments
+  let mut si = 0
+  for ds in doc.doc_segs {
+    // 段归组：段内所有行 <= 该 doc_seg 的 end_line 即属于它（注解行在
+    // body 之前，行号也落在同一区间内，故 `--@include` 等不会漏到别段）。
+    let group : Array[Segment] = []
+    while si < all.length() && seg_line_of(all[si]) <= ds.end_line {
+      group.push(all[si])
+      si = si + 1
+    }
+    if ds.kind == "loop" {
+      if loop_mode_of(doc, ds.name) != "static" {
+        return Err(
+          VsqlError(
+            "E_SAVE_DIR_LOOP",
+            ds.line,
+            "save dir form inside dynamic loop `" +
+            ds.name +
+            "` has no compile-time iteration value; use the quoted full-path form with the loop variable instead",
+          ),
+        )
+      }
+      let mut start = ""
+      let mut end = ""
+      let mut bound = ds.name
+      for lp in doc.loops {
+        if lp.name == ds.name {
+          start = lp.start
+          end = lp.end
+          if !lp.loop_var.is_empty() {
+            bound = lp.loop_var
+          }
+        }
+      }
+      match (parse_int_lit(start), parse_int_lit(end)) {
+        (Some(sv), Some(ev)) => {
+          let mut k = sv
+          while k <= ev {
+            let parts : Array[String] = []
+            for seg in group {
+              match seg {
+                LoopStart(_, _, _, _, _) => ()
+                LoopEnd(_, _) => ()
+                _ =>
+                  match
+                    render_seg_into(
+                      seg,
+                      doc,
+                      resolve_fragment,
+                      bound,
+                      k.to_string(),
+                      parts,
+                      mode~,
+                      base~,
+                    ) {
+                    Err(e) => return Err(e)
+                    Ok(_) => ()
+                  }
+              }
+            }
+            let name = if bound == ds.name {
+              ds.name + "=" + k.to_string()
+            } else {
+              ds.name + "_" + bound + "=" + k.to_string()
+            }
+            out.push((name, join_by(parts, "\n")))
+            k = k + 1
+          }
+        }
+        _ =>
+          return Err(
+            VsqlError(
+              "E_SAVE_DIR_LOOP",
+              ds.line,
+              "save dir form inside loop `" +
+              ds.name +
+              "` needs a literal iteration range to name the files",
+            ),
+          )
+      }
+    } else {
+      let parts : Array[String] = []
+      for seg in group {
+        match
+          render_seg_into(
+            seg,
+            doc,
+            resolve_fragment,
+            "",
+            "",
+            parts,
+            mode~,
+            base~,
+          ) {
+          Err(e) => return Err(e)
+          Ok(_) => ()
+        }
+      }
+      let name = if ds.name.is_empty() {
+        "seg" + ds.idx.to_string()
+      } else {
+        ds.name
+      }
+      out.push((name, join_by(parts, "\n")))
+    }
+  }
+  Ok(out)
+}
+
+///|
+/// R278: the source line a segment was scanned from (used to bucket segments
+/// into `doc_segs` for `dir:` saves).
+fn seg_line_of(seg : Segment) -> Int32 {
+  match seg {
+    Var(_, _, line, _) => line
+    Check(_, line, _) => line
+    Sql(_, line, _) => line
+    Include(_, line, _) => line
+    Save(_, line, _) => line
+    LoopStart(_, _, _, line, _) => line
+    LoopEnd(_, line) => line
+    Raw(_, line) => line
+    After(_, line, _) => line
+    BlockStart(_, line, _) => line
+    BlockEnd(_, line) => line
+    Transform(_, line, _) => line
+    Sink(_, line, _) => line
+    Dialect(_, line, _) => line
+    Render(_, line, _) => line
+  }
+}
+
+///|
 /// Render with `@run` evaluation (§13, W8): run-kind vars get their
 /// values via the `run_eval` callback supplied by the executor (embedded
 /// sqlite; the §2.2 whitelist is enforced by the callback side). The

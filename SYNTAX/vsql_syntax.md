@@ -152,10 +152,15 @@ canonical 两形态:
 ```
 
 - 引号形态:完整路径、以 `.sql` 结尾;循环体内路径必须含循环变量(防互相覆盖)。
-- `dir:` 形态:自动命名 `<段名>_<循环名=值>.sql`,**每段出一个文件**。
+- `dir:` 形态:路径是**目录**,每段出一个文件,文件名由段名生成:
+  - 无名段用 `seg<段序号>`(如 `seg3.sql`);
+  - 静态展开的循环每迭代一个文件:`<循环名>=<值>.sql`(循环名与绑定变量不同名时 `<循环名>_<变量>=<值>.sql`);
+  - `mode=dynamic` 的循环无法在编译期枚举迭代值 → `E_SAVE_DIR_LOOP`(fail-closed,不猜文件名;循环内请改用引号全路径形态 `--@save 'out/m_${m}.sql'`)。
+- 写模式 `mode=overwrite|append|ignore|error` 只认**空白分隔的尾 token**;路径里出现 `mode=` 三个字符不算写模式(`--@save out/mode=1.sql` 是合法路径)。
 - 裸路径(`--@save out/a.sql`)为兼容形态,映射到文件形态。
-- 堆叠合法:一段可堆叠多条 `--@save`,产出多个文件;**单条 save 永远只产出一个文件**。
-- 错误码:`E_SAVE_EMPTY` / `E_SAVE_SYNTAX`(`dir:` 未引号)。
+- 堆叠合法:一段可堆叠多条 `--@save`,产出多个文件;**file 形态的单条 save 永远只产出一个文件**(`dir:` 每段一个)。
+- plan 契约:`saves[]` 带 `{path, line, mode, kind}`,`kind ∈ file|dir`;`plan.db` 的 `saves` 表同列同口径。
+- 错误码:`E_SAVE_EMPTY` / `E_SAVE_SYNTAX`(`dir:` 未引号)/ `E_SAVE_MODE`(mode 非法)/ `E_SAVE_DIR_LOOP`(`dir:` + dynamic 循环无法命名)。
 
 ### 4.8 `--@after` — 跨文件依赖
 
@@ -177,6 +182,7 @@ canonical 两形态:
 
 - 多语句合并为单个原子节点,可被 `--@after #<名>` 寻址;不嵌套、体内禁 loop、仅顶层、必须有名。
 - 错误码:`E_BLOCK_LOOP`(体内 loop)/ `E_BLOCK_NAME`(名非法)/ `E_BLOCK_NESTED`(嵌套)/ `E_BLOCK_SYNTAX` / `E_BLOCK_UNCLOSED`(未收尾)/ `E_BLOCK_UNMATCHED`(野生 `--}`)。
+- 段修饰与 block 的边界: `--@sink` / `--@transform` / `--@dialect` 都锚定**单条语句**,挂在多语句 `--@block` 上语义不明,故 fail-closed 拒绝——`E_SINK_BLOCK` / `E_TRANSFORM_BLOCK` / `E_DIALECT_BLOCK`(与 Python 真源 `vsql.py:549/551` 同口径)。修饰符与 block 之间若已夹一条 SQL 语句,该修饰符由那条语句消费,不触发本组错误。
 
 ### 4.10 `--@transform` — 段修饰:算中变形
 
@@ -269,6 +275,8 @@ canonical 两形态:
 | `E_LOOP_UNCLOSED` | error | loop 未收尾 |
 | `E_SAVE_NO_WRITE` | error | 有 save 无写段 |
 | `E_SAVE_LOOP_FIXED` | error | 循环体内 save 路径未含循环变量 |
+| `E_SAVE_MODE` | error | `--@save` 写模式非法(非 overwrite/append/ignore/error) |
+| `E_SAVE_DIR_LOOP` | error | `dir:` 形态落在 `mode=dynamic` 循环内(编译期无法命名文件;改用引号全路径形态)(R278) |
 | `E_PARALLEL_VAR` | error | `parallel_work_id` 引用未定义变量(判据按引用而非整串形态:`"job-${x}"` 同样生效,`$${x}` 是字面量不报;R275) |
 | `E_RUN_DIALECT` | error | `@run` 家族方言后缀不在可用集 |
 | `E_DATE_UNBOUND` | error | strict 下日期表达式无 base 日期,或 run_date* 未显式绑定 |
@@ -288,6 +296,7 @@ canonical 两形态:
 | `E_SINK_UNKNOWN` | error | sink 端点未知 |
 | `E_TRANSFORM_PARAM` | error | transform spec 参数非法 |
 | `E_DIALECT_UNKNOWN` | error | dialect 名不在可用集 |
+| `E_DIALECT_PARTITION` | error | PG 改写 `INSERT OVERWRITE … PARTITION` 时遇到动态分区列(无 `=`,如 `PARTITION (dt)`),静态 `DELETE … WHERE` 表达不了 → 拒绝改写(R277) |
 | `W_VAR_UNBOUND` | warning | `${X}` 未绑定(不在 flow_ctx) |
 | `W_DIALECT_UNSUPPORTED` | warning | dialect 名不在静态可用集 |
 | `W_MULTI_DIALECT` | warning | 段内多个 `--@dialect` |
@@ -297,6 +306,10 @@ canonical 两形态:
 | `W_DANGLING_AFTER` | warning | `--@after` 悬挂(其后无段可吸附) |
 | `W_DYNAMIC_TABLE` | warning | 动态表名占位(`{X}`/`${X}`,含 `dwd.t_${X}` 这类内嵌形态;依赖图可能漏边,R275) |
 | `E_DANGLING_MODIFIER` | error | 修饰符悬空(其后无段可吸附) |
+| `E_SINK_BLOCK` | error | `--@sink` 挂在多语句 `--@block` 上(只支持单条语句) |
+| `E_TRANSFORM_BLOCK` | error | `--@transform` 挂在多语句 `--@block` 上(只支持单条语句) |
+| `E_DIALECT_BLOCK` | error | `--@dialect` 挂在多语句 `--@block` 上(只支持单条语句) |
+| `W_NO_SEGMENT` | warning | 文档只有注解、无任何 SQL 段(plan 为空;Python `E_NO_NODE` 的编译期可见化) |
 
 severity 可经配置块 `lint:` 调整。
 
@@ -312,6 +325,7 @@ severity 可经配置块 `lint:` 调整。
   - range 款(mbt 私有扩展):`{name, start, end, line, end_line, parallel_work_id, mode}`。
   - `parallel_work_id` 两形态都必带(空串 = 并行);它是纯调度属性,不进 DAG,但执行器只能从 plan 读到它(R264 补齐)。
 - `segments[]`:`{key, transforms, sinks, dialect}`,key = `<file>#<idx>`;块节点带 `kind="block"`;`after` 随段。
+- `saves[]`:`{path, line, mode, kind}`——`mode ∈ overwrite|append|ignore|error`(SaveMode 4 态)、`kind ∈ file|dir`(`file` = 整段渲染结果写到该路径;`dir` = 每段一个文件,`path` 是目录);`plan.db` 的 `saves` 表同列同口径(R278 补齐 `mode`/`kind`)。
 - `checks[]`:`{rule, target, op, expected, spec, line, mode, opts}`。`spec` 是门禁原文、`opts` 是选项对象(`need`/`wait`/`expect`/`min`/`max`/`result`/`skip`/`rule`/`tb`/…按解析序);`target/op/expected` 只承载 v0 legacy 三元组,结构化模式(`dep`/`assert`/`tb`/`result`)恒为空串——**消费方必须读 `spec`/`opts`**,只读三元组会拿到一条空门禁(R265: `plan.db` 的 `checks` 表同列同口径)。
 - `statements[]`:`{line, deps[], partitions[], full_table_scan, text}`(mbt 契约)。
 - 血缘:`lineage`(表级 reads/writes)预留/由 mbt `lineage_json` 产出。

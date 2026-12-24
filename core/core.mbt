@@ -113,6 +113,12 @@ pub struct SaveSpec {
   path : String
   line : Int32
   mode : String
+  /// R278: `--@save dir:'<dir>'` 与 `--@save '<file>.sql'` 是两种**不同的
+  /// 落盘语义**：`file` = 直接把整段渲染结果写到该路径；`dir` = 每段出一个
+  /// 文件、名由段名（循环内再加 `_<循环变量>=<值>`）生成。旧实现把
+  /// `dir:'…'` 原样当路径存下来，于是 plan.json 携带 `dir:'out'` 这种
+  /// 根本不是路径的字符串、CLI 直接写盘失败（rc=3）。
+  kind : String
 }
 
 ///|
@@ -120,8 +126,9 @@ pub fn SaveSpec::SaveSpec(
   path : String,
   line : Int32,
   mode : String,
+  kind : String,
 ) -> SaveSpec {
-  { path, line, mode, }
+  { path, line, mode, kind, }
 }
 
 ///|

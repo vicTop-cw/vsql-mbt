@@ -1,0 +1,3 @@
+--@after b.vsql#1
+INSERT OVERWRITE TABLE dws.loan_audit PARTITION (dt='20261128')
+  SELECT loan_id FROM dwd.loan_base WHERE dt = '20261128';

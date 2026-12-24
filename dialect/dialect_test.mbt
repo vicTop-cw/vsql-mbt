@@ -391,3 +391,40 @@ test "rewrite_insert_overwrite: CTE-prefixed statement is rewritten (R273)" {
   assert_true(doc.contains("DELETE FROM dwd.t;"))
   assert_false(doc.contains("INSERT OVERWRITE"))
 }
+
+///|
+/// R277: 动态分区（Spark 的 `PARTITION (dt)` / `PARTITION (dt, hr)`，分区列没有
+/// `=`）无法表达成 PostgreSQL 的静态 `DELETE … WHERE`。旧实现把裸列名直接塞进
+/// WHERE，产出 `DELETE FROM t WHERE dt;` / `DELETE FROM t WHERE dt='x' AND hr;`
+/// —— 非法 SQL（boolean 表达式缺失语义）却 rc=0、无诊断。checked 形态显式报错；
+/// 旧 String 形态保持原样透传（不产生更坏的 SQL）。
+test "rewrite_insert_overwrite: dynamic partition key is rejected, not pasted into WHERE (R277)" {
+  let dynamic = "INSERT OVERWRITE TABLE dwd.t PARTITION (dt) SELECT dt, 1 FROM ods.s;"
+  match @dialect.rewrite_insert_overwrite_checked(dynamic) {
+    Ok(got) => abort("dynamic partition must not be rewritten, got: " + got)
+    Err(message) => {
+      assert_true(message.contains("E_DIALECT_PARTITION"))
+      assert_true(message.contains("dynamic partition key 'dt'"))
+    }
+  }
+  // 混合形态：静态列 + 动态列同样拒绝（旧的 `… AND hr` 就是这里产生的）。
+  let mixed = "INSERT OVERWRITE TABLE dwd.t PARTITION (dt='x', hr) SELECT 1;"
+  assert_true(@dialect.rewrite_insert_overwrite_checked(mixed) is Err(_))
+  // 旧 String 形态：原样透传（不半改写、不产非法 SQL）。
+  assert_eq(@dialect.rewrite_insert_overwrite(dynamic), dynamic)
+  // 文档级 checked 同样报错，且不返回半改写的文档。
+  let d = @dialect.PostgresDialect() as &@dialect.Dialect
+  let doc = "--@sql s1\nINSERT OVERWRITE TABLE dwd.t SELECT 1;\n--@sql s2\nINSERT OVERWRITE TABLE dwd.t PARTITION (dt) SELECT 1;\n"
+  assert_true(@dialect.transform_document_checked(d, doc) is Err(_))
+  // 静态分区仍然正常改写（正对照），值里的 `=` 不误判为动态列。
+  match
+    @dialect.rewrite_insert_overwrite_checked(
+      "INSERT OVERWRITE TABLE dwd.t PARTITION (dt='a=b') SELECT 1;",
+    ) {
+    Ok(got) =>
+      assert_eq(
+        got, "DELETE FROM dwd.t WHERE dt='a=b';\nINSERT INTO dwd.t SELECT 1;",
+      )
+    Err(message) => abort("static partition must rewrite, got: " + message)
+  }
+}

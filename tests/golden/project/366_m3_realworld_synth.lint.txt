@@ -1,0 +1,4 @@
+W:36 W_VAR_UNBOUND variable `OTHER_BIZ_DATE` is not bound by --@var (passes through to executor)
+W:1 W_DYNAMIC_TABLE dynamic table placeholder dwd.t_loan_${DSS} — dependency graph may miss edges (render before deps)
+W:24 W_DYNAMIC_TABLE dynamic table placeholder dwd.t_loan_${DSS} — dependency graph may miss edges (render before deps)
+W:30 W_DYNAMIC_TABLE dynamic table placeholder dwd.t_ext_${DSS} — dependency graph may miss edges (render before deps)

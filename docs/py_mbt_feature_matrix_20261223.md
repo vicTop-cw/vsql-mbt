@@ -151,12 +151,12 @@
 
 ## 14. needs-fixture 汇总（M3 输入）
 
-| 项 | 所需 fixture |
-|---|---|
-| `_default_run_date` T-1 缺省日 | 无 --date 注入时的缺省日语义（Python T-1 vs MBt CLI 层） |
-| `_after_targets` 跨文件 after | --@include 链 + 跨文件 after 目标解析 |
-| `_file_nodes` 跨文件血缘 | 多文件 include 链的 lineage 完整性 |
-| vic_cust_month_profit_wide.vsql / vic_fact_acct_loan_ds.vsql | T0r32 M3 指定的两个真源 fixture（月份串/${DSS}/未知变量/动态表分区/INSERT 列顺序/sink/transform/depgate/parallel_work_id）——**脱敏后抽最小集** |
+| 项 | 所需 fixture | M3 状态 |
+|---|---|---|
+| `_default_run_date` T-1 缺省日 | 无 --date 注入时的缺省日语义（Python T-1 vs MBt CLI 层） | 未覆盖（需滚动时钟语义，见 §16 遗留） |
+| `_after_targets` 跨文件 after | --@include 链 + 跨文件 after 目标解析 | **已锁**：367（`file#<名>` + `file#N` 两种寻址 → 真实 DAG 边） |
+| `_file_nodes` 跨文件血缘 | 多文件 include 链的 lineage 完整性 | 部分：367 锁跨文件节点/边；`--@include` 片段内联血缘仍需 render 期解析夹具（见 §16） |
+| vic_cust_month_profit_wide.vsql / vic_fact_acct_loan_ds.vsql | T0r32 M3 指定的两个真源 fixture（月份串/${DSS}/未知变量/动态表分区/INSERT 列顺序/sink/transform/depgate/parallel_work_id）——**脱敏后抽最小集** | **已落地（合成）**：366 逐项覆盖七个特性点。⚠ 两个真源在仓外，本轮执行受「只在本仓工作区内操作」硬约束不得读取，故按特性清单**合成**同构最小样本（表名/字段全虚构），非真源抽取 |
 
 ## 15. 结论：missing-compile-time 候选（M4 建单依据）
 
@@ -164,26 +164,39 @@
 全部是「Python 抛错而 vsql-mbt 静默放行」的 fail-open 分叉（R275 BUG-112 同族模式：
 文档/契约承诺拒而实现静默过）：
 
-| # | 缺口 | Python 抛出点 | vsql-mbt 实测行为 | M4 行动 |
+| # | 缺口 | Python 抛出点 | vsql-mbt 实测行为（审计期） | M4 落地结果 |
 |---|---|---|---|---|
-| 1 | **E_DIALECT_BLOCK** | vsql.py:551「--@dialect 不支持 @block（多语句段）」 | `--@dialect pg + --@block { 多语句 }` **ok RC=0 静默放行**（emit-plan 正常产 segment） | **先定语义裁决**：Python 拒（作者判方言×多语句段语义不明）vs vsql-mbt 容（transform_document R257 文档级处理全段语句技术上成立）——裁决后建单（拒→补码 E_DIALECT_BLOCK；容→文档化 intentional + 金样锁） |
-| 2 | **E_SINK_BLOCK** | vsql.py:549「--@sink/--@transform 不支持 @block（多语句段，只支持单条 select）」 | `--@sink hive:dw.t1 + --@block { 多语句 }` **ok RC=0 静默放行** | 同上裁决模式；sink/transform 是端点/变换元数据挂多语句段语义更不明——**倾向拒**（补码 E_SINK_BLOCK/E_TRANSFORM_BLOCK） |
-| 3 | **E_NO_NODE** | vsql.py:1134「文件没有任何段（只有 @var 不成节点）」 | var-only 文档 **emit-plan 直通空 plan RC=0** | 编译期前端产空 plan 可能有意（下游 runtime 拒）；**倾向警告级**（W_NO_SEGMENT 提示「文档无 SQL 段」而非硬拒——编译期比 Python 宽是合理的，但要可见） |
+| 1 | **E_DIALECT_BLOCK** | vsql.py:551「--@dialect 不支持 @block（多语句段）」 | `--@dialect pg + --@block { 多语句 }` **ok RC=0 静默放行** | **已修**：裁决=**拒**（与 Python 一致；三修饰符同族一次收口）。`core/scan.mbt::block_modifier_error` + 金样 423 |
+| 2 | **E_SINK_BLOCK / E_TRANSFORM_BLOCK** | vsql.py:549「--@sink/--@transform 不支持 @block」 | `--@sink hive:dw.t1 + --@block { 多语句 }` **ok RC=0 静默放行** | **已修**：裁决=**拒**。同函数 + 金样 421/422 |
+| 3 | **E_NO_NODE** | vsql.py:1134「文件没有任何段（只有 @var 不成节点）」 | var-only 文档 **emit-plan 直通空 plan RC=0** | **已修（警告级）**：`W_NO_SEGMENT`（编译期可见化，不硬拒——产空 plan 对 header-only 模板合法）。`analyze/lint.mbt::no_segment_findings` + 金样 424 |
 
 **E_HDR 修正**：不是错误码——grep 命中的 `_CREATE_HDR`（vsql.py:64 import 名）是矩阵初版误读。
 
 **其余维度全 already 或 runtime-only-out-of-scope 或 needs-fixture**（§1-§14）——
-G1-G5 收官 + R260-R275 巡检批后，vsql-mbt 对 Python 真源的编译期对齐度已高。
+G1-G5 收官 + R260-R276 巡检批后，vsql-mbt 对 Python 真源的编译期对齐度已高。
 
-**M4 建单建议**（按裁决难度排序）：
-1. E_SINK_BLOCK/E_TRANSFORM_BLOCK（倾向拒，语义最不明）——补码 + 测试 + 文档
-2. E_DIALECT_BLOCK（需语义裁决——技术上方言改写覆盖全段成立，但 Python 作者判不明）
-3. W_NO_SEGMENT（倾向警告级——编译期可见性补齐）
+## 16. M4 落地与遗留
 
-**M3 fixture 仍是主要待办**（T0r32 指定的 vic_cust_month_profit_wide.vsql /
-vic_fact_acct_loan_ds.vsql 脱敏抽取——覆盖 §14 needs-fixture 四项）。
+**M4 已收口（本轮）**：
+
+- 三缺口全部 fail-closed/可见化，见 §15「M4 落地结果」列。
+- 顺带修复（同族）：**lint 把注释当代码**——整行注释 / 行尾注释 / 多行块注释里的
+  `${X}` 误报 `W_VAR_UNBOUND`。改 `analyze/lint.mbt::code_lines_of`（Raw 段走
+  `@core.scan_sql_line`，与 R273 `W_DANGEROUS` 同一数据区间口径；`--@…` 注解段保原样）。
+  回归锁：`analyze/lint_test.mbt`「R276: comment text is not a variable reference」+
+  金样 366（其注释行原本就暴露该假阳性）。
+- 变异对照三组：`block_modifier_error` 拒判置不可达 → 红 6；`code_lines_of` 退回原文 → 红 2；
+  `no_segment_findings` 摘线 → 红 2。均在仓内 `temp/mut/` 备份还原、哈希核对一致后删除。
+
+**遗留（未做，明账）**：
+
+| 项 | 为何未做 |
+|---|---|
+| `_default_run_date` T-1 缺省日语义 | 依赖「无 `--date` 时取系统今天−1」的时钟语义；纯编译期对账需要注入时钟，属 CLI/配置层改造，非本轮缺口修复范围 |
+| `--@include` 片段内联的跨文件血缘 | 需 render 期真实文件解析夹具（fixture 目录 + resolve），`run_dag_golden` 不走 render，需另立 harness |
 
 ---
+
 *本矩阵由监工巡检轮（第341发后续）落地；M2 已满足（G1-G5 全收官，T0r32 补记在案）。
 三个缺口全部经**行为实测确证**（非静态推测）——CLI 实跑 ok/RC 为证。
-执行者接续时从 §15 M4 建单（三缺口裁决）与 §14 needs-fixture（M3）开始。*
+M3/M4/M5 已在本轮（deveco 巡检）收口，遗留项见 §16。*

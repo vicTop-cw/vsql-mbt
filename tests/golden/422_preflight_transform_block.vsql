@@ -1,0 +1,5 @@
+--@transform py:etl.clean
+--@block b1 {
+SELECT 1;
+SELECT 2;
+--}

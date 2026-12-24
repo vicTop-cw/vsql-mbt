@@ -1,0 +1,2 @@
+W:1 W_NO_SEGMENT document produces no SQL segment (only annotations) — plan will be empty (Python E_NO_NODE counterpart)
+sink: 0 / transform: 0 / dialect:

@@ -254,3 +254,49 @@ test "mcp server constants" {
 fn params_template() -> String {
   "--@var dt 2026-11-28\nSELECT '${dt}';\n"
 }
+
+///|
+/// R277: JSON-RPC 2.0 / MCP allow a **String** request id. The old handler
+/// matched only a Number id and mapped everything else to `None` — which is
+/// the notification branch — so a string-id request produced **no response
+/// frame at all**. Measured through the native stdio bridge:
+/// `{"id":"abc-1","method":"tools/list"}` → zero bytes out, while the same
+/// request with `{"id":1,...}` answered normally (the client waits forever).
+test "mcp handle_line answers String-id requests (R277)" {
+  // initialize
+  let init = "{\"jsonrpc\":\"2.0\",\"id\":\"abc-1\",\"method\":\"initialize\",\"params\":{}}"
+  assert_eq(@mcp.handle_line(init), @mcp.initialize_response_raw("\"abc-1\""))
+  // tools/list
+  let list = "{\"jsonrpc\":\"2.0\",\"id\":\"L-1\",\"method\":\"tools/list\",\"params\":{}}"
+  assert_eq(@mcp.handle_line(list), @mcp.tools_list_response_raw("\"L-1\""))
+  // tools/call (content frame, string id echoed verbatim)
+  let params = "{\"name\":\"vsql_emit\",\"arguments\":{\"template\":\"SELECT 1;\\n\"}}"
+  let call = "{\"jsonrpc\":\"2.0\",\"id\":\"c 1\",\"method\":\"tools/call\",\"params\":" +
+    params +
+    "}"
+  let got = @mcp.handle_line(call)
+  assert_eq(got, @mcp.tools_call_response_raw("\"c 1\"", params))
+  assert_true(
+    got.has_prefix("{\"jsonrpc\":\"2.0\",\"id\":\"c 1\",\"result\":{"),
+  )
+  // unknown method: an error frame, not silence
+  let unknown = "{\"jsonrpc\":\"2.0\",\"id\":\"x-2\",\"method\":\"resources/list\"}"
+  assert_eq(
+    @mcp.handle_line(unknown),
+    "{\"jsonrpc\":\"2.0\",\"id\":\"x-2\",\"error\":{\"code\":-32601,\"message\":\"method not found: resources/list\"}}",
+  )
+  // A String id needing escapes must stay a valid JSON string on the wire.
+  let quoted = "{\"jsonrpc\":\"2.0\",\"id\":\"a\\\"b\",\"method\":\"tools/list\"}"
+  assert_true(
+    @mcp.handle_line(quoted).has_prefix(
+      "{\"jsonrpc\":\"2.0\",\"id\":\"a\\\"b\",\"result\":{",
+    ),
+  )
+  // Still no frame for a real notification (no id).
+  assert_eq(
+    @mcp.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}",
+    ),
+    "",
+  )
+}

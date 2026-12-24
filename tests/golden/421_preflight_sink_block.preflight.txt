@@ -1,0 +1,2 @@
+E:2 E_SINK_BLOCK --@sink (line 1) does not support --@block (multi-statement segment): attach it to a single statement
+sink: 0 / transform: 0 / dialect:

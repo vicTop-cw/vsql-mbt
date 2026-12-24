@@ -68,7 +68,7 @@ pub fn build_plan(
   // literal path; only the exchanged plan is normalized.
   let saves : Array[@core.SaveSpec] = []
   for sv in doc.saves {
-    saves.push(@core.SaveSpec(posix_path(sv.path), sv.line, sv.mode))
+    saves.push(@core.SaveSpec(posix_path(sv.path), sv.line, sv.mode, sv.kind))
   }
 
   @core.Plan(
@@ -185,6 +185,9 @@ pub fn plan_to_json(plan : @core.Plan) -> @json.Json {
     p.push(("line", @json.Json::number(sv.line.to_double())))
     // G3：mode 写模式进 plan.json（SaveMode 4 态，下游 runtime 按此渲染写语义）
     p.push(("mode", @json.Json::string(sv.mode)))
+    // R278：kind 区分落盘语义（file=整段写该路径 / dir=每段一个文件）。
+    // 只落在一个视图里会让下游把目录当文件名写——两视图同内容（AGENTS §1）。
+    p.push(("kind", @json.Json::string(sv.kind)))
     saves.push(obj(p))
   }
   let segs : Array[@json.Json] = []

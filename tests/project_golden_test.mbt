@@ -604,3 +604,19 @@ test "project golden 362: 同段重复 --@render(E_RENDER_SYNTAX)" {
     Ok(_) => abort("362: expected E_RENDER_SYNTAX")
   }
 }
+
+///|
+/// M3 (PY_MBT_VSQL_SYNC_20261223): 合成脱敏真实形态样本——月份串 / ${DSS} /
+/// 未知变量保留 / 动态表分区 / INSERT 列顺序 / sink+transform+depgate 元数据 /
+/// parallel_work_id，全部诊断面一次性锁死（0 error，warning 全为已知形态）。
+test "project golden 366: M3 realworld-shaped fixture diagnostic surface" {
+  run_ann_lint_golden("366_m3_realworld_synth")
+}
+
+///|
+/// M3 (PY_MBT_VSQL_SYNC_20261223)：跨文件 after 目标解析（`file#<name>` 命名段
+/// 寻址 + `file#N` 序号寻址）——矩阵 §6/§10 的 needs-fixture 项
+/// （`_after_targets` / `_file_nodes`），锁成真实 DAG 边。
+test "project golden 367: M3 cross-file after target resolution" {
+  run_dag_golden("367_m3_cross_file", ["a.vsql", "b.vsql", "c.vsql"])
+}

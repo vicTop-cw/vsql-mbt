@@ -1,0 +1,5 @@
+INSERT OVERWRITE TABLE dwd.loan_base PARTITION (dt='20261128')
+  SELECT loan_id, cust_id FROM ods.loan_src WHERE dt = '20261128';
+--@sql base
+INSERT OVERWRITE TABLE dwd.loan_base_clean PARTITION (dt='20261128')
+  SELECT loan_id, cust_id FROM dwd.loan_base WHERE dt = '20261128';

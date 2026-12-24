@@ -264,8 +264,7 @@ fn main {
       )
       let sql = emit_sql_with_dialect(render, dialect_flag(rest))
       for save in doc.saves {
-        ensure_parent(save.path)
-        write_or_die(save.path, sql)
+        write_save(doc, save, template_path, rest, sql)
       }
       match out_path {
         Some(p) => write_or_die(p, sql)
@@ -685,10 +684,18 @@ fn emit_sql_with_dialect(rendered : String, name : String) -> String {
       // document with nothing to rewrite stays byte-identical (the local
       // split/re-join used to drop the blank lines between statements and
       // normalize the separator to a single `\n`).
-      @dialect.transform_document(
-        @dialect.PostgresDialect() as &@dialect.Dialect,
-        rendered,
-      )
+      //
+      // R277: the checked form — a dynamic PartitionSpec could not be turned
+      // into a static DELETE and used to emit `DELETE FROM t WHERE dt` (invalid
+      // PostgreSQL, exit 0). Now it is a diagnostic + exit 1.
+      match
+        @dialect.transform_document_checked(
+          @dialect.PostgresDialect() as &@dialect.Dialect,
+          rendered,
+        ) {
+        Ok(sql) => sql
+        Err(message) => die_diag(message)
+      }
     "mysql" =>
       (@dialect.MysqlDialect() as &@dialect.Dialect).transform_statement(
         rendered,
@@ -947,6 +954,53 @@ fn find_frag(frags : Array[(String, String)], path : String) -> String? {
     }
   }
   None
+}
+
+///|
+/// R278: 落盘一条 `--@save`。
+///
+/// - `kind=file`（默认 / 引号全路径 / 裸路径）：整段渲染结果写到该路径（存量行为）；
+/// - `kind=dir`：按段落盘，每个逻辑段一个文件，名由 `@core.render_segments_named`
+///   给出（`<段名>.sql`，静态展开的循环加 `_<循环变量>=<值>`）。
+///
+/// 旧实现把 `dir:'out'` 原样当路径写，于是 rc=3 且一个文件都产不出——文档承诺的
+/// canonical 形态在 CLI 侧从来不可用。
+fn write_save(
+  doc : @core.Document,
+  save : @core.SaveSpec,
+  template_path : String,
+  rest : Array[String],
+  whole_sql : String,
+) -> Unit {
+  if save.kind != "dir" {
+    write_or_die(save.path, whole_sql)
+    return
+  }
+  let frags = resolve_fragments(doc, template_path)
+  let resolve = fn(path : String) {
+    match find_frag(frags, path) {
+      Some(c) => Ok(c)
+      None => Err("no such fragment: " + path)
+    }
+  }
+  let named = match
+    @core.render_segments_named(
+      doc,
+      resolve,
+      mode=render_mode_flag(rest),
+      base=date_flag(rest),
+    ) {
+    Err(e) => die_diag(diag_at_line("render error", e.line, e.code, e.message))
+    Ok(v) => v
+  }
+  for (name, text) in named {
+    let body = if text.has_suffix("\n") || text.is_empty() {
+      text
+    } else {
+      text + "\n"
+    }
+    write_or_die(join_path(save.path, name + ".sql"), body)
+  }
 }
 
 ///|

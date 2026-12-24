@@ -595,3 +595,47 @@
 
 ### FIXED(2026-12-23T09:58:06Z / BUG-112, BUG-113, BUG-114)
 - evidence: 回归锁：analyze/lint_test.mbt「R275: parallel_work_id checks embedded refs and honors $$ escape」(内嵌引用报错/已绑定不误报/$${X} 转义不报)、analyze/deps_test.mbt「R275: placeholder inside a dotted table name is dynamic, not a phantom read」(幽灵边归零 + JOIN/引号/注释/字面量四类边界对照)、adapters/cli/cli_wbtest.mbt「R275: json_escape escapes every C0 control character」。真源改动：analyze/lint.mbt（E_PARALLEL_VAR 改用 @core.render_sites 单一词法真源）、analyze/deps.mbt（dynamic_placeholder_of 按整段表表达式判 {）、adapters/cli/cli.mbt（json_escape 补 c<0x20 → \u00XX）。仓内 temp/p30/mut 变异对照三处（回退各自修复 → 三条锁分别红，还原后全绿），跑完即删。CLI 端到端：E_PARALLEL_VAR rc=1 / dwd.t_${sfx} 只出 dynamic_table / --json JSON OK。
+## BUG-115 [2026-12-23T14:38:24Z] [high] FIXED
+- summary: 段修饰挂 --@block 时 fail-open：--@sink/--@transform/--@dialect 静默进多语句段（Python 抛错）
+- detail: Python 真源 vsql.py:549/551 对「--@sink/--@transform/--@dialect + --@block（多语句段）」抛错（单条语句才允许挂这些段修饰）。vsql-mbt 旧实现实测 `--@sink hive:dwd.orders` + `--@block b1 { SELECT 1; INSERT ...; --}` → preflight rc=0、emit-plan 正常产出带 sinks 的多语句段，无任何诊断（fail-open，R275 BUG-112 同族：契约承诺拒而实现静默过）。消费侧无法判断端点/变换元数据作用于块内哪条语句。
+- reported_by: deveco-inspector
+## BUG-116 [2026-12-23T14:38:38Z] [medium] FIXED
+- summary: lint 把注释当代码：注释里的 ${X} 误报 W_VAR_UNBOUND（假阳性噪音）
+- detail: lint 的 var_findings 逐行拿裸文本提取 `${X}`，不区分数据区间：整行注释、行尾注释、多行块注释里提到的占位符都被判成未绑定变量。实测一份说明性注释含 `${OTHER_BIZ_DATE}` 的模板 `vsql lint` 报 `W:10 W_VAR_UNBOUND variable OTHER_BIZ_DATE`，而该名字从未出现在任何 SQL 代码里（纯注释）。与 R273 已修的 W_DANGEROUS 同族（注释被当代码），也与 R265 的 $$ / 美元引用假阳性同族。
+- reported_by: deveco-inspector
+## BUG-117 [2026-12-23T14:38:43Z] [low] FIXED
+- summary: 只注解无 SQL 段的文档静默产空 plan（Python 判 E_NO_NODE，MBt 无任何诊断）
+- detail: 只有注解、没有任何 SQL 段（也没有 block/loop）的文档，Python 真源 vsql.py:1134 判 ParseError E_NO_NODE（「文件没有任何段」）。vsql-mbt 旧实现 emit-plan 直通空 plan、rc=0，无任何诊断。编译期产空 plan 对 header-only 模板是合法的（比 Python 宽合理），但「文档没有节点」这件事必须可见，否则用户拿到空 plan 无从判断是模板写错还是确实无内容。
+- reported_by: deveco-inspector
+
+
+### FIXED(2026-12-23T14:39:01Z / BUG-115, BUG-116, BUG-117)
+- evidence: 改真源：core/scan.mbt 新增 block_modifier_error（segments 平面流按 group_segments 的 pending 吸附规则重放，BlockStart 时若仍有待吸附 sink/transform/dialect → fail-closed E_SINK_BLOCK/E_TRANSFORM_BLOCK/E_DIALECT_BLOCK，消息带修饰符行号）；analyze/lint.mbt 新增 code_lines_of（Raw 段走 @core.scan_sql_line，注释与美元引用体剥掉、引号字面量内容保留，词法状态跨行推进；--@… 注解段保原样）并让 var_findings 改用它；analyze/lint.mbt 新增 no_segment_findings（doc.doc_segs 为空 → W_NO_SEGMENT warning）。回归锁：core/block_modifier_test.mbt 五条（三正例各点名错误码 + 两负例不误伤）、analyze/lint_test.mbt「R276: comment text is not a variable reference」（三种注释形态 0 报 + 引号内真引用仍报 1）、「M4: annotation-only document warns W_NO_SEGMENT (no error)」；金样 421/422/423_preflight_*_block、424_preflight_no_segment、project/366_m3_realworld_synth（lint）、project/367_m3_cross_file（dag）。变异对照：block_modifier_error 拒判置不可达 → 红 6；code_lines_of 退回裸文本 → 红 2；no_segment_findings 摘线 → 红 2，均在仓内 temp/mut 备份还原并哈希核对一致后删除。全量门：moon fmt --check rc=0、moon check --deny-warn rc=0、moon test --target all 568/568/568/581 全绿、js/native build rc=0。
+## BUG-118 [2026-12-23T22:05:36Z] [high] FIXED
+- summary: MCP 适配器丢弃 String id 请求：JSON-RPC 允许字符串 id，旧实现按通知处理 → 一个字节都不回
+- detail: adapters/mcp/mcp.mbt::handle_line 用 `{ "id": Number(n, ..), .. } => Some(n.to_int())` 抽 id，其它形态一律 None；而 None 就是「通知，无响应」分支。JSON-RPC 2.0 / MCP 明确允许 String id（`{"jsonrpc":"2.0","id":"abc-1","method":"tools/list"}`），于是这类请求**完全不回帧**：客户端 initialize/tools/list/tools/call 全部悬挂等超时。native stdio 实测：`{"id":"abc-1","method":"tools/list"}` → 输出 0 字节；同一请求换成 `"id":1` 正常返回。R276 的反面（判据只认一种书写形态）。修复：新增 request_id_text（Number→整数文本、String→转义后的引号文本）+ *_response_raw 系列，id 按线上原样回显；Int32 版本保留为薄包装。回归锁：adapters/mcp/mcp_test.mbt「mcp handle_line answers String-id requests (R277)」。
+- reported_by: deveco
+## BUG-119 [2026-12-23T22:05:53Z] [high] FIXED
+- summary: PG 改写把动态分区列拼进 WHERE：PARTITION (dt) → DELETE FROM t WHERE dt（非法 SQL、rc=0）
+- detail: dialect/postgres.mbt::rewrite_insert_overwrite 把 PARTITION(...) 的每条 spec 原样拼进 `WHERE … AND …`。Spark 的**动态分区**写作裸列名（`PARTITION (dt)` / `PARTITION (dt='x', hr)`，表示「按查询结果写分区」），拼出来是 `DELETE FROM t WHERE dt;` / `DELETE FROM t WHERE dt='x' AND hr;` —— 缺 boolean 表达式，非法 PostgreSQL，而 CLI/MCP 都 rc=0 返回这份坏 SQL（假绿：接受即生效）。补 `IS NOT NULL` 之类会删错行（数据丢失），静态 DELETE 也无法表达动态分区语义。修复：新增 rewrite_insert_overwrite_checked / transform_document_checked，只接受带顶层 `=` 的静态谓词（is_static_partition_predicate，引号/括号感知，`dt='a=b'` 不算动态），动态分区 fail-closed 报 E_DIALECT_PARTITION；CLI emit-sql --dialect postgres 与 MCP vsql_emit 走 checked（rc=1 / isError），playground 标签页报 dialect error；旧 String 接口对不可改写者保持原样透传（不产半改写文档）。回归锁：dialect/dialect_test.mbt「rewrite_insert_overwrite: dynamic partition key is rejected, not pasted into WHERE (R277)」。
+- reported_by: deveco
+
+
+### FIXED(2026-12-23T22:06:10Z / BUG-118, BUG-119)
+- evidence: 改真源：adapters/mcp/mcp.mbt（新增 request_id_text + initialize/tools_list/tools_call/error 的 *_response_raw，handle_line 按线上原样回显 id；删除继任的 Int32 帧构造器 rpc_response/content_response/error_response 以免留两份实现）、dialect/postgres.mbt（新增 rewrite_insert_overwrite_checked / transform_document_checked / is_static_partition_predicate，动态分区 fail-closed E_DIALECT_PARTITION）、adapters/cli/cli.mbt（emit-sql --dialect postgres 走 checked，Err→die_diag rc=1）、adapters/mcp/mcp.mbt::run_emit（Err→isError）、adapters/playground/playground.mbt（Err→dialect error 文案）。回归锁：adapters/mcp/mcp_test.mbt「mcp handle_line answers String-id requests (R277)」（initialize/tools-list/tools-call/未知方法/需转义 id 五形态 + 真通知仍 0 帧）、dialect/dialect_test.mbt「rewrite_insert_overwrite: dynamic partition key is rejected, not pasted into WHERE (R277)」（纯动态/静态+动态混合/旧 String 形态原样透传/文档级 checked 报错/静态 `dt='a=b'` 正对照）。变异对照（仓内 temp/r32/mut，备份→改→看红→还原→哈希一致后删）：String 分支改回 None → mcp 锁红（`"" != "{…id:"abc-1"…}"`）；动态分区拒判 `&& false` → dialect 锁红（`DELETE FROM dwd.t WHERE dt`）。
+## BUG-120 [2026-12-24T00:46:40Z] [high] FIXED
+- summary: plan.db 的 saves 表缺 mode 列：plan.json 有 {path,line,mode}，sqlite 视图仅 (path,line)（两视图分叉，写模式丢失）
+- detail: repo=vsql-mbt。G3（PLAN_CLIP_FEATURE_GAP_20261223）把 SaveMode 4 态加进 plan.json 的 saves[] 时只改了 JSON 一侧：`emit/plan_db.mbt` 仍写 `CREATE TABLE saves (path TEXT, line INTEGER);`，INSERT 只带 path/line。AGENTS §1 要求 plan.json 与 plan.db 同内容（§AA 已为 vars/checks 立过同一条律：任一侧缺列即缺陷）。实测：`emit-plan` 出来的 plan.json saves[0] = {"path":"out/a.sql","line":1,"mode":"append"}，而 plan.db 里同一行是 ('out/a.sql', 1)——读 sqlite 的执行器拿到的写模式是空串，「覆盖还是追加」无从判断，写表语义退回未声明。修法：saves 表补齐 mode（并同轮补 kind），与 JSON 逐列对齐；锁 emit/plan_db_test.mbt「R278: plan db saves carry mode and kind (two views agree)」。变异对照：表回退 (path,line) → 2 红。
+- reported_by: deveco
+## BUG-121 [2026-12-24T00:47:04Z] [high] FIXED
+- summary: --@save dir:'目录' 是 canonical 形态但完全不可用：scan 原样存 dir:'…'、CLI rc=3 零产出、lint 误判 E_SAVE_LOOP_FIXED、自动命名未实现
+- detail: repo=vsql-mbt。SYNTAX §4.7 把 `--@save dir:'目录'` 列为 canonical 形态并承诺「每段出一个文件」，实际链路四处只做了前半截：① core/scan.mbt 校验引号后把 `dir:'out'` 原样存进 SaveSpec.path（comment 说「剥引号后存储」但 dir: 分支没剥），plan.json 因此携带 `"path": "dir:'out'"` —— 一个不是路径的字符串；② adapters/cli/cli.mbt emit-sql 对它 `write_or_die("dir:'out'")` → `cannot write dir:'out'` rc=3，一个文件都产不出；③ analyze/lint.mbt 用 file 形态规则（路径必须含循环变量）把 `--@save dir:'out'` 判成 E_SAVE_LOOP_FIXED；④ 文件名自动命名（`<段名>_<循环名=值>.sql`）从未实现。实测修复前：tpl `--@save dir:'temp/r33/out'` + `--@sql seg1` + SELECT 1 → rc=3 无产出；plan.json saves path = dir:'temp/r33/out'。修法：SaveSpec 显式带 kind ∈ file|dir；dir: 在 scan 层剥前缀与引号只留目录；新增 core/render.mbt::render_segments_named 按段命名（无名段 seg<idx>.sql、静态展开循环 <循环名>=<值>.sql）；CLI 逐段落盘；mode=dynamic 循环无编译期迭代值 → fail-closed E_SAVE_DIR_LOOP（不猜名字，否则被后一次迭代覆盖），lint 同判。锁：core/core_test.mbt 三条 + analyze/lint_test.mbt 一条。变异对照：dir 路径回退原样存储 → 3 红。
+- reported_by: deveco
+## BUG-122 [2026-12-24T00:47:23Z] [medium] FIXED
+- summary: 合法路径 out/mode=1.sql 被 --@save 的 mode= 子串匹配误判为写模式（E_SAVE_MODE rc=1，假拒）
+- detail: repo=vsql-mbt。core/scan.mbt 的 `--@save` 写模式解析用 `path.find("mode=")` 在任意位置匹配：命中即把 `path[0:pos]` 当路径、`path[pos+5:]` 当 mode。于是合法路径 `--@save out/mode=1.sql` → mv = "1.sql" → 非白名单 → E_SAVE_MODE rc=1；同理 `--@save 'dir/mode=append/x.sql'` 一类路径全被拒。实测修复前：`node cli.js emit-sql temp/r33/a.vsql`（内容 `--@save out/mode=1.sql` + SELECT 1）→ `scan error at line 1: [E_SAVE_MODE] --@save mode must be overwrite/append/ignore/error (got: 1.sql)` rc=1。修法：新增 split_trailing_mode_token —— 只有「最后一个非引号空白之后的 token 以 mode= 开头」才算写模式（引号内空白不是分隔），否则整段都是路径。锁：core/core_test.mbt「R278: save path containing mode= is not a save mode」（含 `dir:'a b' mode=append` 正对照）。
+- reported_by: deveco
+
+
+### FIXED(2026-12-24T00:47:43Z / BUG-120, BUG-121, BUG-122)
+- evidence: 真源：emit/plan_db.mbt（saves 表补 mode/kind，INSERT 同列）、core/core.mbt（SaveSpec + kind）、core/scan.mbt（dir: 剥前缀与引号 → kind=dir；新增 split_trailing_mode_token 只认空白分隔尾 token）、core/render.mbt（新增 render_segments_named + seg_line_of）、adapters/cli/cli.mbt（新增 write_save 逐段落盘）、analyze/lint.mbt（dir 形态在 loop 内改判 E_SAVE_DIR_LOOP，die=static 放行）、emit/plan.mbt（saves JSON 带 kind）。回归锁：emit/plan_db_test.mbt「R278: plan db saves carry mode and kind (two views agree)」；core/core_test.mbt「R278: save path containing mode= is not a save mode」「R278: render_segments_named names one file per segment」「R278: render_segments_named expands static loops, rejects dynamic」「scan A3: save dir form validated」；analyze/lint_test.mbt「lint dir save inside loop checks expandability, not the path variable (R278)」；金样 106/121 plan.json 补 kind 字段。变异对照（仓内 temp/r33/mut，备份→改→看红→整文件还原→SHA256 一致 C743…/0C24…→删）：saves 表回退 (path,line) → 2 红；dir 路径回退原样存储 → 3 红。端到端：dir: 两段模板 → seg1.sql；静态 range 循环 → months=1..3.sql；dynamic 循环 rc=1 E_SAVE_DIR_LOOP；--@save out/mode=1.sql rc=0 且真写入。

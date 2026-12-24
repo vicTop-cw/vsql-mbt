@@ -10,7 +10,7 @@ test "plan_to_sql: empty plan yields meta-only script (byte-exact)" {
   let plan = @emit.build_plan(doc, "", "x.vsql")
   assert_eq(
     @emit.plan_to_sql(plan),
-    "CREATE TABLE __plan_meta (key TEXT, value TEXT);\nINSERT INTO __plan_meta VALUES ('version', '1');\nINSERT INTO __plan_meta VALUES ('template', 'x.vsql');\nCREATE TABLE vars (name TEXT, value TEXT, line INTEGER, kind TEXT, dialect TEXT, run_form TEXT);\nCREATE TABLE loops (name TEXT, start TEXT, end TEXT, line INTEGER, end_line INTEGER, parallel_work_id TEXT, mode TEXT, var TEXT, sep TEXT);\nCREATE TABLE checks (rule TEXT, target TEXT, op TEXT, expected TEXT, spec TEXT, line INTEGER, mode TEXT, opts TEXT);\nCREATE TABLE statements (line INTEGER, full_table_scan INTEGER, text TEXT);\nCREATE TABLE saves (path TEXT, line INTEGER);\nCREATE TABLE segments (key TEXT, transforms TEXT, sinks TEXT, dialect TEXT);\n",
+    "CREATE TABLE __plan_meta (key TEXT, value TEXT);\nINSERT INTO __plan_meta VALUES ('version', '1');\nINSERT INTO __plan_meta VALUES ('template', 'x.vsql');\nCREATE TABLE vars (name TEXT, value TEXT, line INTEGER, kind TEXT, dialect TEXT, run_form TEXT);\nCREATE TABLE loops (name TEXT, start TEXT, end TEXT, line INTEGER, end_line INTEGER, parallel_work_id TEXT, mode TEXT, var TEXT, sep TEXT);\nCREATE TABLE checks (rule TEXT, target TEXT, op TEXT, expected TEXT, spec TEXT, line INTEGER, mode TEXT, opts TEXT);\nCREATE TABLE statements (line INTEGER, full_table_scan INTEGER, text TEXT);\nCREATE TABLE saves (path TEXT, line INTEGER, mode TEXT, kind TEXT);\nCREATE TABLE segments (key TEXT, transforms TEXT, sinks TEXT, dialect TEXT);\n",
   )
 }
 
@@ -74,6 +74,42 @@ test "R265: plan db opts JSON escapes quotes and backslashes" {
   let plan = @emit.build_plan(doc, src, "x.vsql")
   let db = @emit.plan_to_sql(plan)
   assert_true(db.contains("'{\"metric\":\"a\\\"b\\\\c\"}'"))
+}
+
+///|
+/// R278: `saves` 表必须与 plan.json 的 `saves[]` 同列。G3 把 `mode` 只加进
+/// 了 JSON 一侧，sqlite 侧停在 `(path, line)`——同一个 plan 在两个视图里
+/// 对「覆盖还是追加」给出不同答案，读 plan.db 的执行器拿到的是空 mode。
+/// 回归锁同时钉住 `kind`（file/dir 落盘语义）与 dir 路径不再带 `dir:'…'`。
+test "R278: plan db saves carry mode and kind (two views agree)" {
+  let src = "--@save 'out/a.sql'\nSELECT 1;\n--@save dir:'out/d' mode=append\nSELECT 2;\n"
+  let doc = match @core.scan(src) {
+    Ok(d) => d
+    Err(e) => abort("scan: \{e.code}")
+  }
+  let plan = @emit.build_plan(doc, src, "x.vsql")
+  let db = @emit.plan_to_sql(plan)
+  assert_true(
+    db.contains(
+      "CREATE TABLE saves (path TEXT, line INTEGER, mode TEXT, kind TEXT);",
+    ),
+  )
+  assert_true(
+    db.contains(
+      "INSERT INTO saves VALUES ('out/a.sql', 1, 'overwrite', 'file');",
+    ),
+  )
+  assert_true(
+    db.contains("INSERT INTO saves VALUES ('out/d', 3, 'append', 'dir');"),
+  )
+  // 同一份 plan 的 JSON 视图必须逐字段对齐（path 已剥掉 dir: 前缀与引号）
+  let json = @emit.plan_to_json(plan).stringify()
+  assert_true(json.contains("\"mode\":\"append\""))
+  assert_true(json.contains("\"kind\":\"dir\""))
+  assert_true(json.contains("\"path\":\"out/d\""))
+  // saves[] 里不再出现 `dir:'…'` 这种不是路径的字符串（statements[].text 仍
+  // 保留源码原文，那是逐字正文，不在此判据内）
+  assert_false(json.contains("\"path\":\"dir:'out/d'\""))
 }
 
 ///|

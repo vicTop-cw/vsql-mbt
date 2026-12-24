@@ -202,6 +202,31 @@ test "w3 golden 420 pg positional param passthrough" {
 }
 
 ///|
+/// M4 (PY_MBT_VSQL_SYNC_20261223 矩阵 §15 缺口 1-2): per-statement modifier
+/// on a multi-statement `--@block` is rejected (Python vsql.py:549/551 parity),
+/// not silently accepted.
+test "w3 golden 421 preflight sink on block (E_SINK_BLOCK)" {
+  run_preflight_golden("421_preflight_sink_block")
+}
+
+///|
+test "w3 golden 422 preflight transform on block (E_TRANSFORM_BLOCK)" {
+  run_preflight_golden("422_preflight_transform_block")
+}
+
+///|
+test "w3 golden 423 preflight dialect on block (E_DIALECT_BLOCK)" {
+  run_preflight_golden("423_preflight_dialect_block")
+}
+
+///|
+/// M4 缺口 3: an annotation-only document (no SQL segment) is visible as a
+/// warning (Python E_NO_NODE counterpart) instead of passing silently.
+test "w3 golden 424 preflight no segment (W_NO_SEGMENT)" {
+  run_preflight_golden("424_preflight_no_segment")
+}
+
+///|
 test "emit dot: dependency graph (W8 second format)" {
   let input = read_golden3("tests/golden/402_pg_overwrite_passthrough.vsql")
   let doc = match @core.scan(input) {

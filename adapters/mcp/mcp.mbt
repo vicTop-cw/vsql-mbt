@@ -35,6 +35,13 @@ pub const SERVER_VERSION : String = "0.3.0"
 /// Builds the `initialize` response frame (no id in the request -> the
 /// response id is supplied by the caller).
 pub fn initialize_response(id : Int32) -> String {
+  initialize_response_raw(id.to_string())
+}
+
+///|
+/// R277: same frame with the id already in **wire text** form (`1` /
+/// `"abc-1"`). JSON-RPC 2.0 allows a String id; see `request_id_text`.
+pub fn initialize_response_raw(id_text : String) -> String {
   let params = "{\"protocolVersion\":\"" +
     PROTOCOL_VERSION +
     "\",\"capabilities\":{\"tools\":{\"listChanged\":false}}," +
@@ -43,12 +50,18 @@ pub fn initialize_response(id : Int32) -> String {
     "\",\"version\":\"" +
     SERVER_VERSION +
     "\"}}"
-  rpc_response(id, params)
+  rpc_response_raw(id_text, params)
 }
 
 ///|
 /// Builds the `tools/list` response frame advertising the four vsql tools.
 pub fn tools_list_response(id : Int32) -> String {
+  tools_list_response_raw(id.to_string())
+}
+
+///|
+/// R277: `tools/list` with a wire-text id (String ids are legal in JSON-RPC).
+pub fn tools_list_response_raw(id_text : String) -> String {
   let tools = "[{\"name\":\"vsql_emit\"," +
     "\"description\":\"Render an annotated-SQL template to target-dialect SQL (spark default, postgres).\"," +
     "\"inputSchema\":{\"type\":\"object\",\"properties\":{\"template\":{\"type\":\"string\"},\"dialect\":{\"type\":\"string\"},\"fragments\":{\"type\":\"object\"}},\"required\":[\"template\"]}}," +
@@ -62,7 +75,7 @@ pub fn tools_list_response(id : Int32) -> String {
     "\"description\":\"Lint an annotated-SQL template (annotation / dependency diagnostics, line numbers).\"," +
     "\"inputSchema\":{\"type\":\"object\",\"properties\":{\"template\":{\"type\":\"string\"},\"fragments\":{\"type\":\"object\"}},\"required\":[\"template\"]}}]"
   let params = "{\"tools\":" + tools + "}"
-  rpc_response(id, params)
+  rpc_response_raw(id_text, params)
 }
 
 ///|
@@ -70,9 +83,18 @@ pub fn tools_list_response(id : Int32) -> String {
 /// `id` is the request id; `params_json` is the raw `params` object text
 /// (`{"name":"...","arguments":{...}}`).
 pub fn tools_call_response(id : Int32, params_json : String) -> String {
+  tools_call_response_raw(id.to_string(), params_json)
+}
+
+///|
+/// R277: `tools/call` with a wire-text id (String ids are legal in JSON-RPC).
+pub fn tools_call_response_raw(
+  id_text : String,
+  params_json : String,
+) -> String {
   let (name, args) = parse_call_params(params_json)
   let (is_error, text) = run_tool(name, args)
-  content_response(id, is_error, text)
+  content_response_raw(id_text, is_error, text)
 }
 
 ///|
@@ -84,11 +106,16 @@ pub fn handle_line(line : String) -> String {
     return ""
   }
   let j = @json.parse(s) catch { _ => return "" }
-  // Extract the request id (absent on notifications).
-  let id : Int32? = match j {
-    { "id": Number(n, ..), .. } => Some(n.to_int())
-    _ => None
-  }
+  // Extract the request id as its wire text (absent on notifications).
+  //
+  // R277: JSON-RPC 2.0 / MCP allow a **String** id (`{"id":"abc-1",…}`), but
+  // the old match only accepted a Number and mapped everything else to `None`
+  // — which is the notification branch, so the server wrote **no frame at
+  // all** and the client waited forever (measured: `initialize` /
+  // `tools/list` / `tools/call` with a string id → zero bytes out, while the
+  // same requests with `1` answered normally). Echoing the id verbatim also
+  // keeps a request/response pair matchable when the id does not fit Int32.
+  let id : String? = request_id_text(j)
   // Extract the method.
   let m_name : String = match j {
     { "method": String(m), .. } => m
@@ -100,19 +127,32 @@ pub fn handle_line(line : String) -> String {
     _ => @json.null
   }
   match (m_name, id) {
-    ("initialize", Some(i)) => initialize_response(i)
-    ("tools/list", Some(i)) => tools_list_response(i)
-    ("tools/call", Some(i)) => tools_call_response(i, params_to_text(params))
+    ("initialize", Some(i)) => initialize_response_raw(i)
+    ("tools/list", Some(i)) => tools_list_response_raw(i)
+    ("tools/call", Some(i)) =>
+      tools_call_response_raw(i, params_to_text(params))
     _ => unknown_method_response(id, m_name)
+  }
+}
+
+///|
+/// The request id as its **wire text**: an integer id stays a bare number
+/// (`n.to_int()` keeps the pre-R277 echo shape), a String id is re-emitted as
+/// a quoted, escaped JSON string. `None` = no id = notification (no response).
+fn request_id_text(j : @json.Json) -> String? {
+  match j {
+    { "id": Number(n, ..), .. } => Some(n.to_int().to_string())
+    { "id": String(s), .. } => Some("\"" + json_escape(s) + "\"")
+    _ => None
   }
 }
 
 ///|
 /// Response for an unknown method: an error frame when the request carries
 /// an id, none for notifications.
-fn unknown_method_response(id : Int32?, m_name : String) -> String {
+fn unknown_method_response(id : String?, m_name : String) -> String {
   match id {
-    Some(i) => error_response(i, -32601, "method not found: " + m_name)
+    Some(i) => error_response_raw(i, -32601, "method not found: " + m_name)
     None => ""
   }
 }
@@ -158,7 +198,14 @@ fn run_emit(
         Err(e) => (true, render_error_text(e))
         // R251: statement-sequence transform — a multi-statement template
         // rewrites EVERY `INSERT OVERWRITE`, not just the first one.
-        Ok(rendered) => (false, @dialect.transform_document(dialect, rendered))
+        // R277: checked form — a dynamic PartitionSpec cannot be expressed as
+        // a static DELETE (`DELETE FROM t WHERE dt` was invalid PostgreSQL),
+        // so it is an explicit tool error instead of broken SQL.
+        Ok(rendered) =>
+          match @dialect.transform_document_checked(dialect, rendered) {
+            Ok(sql) => (false, sql)
+            Err(message) => (true, message)
+          }
       }
   }
 }
@@ -334,18 +381,18 @@ fn params_to_text(params : @json.Json) -> String {
 }
 
 ///|
-/// Builds a JSON-RPC 2.0 response frame with an object `result`.
-fn rpc_response(id : Int32, result_json : String) -> String {
-  "{\"jsonrpc\":\"2.0\",\"id\":" +
-  id.to_string() +
-  ",\"result\":" +
-  result_json +
-  "}"
+/// R277: response frame with the id already in wire text (`1` / `"abc-1"`).
+fn rpc_response_raw(id_text : String, result_json : String) -> String {
+  "{\"jsonrpc\":\"2.0\",\"id\":" + id_text + ",\"result\":" + result_json + "}"
 }
 
 ///|
-/// Builds a `tools/call` result frame: `{"content":[{"type":"text","text":...}]}`.
-fn content_response(id : Int32, is_error : Bool, text : String) -> String {
+/// R277: `tools/call` result frame with the id in wire text.
+fn content_response_raw(
+  id_text : String,
+  is_error : Bool,
+  text : String,
+) -> String {
   let esc = json_escape(text)
   let err_field = if is_error { ",\"isError\":true" } else { "" }
   let result = "{\"content\":[{\"type\":\"text\",\"text\":\"" +
@@ -353,15 +400,19 @@ fn content_response(id : Int32, is_error : Bool, text : String) -> String {
     "\"}]" +
     err_field +
     "}"
-  rpc_response(id, result)
+  rpc_response_raw(id_text, result)
 }
 
 ///|
-/// Builds a JSON-RPC 2.0 error frame.
-fn error_response(id : Int32, code : Int32, message : String) -> String {
+/// R277: error frame with the id in wire text.
+fn error_response_raw(
+  id_text : String,
+  code : Int32,
+  message : String,
+) -> String {
   let esc = json_escape(message)
   "{\"jsonrpc\":\"2.0\",\"id\":" +
-  id.to_string() +
+  id_text +
   ",\"error\":{\"code\":" +
   code.to_string() +
   ",\"message\":\"" +

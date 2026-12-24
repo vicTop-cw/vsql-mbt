@@ -71,7 +71,8 @@
     {
       "path": "out/mixed.sql",
       "line": 6,
-      "mode": "overwrite"
+      "mode": "overwrite",
+      "kind": "file"
     }
   ],
   "segments": [

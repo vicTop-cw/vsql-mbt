@@ -1250,14 +1250,104 @@ test "scan A3: save bare path kept as compat (file form)" {
 }
 
 ///|
+/// R278: `mode=` 只在**空白分隔的尾 token** 上才是写模式。旧实现按
+/// `path.find("mode=")` 任意位置匹配，合法路径 `out/mode=1.sql` 被当成
+/// `mode=1.sql` 而报 E_SAVE_MODE（rc=1）——路径里出现这三个字符不等于
+/// 作者在声明写模式。
+test "R278: save path containing mode= is not a save mode" {
+  let doc = match @core.scan("--@save out/mode=1.sql\nSELECT 1;\n") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  assert_eq(doc.saves[0].path, "out/mode=1.sql")
+  assert_eq(doc.saves[0].mode, "overwrite")
+  // 空白分隔的尾 token 仍是写模式（含 dir 形态 + 引号内空白的路径）
+  let doc2 = match @core.scan("--@save dir:'a b' mode=append\nSELECT 1;\n") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  assert_eq(doc2.saves[0].path, "a b")
+  assert_eq(doc2.saves[0].mode, "append")
+  assert_eq(doc2.saves[0].kind, "dir")
+}
+
+///|
+/// R278: `dir:` 形态的每段渲染——文件名主干与渲染正文。此前 `dir:'out'`
+/// 一个文件都产不出（CLI 把整串当路径写，rc=3）。
+test "R278: render_segments_named names one file per segment" {
+  let src = "--@sql first\nSELECT 1;\n--@save dir:'out'\n--@block blk {\nSELECT 2;\n--}\nSELECT 3;\n"
+  let doc = match @core.scan(src) {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  let resolve = fn(_ : String) { Err("no such fragment") }
+  let named = match @core.render_segments_named(doc, resolve) {
+    Ok(v) => v
+    Err(e) => abort("render: \{e.code}")
+  }
+  assert_eq(named.length(), 3)
+  assert_eq(named[0].0, "first")
+  // 与整篇渲染同口径：段内注解行（`--@sql`）是 SQL 注释，随正文一起留下
+  assert_eq(named[0].1, "--@sql first\nSELECT 1;")
+  assert_eq(named[1].0, "blk")
+  assert_eq(named[2].0, "seg3")
+  assert_eq(named[2].1, "SELECT 3;")
+}
+
+///|
+/// R278: 静态展开的循环每迭代一个文件（`<循环名>=<值>`；循环名与绑定变量
+/// 不同时用 `<循环名>_<变量>=<值>`）；dynamic loop 无法在编译期命名 →
+/// fail-closed E_SAVE_DIR_LOOP（不猜名字，猜出来的名字会被下一次迭代覆盖）。
+test "R278: render_segments_named expands static loops, rejects dynamic" {
+  let src = "--@loop months in 1..3\n--@save dir:'out'\nSELECT '${months}' AS m;\n--}\n"
+  let doc = match @core.scan(src) {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  assert_eq(doc.loops[0].mode, "static")
+  let resolve = fn(_ : String) { Err("no such fragment") }
+  let named = match @core.render_segments_named(doc, resolve) {
+    Ok(v) => v
+    Err(e) => abort("render: \{e.code}")
+  }
+  assert_eq(named.length(), 3)
+  assert_eq(named[0].0, "months=1")
+  assert_eq(named[0].1, "SELECT '1' AS m;")
+  assert_eq(named[2].0, "months=3")
+  // 列表式循环（迭代值来自运行期变量）→ dynamic：无法枚举迭代值
+  let dyn_src = "--@loop months(m)\n--@save dir:'out'\nSELECT '${m}';\n--}\n"
+  let dyn_doc = match @core.scan(dyn_src) {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  assert_eq(dyn_doc.loops[0].mode, "dynamic")
+  assert_true(
+    match @core.render_segments_named(dyn_doc, resolve) {
+      Err(e) => e.code == "E_SAVE_DIR_LOOP"
+      Ok(_) => false
+    },
+  )
+}
+
+///|
 test "scan A3: save dir form validated" {
-  // dir:'目录' canonical 形态:合法,verbatim 存储。
+  // dir:'目录' canonical 形态:合法。R278 起 path 存**目录本身**（剥掉 `dir:`
+  // 前缀与引号）、kind=dir——旧实现原样存 `dir:'out/d'`，plan.json 因此携带
+  // 一个不是路径的 path，CLI 写盘 rc=3。
   let doc = match @core.scan("--@save dir:'out/d'\nSELECT 1;\n") {
     Ok(d) => d
     Err(e) => abort("unexpected: \{e.code}")
   }
   assert_eq(doc.saves.length(), 1)
-  assert_eq(doc.saves[0].path, "dir:'out/d'")
+  assert_eq(doc.saves[0].path, "out/d")
+  assert_eq(doc.saves[0].kind, "dir")
+  // 引号全路径形态 kind=file。
+  let doc2 = match @core.scan("--@save 'out/a.sql'\nSELECT 1;\n") {
+    Ok(d) => d
+    Err(e) => abort("unexpected: \{e.code}")
+  }
+  assert_eq(doc2.saves[0].path, "out/a.sql")
+  assert_eq(doc2.saves[0].kind, "file")
   // dir: 未引号 → E_SAVE_SYNTAX。
   assert_true(
     match @core.scan("--@save dir:out/d\nSELECT 1;\n") {
