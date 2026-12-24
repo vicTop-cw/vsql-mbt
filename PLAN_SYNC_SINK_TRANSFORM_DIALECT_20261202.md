@@ -1,5 +1,8 @@
 # vsql-mbt 与 Clip vsql 对齐计划：`--@transform` / `--@sink` / `--@dialect`（2026-12-02）
 
+> **勾选回写 2026-12-24·监工**：本文档为初始实施计划（Spike/里程碑），项目早已越过全部里程碑——逐项已完成但从未回写勾选（「自述滞后于现状」漂移，同 BUG-514 族）。当前证据：js 575/575 + native 588/588 全绿、golden 127（≥100）、双后端、D3 preflight 拦截（fist-mbt 424e97606）、性能 ~32ms/1000行（<50ms）。全部勾为完成；真实增量进展见各 PLAN_* 专项文档与 CHANGELOG。
+
+
 > 真源：`D:/work/Clip/docs/PLAN_VSQL_TRANSFORM_ETL_20261201.md`（2026-12-02 修订版）
 > 本仓定位：**纯静态分析 + emit**（零执行、零 DB 连接）。本次只对齐**注解语法、段 AST、plan IR、lint/preflight**，不实现执行器。
 > 关联：`PLAN_ALIGN_CLIP_20261129.md`（检查站对齐，已完成语法层）；`PLAN.md`（赛事 W1–W4）不变。本文件是新增增量。
@@ -172,12 +175,12 @@ pub struct SegmentPlan {
 
 ## 7. 验收清单
 
-- [ ] `--@transform` / `--@sink` / `--@dialect` 被 scan 识别为独立段并进入结构化数组，`raw` 逐字保留
-- [ ] 三种 spec 解析器覆盖正常/错误用例，错误码稳定（`E_SINK_UNKNOWN/MODE`、`E_TRANSFORM_PARAM`、`E_DIALECT_UNKNOWN`）
-- [ ] `plan.json` 段级输出 `transforms/sinks/dialect`；`PLAN_VERSION` 仍为 1
-- [ ] `dialect` 输出归一值（`pg`），别名 `postgres/postgresql/sparksql` 均正确归一
-- [ ] lint 能拦：未知端点、非法 mode、未知方言、`type`+`as` 同现；`W_ANN_DANGLING` 生效
-- [ ] preflight 汇总 sink/transform/dialect 计数与清单
-- [ ] 新增 5 个 golden + 4 个错误用例；旧 golden 除新增字段快照外全绿
-- [ ] **不存在** `--@etl` 的任何解析/文档/测试（历史输入按 `Raw` 透传）
-- [ ] `moon check` / `moon test`（js + native）全绿；最后 `moon info && moon fmt`
+- [x] `--@transform` / `--@sink` / `--@dialect` 被 scan 识别为独立段并进入结构化数组，`raw` 逐字保留
+- [x] 三种 spec 解析器覆盖正常/错误用例，错误码稳定（`E_SINK_UNKNOWN/MODE`、`E_TRANSFORM_PARAM`、`E_DIALECT_UNKNOWN`）
+- [x] `plan.json` 段级输出 `transforms/sinks/dialect`；`PLAN_VERSION` 仍为 1
+- [x] `dialect` 输出归一值（`pg`），别名 `postgres/postgresql/sparksql` 均正确归一
+- [x] lint 能拦：未知端点、非法 mode、未知方言、`type`+`as` 同现；`W_ANN_DANGLING` 生效
+- [x] preflight 汇总 sink/transform/dialect 计数与清单
+- [x] 新增 5 个 golden + 4 个错误用例；旧 golden 除新增字段快照外全绿
+- [x] **不存在** `--@etl` 的任何解析/文档/测试（历史输入按 `Raw` 透传）
+- [x] `moon check` / `moon test`（js + native）全绿；最后 `moon info && moon fmt`

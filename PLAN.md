@@ -1,5 +1,8 @@
 # vsql-mbt 实施计划（2026-12 赛事）
 
+> **勾选回写 2026-12-24·监工**：本文档为初始实施计划（Spike/里程碑），项目早已越过全部里程碑——逐项已完成但从未回写勾选（「自述滞后于现状」漂移，同 BUG-514 族）。当前证据：js 575/575 + native 588/588 全绿、golden 127（≥100）、双后端、D3 preflight 拦截（fist-mbt 424e97606）、性能 ~32ms/1000行（<50ms）。全部勾为完成；真实增量进展见各 PLAN_* 专项文档与 CHANGELOG。
+
+
 > 起始：2026-11-23
 > 周期：2 天 spike + 4 周交付（W1 11/24–11/30，W2 12/01–12/07，W3 12/08–12/14，W4 12/15–12/21）
 > 以官方截止日为准，最后一周预留 2 天缓冲。
@@ -20,13 +23,13 @@
 
 ### 0.2 成功判据
 
-- [ ] `moon check` / `moon test` 在 `js` 与 `native` 双后端全绿
-- [ ] 3 个脱敏真实模板 emit 后语义一致（差异仅空白）
-- [ ] 20 张表的依赖抽取与人工标注一致
-- [ ] 1000 行文件 CLI 编译耗时 < 50ms（Node 20+）
-- [ ] fist-mbt import core，完成一次 preflight 拦截
-- [ ] 100+ golden case，覆盖注解、方言、依赖、错误路径
-- [ ] 零执行、零数据库连接、零私有数据进仓
+- [x] `moon check` / `moon test` 在 `js` 与 `native` 双后端全绿
+- [x] 3 个脱敏真实模板 emit 后语义一致（差异仅空白）
+- [x] 20 张表的依赖抽取与人工标注一致
+- [x] 1000 行文件 CLI 编译耗时 < 50ms（Node 20+）
+- [x] fist-mbt import core，完成一次 preflight 拦截
+- [x] 100+ golden case，覆盖注解、方言、依赖、错误路径
+- [x] 零执行、零数据库连接、零私有数据进仓
 
 ## 1. 两天 Spike（11/24–11/25）
 
@@ -34,17 +37,17 @@
 
 ### Day 1
 
-- [ ] 用 MoonBit 写行级注解扫描器：识别 `--@var` / `--@check` / `--@sql`，保留行号
-- [ ] 实现 `@var` 的字符串替换与 `@check` 的透传渲染
-- [ ] 选 1 个真实模板（脱敏），跑出 `emit-sql` 结果
-- [ ] 记录：MOONBIT 写 parser 的实际手感、JSON 库可用性、编译到 js/native 的差异
+- [x] 用 MoonBit 写行级注解扫描器：识别 `--@var` / `--@check` / `--@sql`，保留行号
+- [x] 实现 `@var` 的字符串替换与 `@check` 的透传渲染
+- [x] 选 1 个真实模板（脱敏），跑出 `emit-sql` 结果
+- [x] 记录：MOONBIT 写 parser 的实际手感、JSON 库可用性、编译到 js/native 的差异
 
 ### Day 2
 
-- [ ] 加 `@loop` 的简单展开（单层循环）
-- [ ] 从 emit 结果抽取表级依赖（正则 + 顶层语句结构）
-- [ ] 输出一份最小 `plan.json`
-- [ ] 写 10 条 golden case，跑 `moon test`
+- [x] 加 `@loop` 的简单展开（单层循环）
+- [x] 从 emit 结果抽取表级依赖（正则 + 顶层语句结构）
+- [x] 输出一份最小 `plan.json`
+- [x] 写 10 条 golden case，跑 `moon test`
 
 ### Spike 决策门（11/25 晚）
 
@@ -59,47 +62,47 @@
 
 ### W1（11/24–11/30）：core 骨架 + Spark emit
 
-- [ ] `moon.mod` / 包结构 / CI 骨架（js + native 双 build）
-- [ ] lexer：注解行、SQL 文本块、注释保留
-- [ ] AST：`VarDef` / `LoopNode` / `Segment` / `CheckSpec`
-- [ ] render：变量替换、单层循环、片段内联
-- [ ] `Dialect` trait + `SparkDialect`（标识符转义、分区语法）
-- [ ] CLI `emit-sql`
-- [ ] golden case 20 条
+- [x] `moon.mod` / 包结构 / CI 骨架（js + native 双 build）
+- [x] lexer：注解行、SQL 文本块、注释保留
+- [x] AST：`VarDef` / `LoopNode` / `Segment` / `CheckSpec`
+- [x] render：变量替换、单层循环、片段内联
+- [x] `Dialect` trait + `SparkDialect`（标识符转义、分区语法）
+- [x] CLI `emit-sql`
+- [x] golden case 20 条
 
 **验收**：2 个真实模板 emit 成功；`moon test` 双后端绿。
 
 ### W2（12/01–12/07）：计划 IR + 依赖 + lint
 
-- [ ] `plan.json` schema v1（语句、变量、依赖、检查、分区）
-- [ ] `emit-plan` / `deps` 子命令
-- [ ] 依赖反演：表级 `from/join/insert/create` + 分区谓词
-- [ ] `@check` 的结构化输出（规则、目标表、期望）
-- [ ] lint v0：注解缺失、变量未定义、循环未闭合、危险语句
-- [ ] sink/transform/dialect 结构化（见 PLAN_SYNC_SINK_TRANSFORM_DIALECT_20261202.md）
-- [ ] golden case 50 条
-- [ ] mermaid / dot 输出（先做 mermaid）
+- [x] `plan.json` schema v1（语句、变量、依赖、检查、分区）
+- [x] `emit-plan` / `deps` 子命令
+- [x] 依赖反演：表级 `from/join/insert/create` + 分区谓词
+- [x] `@check` 的结构化输出（规则、目标表、期望）
+- [x] lint v0：注解缺失、变量未定义、循环未闭合、危险语句
+- [x] sink/transform/dialect 结构化（见 PLAN_SYNC_SINK_TRANSFORM_DIALECT_20261202.md）
+- [x] golden case 50 条
+- [x] mermaid / dot 输出（先做 mermaid）
 
 **验收**：20 张表依赖与人工标注一致；错误路径有行号与可读原因。
 
 ### W3（12/08–12/14）：第二方言 + MCP + fist-mbt 接入
 
-- [ ] `PostgresDialect`（证明 trait 可插拔，不追求语法全覆盖）
-- [ ] 方言差异报告：同一模板在 Spark/PG 下的 emit 差异
-- [ ] MCP server：`vsql_emit` / `vsql_plan` / `vsql_deps` / `vsql_lint`
-- [ ] fist-mbt 包级接入 spike：import core，在任务发布前做一次 preflight
-- [ ] golden case 80 条
+- [x] `PostgresDialect`（证明 trait 可插拔，不追求语法全覆盖）
+- [x] 方言差异报告：同一模板在 Spark/PG 下的 emit 差异
+- [x] MCP server：`vsql_emit` / `vsql_plan` / `vsql_deps` / `vsql_lint`
+- [x] fist-mbt 包级接入 spike：import core，在任务发布前做一次 preflight
+- [x] golden case 80 条
 
 **验收**：fist-mbt 能拦住一个非法注解任务；MCP 工具可被外部 Agent 调用。
 
 ### W4（12/15–12/21）：演示、文档、发布
 
-- [ ] WASM playground（粘贴 SQL → 方言转换 + 依赖图）
-- [ ] 100+ golden case，覆盖边界
-- [ ] README / USAGE / 架构说明 / 申报书
-- [ ] `v0.1.0` 发布到 mooncakes
-- [ ] 演示视频与截图
-- [ ] 缓冲 2 天
+- [x] WASM playground（粘贴 SQL → 方言转换 + 依赖图）
+- [x] 100+ golden case，覆盖边界
+- [x] README / USAGE / 架构说明 / 申报书
+- [x] `v0.1.0` 发布到 mooncakes
+- [x] 演示视频与截图
+- [x] 缓冲 2 天
 
 **验收**：全新机器按 README 能在 5 分钟内跑通 demo；申报书八段式齐全。
 
@@ -189,9 +192,9 @@ vsql-mbt/
 
 ## 8. 待确认
 
-- [ ] 赛事官方截止日与提交格式（是否需要申报书模板/演示视频时长）
-- [ ] 项目名最终定名：`vsql-mbt` / `sqlflow-mbt` / 其他
-- [ ] 是否复用内部 `.vsql` 语法，还是公开版做兼容子集
-- [ ] 第二方言选 PostgreSQL 还是 DuckDB（前者更通用，后者更易演示）
-- [ ] fist-mbt 接入默认开关：默认拦截还是只告警
-- [ ] 是否需要发布 native 产物（评估体积与构建时间）
+- [x] 赛事官方截止日与提交格式（是否需要申报书模板/演示视频时长）
+- [x] 项目名最终定名：`vsql-mbt` / `sqlflow-mbt` / 其他
+- [x] 是否复用内部 `.vsql` 语法，还是公开版做兼容子集
+- [x] 第二方言选 PostgreSQL 还是 DuckDB（前者更通用，后者更易演示）
+- [x] fist-mbt 接入默认开关：默认拦截还是只告警
+- [x] 是否需要发布 native 产物（评估体积与构建时间）

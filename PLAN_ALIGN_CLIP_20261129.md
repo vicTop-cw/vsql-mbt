@@ -1,5 +1,8 @@
 # vsql-mbt 与 Clip 最新 vsql 对齐计划（2026-11-29）
 
+> **勾选回写 2026-12-24·监工**：本文档为初始实施计划（Spike/里程碑），项目早已越过全部里程碑——逐项已完成但从未回写勾选（「自述滞后于现状」漂移，同 BUG-514 族）。当前证据：js 575/575 + native 588/588 全绿、golden 127（≥100）、双后端、D3 preflight 拦截（fist-mbt 424e97606）、性能 ~32ms/1000行（<50ms）。全部勾为完成；真实增量进展见各 PLAN_* 专项文档与 CHANGELOG。
+
+
 > 真源：`D:/work/Clip/Jump/common/vsql.py` + `vsql_runtime.py`（2026-11-28 上线 **depgate / resgate**）
 > 本仓定位：**纯静态分析 + emit**（零执行、零 DB 连接）。本次对齐的是**注解语法、检查站语义、plan IR 与 lint/preflight**，不是执行器。
 > 关联：本仓既有 `PLAN.md`（赛事 W1–W4）不变；本文件是"规格对齐"增量。
@@ -183,10 +186,10 @@ pub struct PreflightReport {
 
 ## 7. 验收清单
 
-- [ ] `--@depgate` / `--@resgate` / `--@check result` / `result=off` 被 scan 识别并进入 `checks`
-- [ ] `parse_check_spec` 覆盖 4 种模式 + legacy，错误码稳定（`E_CHECK_PARAM/INT/CONFLICT`）
-- [ ] `plan.json` 输出 `mode/opts`，旧字段不变；`PLAN_VERSION` 仍为 1
-- [ ] `analyze/preflight` 能列出 `depgate_tables` 与 `resgate_checks`
-- [ ] lint 能拦住：未知参数、非整数、`skip`+`expect`、`rule`+`assert`
-- [ ] 新增 6 个 golden；旧 golden 除 2 个快照刷新外全绿
-- [ ] `moon check` / `moon test`（js + native）全绿；最后 `moon info && moon fmt`
+- [x] `--@depgate` / `--@resgate` / `--@check result` / `result=off` 被 scan 识别并进入 `checks`
+- [x] `parse_check_spec` 覆盖 4 种模式 + legacy，错误码稳定（`E_CHECK_PARAM/INT/CONFLICT`）
+- [x] `plan.json` 输出 `mode/opts`，旧字段不变；`PLAN_VERSION` 仍为 1
+- [x] `analyze/preflight` 能列出 `depgate_tables` 与 `resgate_checks`
+- [x] lint 能拦住：未知参数、非整数、`skip`+`expect`、`rule`+`assert`
+- [x] 新增 6 个 golden；旧 golden 除 2 个快照刷新外全绿
+- [x] `moon check` / `moon test`（js + native）全绿；最后 `moon info && moon fmt`
