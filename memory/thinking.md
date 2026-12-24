@@ -193,3 +193,7 @@ R277（T0r33 巡检）：本轮两条都是「输入合法、但输出必须替�
 ② 判据：协议字段回显不做类型收窄。MCP handle_line 只匹配 Number id，String id 落到「通知」分支 ⇒ 一个字节不回（客户端悬挂）。id 按线上原样回显，只有「没有 id」才是通知；同一语义不留两份帧构造器（Int32 版本降为薄包装，旧的删除）。
 流程：moon check/build/test 全量定位（基线 568/568/568/581）；两处修复各带回归锁 + 仓内 temp/r32/mut 变异对照（改回 None → mcp 锁红 "" != …；动态分区拒判 && false → dialect 锁红 DELETE FROM dwd.t WHERE dt），SHA256 核对还原一致后删目录；收口 570/570/570/583 全绿 + fmt/check rc=0 + js/native build + cli.js doctor 全 OK。
 PS 5.1 坑复现：Set-Content -Encoding UTF8 会写 BOM（dialect_test.mbt 首字节 239 187 191），Add-Content 追加不写 BOM；改完一律用 [System.IO.File]::WriteAllText + UTF8Encoding($false) 并字节级核对。另：PowerShell 管道喂 mcp_stdio 的 stdin 会偶发吞首行，验 MCP 传输要用文件重定向（cmd /c "< exe < file"）。
+
+## 2026-12-24T01:49:26Z
+
+T0r34（R278，第三十三轮巡检）：本轮两条同族缺陷=「同一个承诺只兑现一半」。①plan.db saves 表缺 mode（G3 只改了 plan.json 一侧）→ 两视图分叉，读 sqlite 的执行器拿不到写模式；补齐 (path,line,mode,kind)。②`--@save dir:'目录'` canonical 形态四处只做解析：scan 原样存 dir:'…'（plan.json 出现非路径）、CLI rc=3 零产出、lint 误判 E_SAVE_LOOP_FIXED、自动命名从未实现；改法=SaveSpec.kind + scan 剥前缀/引号 + core.render_segments_named 逐段命名（无名 seg<idx>、静态循环 <名>=<值>）+ CLI 逐段落盘 + dynamic 循环 fail-closed E_SAVE_DIR_LOOP（不猜名字，否则被后一次迭代覆盖）。③`--@save out/mode=1.sql` 被 find("mode=") 误判 → 改 split_trailing_mode_token 只认空白分隔尾 token。经验：文档里的 canonical 形态要端到端跑一遍（解析过≠能用）；两视图契约每加一列都要两边同落。坑：PS5.1 `>` 重定向写 UTF-16，golden 用 cmd /c 重定向或 [IO.File]::WriteAllText(UTF8 无 BOM)+LF 归一；Add-Content 会带 CRLF，需事后归一。
