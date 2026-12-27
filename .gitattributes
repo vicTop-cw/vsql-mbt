@@ -1,6 +1,23 @@
-# 统一 LF：金样逐字节比对与 plan_hash 都以 LF 为准（见 AGENTS.md §7.3）。
-# Windows 上不做 core.autocrlf 转换，检出即 LF。
+# 行尾策略：仓库内文本文件一律以 LF 入库、以 LF 检出。
+#
+# 为什么（2026-12-11 实测）：
+# GitHub windows-latest runner 的默认检出配置是 core.autocrlf=true，会把
+# LF 的期望文件检出成 CRLF。而 tests/golden/ 下的金样是逐字节比对的，每行
+# 多出来的一个 '\r' 就让整组用例变红：本地复现「正常检出 337/337 通过」
+# vs「模拟 CRLF 检出 68/337 全红」，报 "golden mismatch for ..." /
+# "lint golden mismatch" / "preflight golden mismatch"。
+#
+# eol=lf 的含义是「工作树恒为 LF」，不依赖读者的 core.autocrlf 配置。
+# text=auto 只对 git 判定为文本的文件做转换，含 NUL 字节的二进制自动跳过
+# （本仓当前无二进制文件，但保留该保险）。
+#
+# 兜底：tests/ 下的读取侧还会再做一次 LF 归一（tests/eol_test.mbt），
+# 这样即使有人绕过 .gitattributes（zip 下载、编辑器改写、强制 CRLF 检出），
+# 金样比对依然成立。两层是独立的，缺哪层都不影响正确性。
 * text=auto eol=lf
+
+# 金样目录显式钉死：它是逐字节比对的主体，行尾必须可预期。
+tests/golden/** text eol=lf
 
 # 二进制产物显式声明，避免 auto 探测误差导致损坏
 *.png binary

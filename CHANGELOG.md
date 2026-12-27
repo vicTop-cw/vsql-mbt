@@ -286,6 +286,7 @@ core 扫描器归一/渲染守卫/日期格式/配置/sink/transform（R260-R265
 - CLI usage 门（R198）：首参既非已知子命令、也非 `.vsql` 路径或 `-` 选项时退出 2。此前拼错的子命令（如 `lnt`）会被静默当成 `emit-sql` 并 rc=0 输出 SQL，CI 假绿；`cli_wbtest.mbt` 锁住白名单。
 - `adapters/cli/sqlite_ffi.wasm-gc.mbt` 已实际落仓：wasm-gc 目标此前缺 sqlite FFI 桩，`moon test --target all` 编译失败（`run_eval` unbound）；四后端现已全绿。
 - 文档即事实：README `--@sql` 行改为段命名并补 `--@include`，子命令数 8→10；USAGE 退出码细化为 1/2/3、Node 说明统一为随包 cli.js 18 LTS+；`core/scan.mbt` 头注释同步；清理重复测试夹具子目录与 Spark/metastore 等过期临时残留。
+`v0.1.1` 发布之后的仓库变更，**尚未**发布到 mooncakes.io（下次发布需把 `moon.mod` 的 version 递增到 0.1.2）。
 
 ### 子项目孵化 R1–R13（面向 fist-mbt 的集成方向）
 

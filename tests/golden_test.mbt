@@ -5,10 +5,10 @@
 // PLAN.md §4: 逐字节比对（除空白规范化）.
 
 ///|
+/// 读金样文件并归一行尾（LF）。见 tests/eol_test.mbt：检出成 CRLF 时
+/// 逐字节比对必须先归一，否则 Windows CI 全组金样变红。
 fn read_golden(p : String) -> String {
-  @xfs.read_file_to_string(p) catch {
-    _ => abort("cannot read golden file: " + p)
-  }
+  read_text_lf(p)
 }
 
 ///|

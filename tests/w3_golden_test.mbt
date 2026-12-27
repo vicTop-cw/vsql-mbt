@@ -10,19 +10,19 @@
 // Golden total: 14 (W1) + 45 (W2) + 21 (W3) = 80 inputs.
 
 ///|
+/// 读金样文件并归一行尾（LF）。见 tests/eol_test.mbt：检出成 CRLF 时
+/// 逐字节比对必须先归一，否则 Windows CI 全组金样变红。
 fn read_golden3(p : String) -> String {
-  @xfs.read_file_to_string(p) catch {
-    _ => abort("cannot read golden file: " + p)
-  }
+  read_text_lf(p)
 }
 
 ///|
 /// Fragment resolver relative to the golden directory (mirrors the CLI).
 fn resolve3(path : String) -> Result[String, String] {
-  let c = @xfs.read_file_to_string("tests/golden/" + path) catch {
-    _ => return Err("no such fragment: " + path)
+  match try_read_text_lf("tests/golden/" + path) {
+    Ok(c) => Ok(c)
+    Err(_) => Err("no such fragment: " + path)
   }
-  Ok(c)
 }
 
 ///|

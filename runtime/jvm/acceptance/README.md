@@ -1,7 +1,10 @@
-# vsql-mbt JDBC 验收指南(runtime/jvm/acceptance)
+# vsql-mbt 执行侧验收指南(runtime/jvm/acceptance)
 
-四个方言的 JDBC 3 用例验收(DDL / DML / 查询取值),全部真跑:
+4 类 JDBC 目标(pg / mysql / oracle / sqlserver)+ Spark CLI 的 3 用例验收(DDL / DML / 查询取值),全部真跑:
 连接真实数据库引擎 → 执行 CREATE / INSERT → `JdbcExec.eval` 取值比对。
+
+> **口径**:这里是**执行侧目标**。编译器侧的方言实现是 2 个(Spark / PostgreSQL);
+> MySQL / Oracle / SQL Server 是 runtime 按 JDBC 执行的落点,不是编译器方言。
 
 > **本地测试环境说明**:验收程序中的 `localhost` 连接与测试账号(postgres/root/sa)
 > 均为本地一次性测试环境约定,不含任何生产凭据;密码一律参数化传入(`-OraclePassword`/`-SqlServerPassword`),无默认值。
@@ -10,23 +13,26 @@
 
 ```powershell
 cd runtime\jvm\acceptance
-pwsh -File run_all.ps1 -Dialect oracle,pg,mysql,sqlserver
+pwsh -File run_all.ps1 -Dialect pg,mysql
+pwsh -File run_all.ps1 -Dialect oracle,pg,mysql,sqlserver,spark `
+    -OraclePassword <oracle密码> -SqlServerPassword <sa密码> -SparkCli /usr/local/bin/spark-sql
 ```
 
 `run_all.ps1` 自动完成:
 
-1. 驱动下载:`acceptance/lib/*.jar` 缺失时从 Maven Central 拉取(pg 42.7.4 / mysql-connector-j 9.1.0 / mssql-jdbc 12.8.1)
+1. 驱动下载:`acceptance/lib/*.jar` 缺失时从 Maven Central 拉取(pg 42.7.4 / mysql-connector-j 9.1.0 / mssql-jdbc 12.8.1 / ojdbc11 23.9.0.25.07;Oracle 也从 Maven Central 取,可用 `-OracleJar` 指向本地 jar 跳过下载)
 2. 增量编译:`acceptance/build/`(`*.java` 全量源)
-3. 分方言验收:`-Dialect oracle,pg,mysql,sqlserver`(逗号分隔,逐个跑)
+3. 分目标验收:`-Dialect oracle,pg,mysql,sqlserver,spark`(逗号分隔,逐个跑);`spark` 走 `spark-sql` CLI 子进程,路径由 `-SparkCli` 指定
 
-## 四方言环境
+## 执行目标环境
 
-| 方言 | 环境 | 认证 | URL | 状态 |
+| 目标 | 环境 | 认证 | URL | 状态 |
 |---|---|---|---|---|
 | PostgreSQL | 便携版 16.4(zonky)@5433 | 密码 | `jdbc:postgresql://host:port/db` | 3 用例通过 |
 | MySQL | 便携版 8.0.43 @3307 | 密码 | `jdbc:mysql://host:port/db` | 3 用例通过 |
 | Oracle | 23ai Free @1521 | 密码(orapwd 重置) | `jdbc:oracle:thin:@//host:port/FREEPDB1` | 3 用例通过 |
 | SQL Server | 2025 Express @1433 | Windows 认证 + auth DLL | `jdbc:sqlserver://host:1433` | 3 用例通过 |
+| Spark | WSL Spark 3.5.1(`spark-sql` CLI) | 无(本地) | `spark-sql -e <sql>` | 3 用例通过 |
 
 ### PostgreSQL(便携版)
 
@@ -55,7 +61,7 @@ pwsh -File run_all.ps1 -Dialect oracle,pg,mysql,sqlserver
 - **DLL 版本名**:认证 DLL 必须命名匹配驱动版本(`mssql-jdbc_auth-12.8.1.x64.dll`),`System.loadLibrary` 按名查找
 - 详见 `SqlServerAcceptance.java` 头注释
 
-## 验收程序契约(四方言统一)
+## 验收程序契约(统一 3 用例,与 `JdbcExec.eval` 同契约:单列 / NULL 跳过 / limit 1000 / 逗号拼接)
 
 每个验收程序固定 3 用例,与 `JdbcExec.eval` 同契约(单列 / NULL 跳过 / limit 1000 / 逗号拼接):
 
