@@ -237,3 +237,24 @@ test "R264: plan loops carry parallel_work_id" {
   let plain_json = @emit.plan_to_json(plain_plan).stringify()
   assert_true(plain_json.contains("\"parallel_work_id\":\"\""))
 }
+
+///|
+/// R282: a directive-only / comment-only block must not reach
+/// `plan.statements[]`. With a blank line before the SQL the old splitter kept
+/// the header block as its own statement, so plan.json (and plan.db, and the
+/// DAG built from statements) carried a ghost node whose `text` held nothing but
+/// comments — an executor iterating statements would dispatch a no-op task.
+test "R282: no ghost statement for a directive-only block" {
+  let src = "--@check rowcount >= 1\n--@depgate need=ods.dim\n\nSELECT * FROM ods.a;\n"
+  let doc = doc_of(src)
+  let plan = @emit.build_plan(
+    doc, "--@check rowcount >= 1\n--@depgate need=ods.dim\n\nSELECT * FROM ods.a;\n",
+    "t.vsql",
+  )
+  assert_eq(plan.statements.length(), 1)
+  assert_true(plan.statements[0].text.contains("SELECT * FROM ods.a"))
+  // the check/depgate rules themselves are still carried by plan.checks
+  assert_eq(plan.checks.length(), 2)
+  let sql = @emit.plan_to_sql(plan)
+  assert_false(sql.contains("--@depgate"))
+}

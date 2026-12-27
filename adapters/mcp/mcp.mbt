@@ -105,7 +105,12 @@ pub fn handle_line(line : String) -> String {
   if s.is_empty() {
     return ""
   }
-  let j = @json.parse(s) catch { _ => return "" }
+  // R279: `preserve_number_repr` keeps the id's **wire text** (`4294967297`,
+  // `1e3`, `1.50`) instead of round-tripping it through a Double. Without it
+  // the numeric id had to be formatted from a 32-bit `Int`, so any id beyond
+  // Int32 came back as a *different* id — the client could not match the
+  // response to its request even though a frame was sent.
+  let j = @json.parse(s, preserve_number_repr=true) catch { _ => return "" }
   // Extract the request id as its wire text (absent on notifications).
   //
   // R277: JSON-RPC 2.0 / MCP allow a **String** id (`{"id":"abc-1",…}`), but
@@ -136,13 +141,39 @@ pub fn handle_line(line : String) -> String {
 }
 
 ///|
-/// The request id as its **wire text**: an integer id stays a bare number
-/// (`n.to_int()` keeps the pre-R277 echo shape), a String id is re-emitted as
-/// a quoted, escaped JSON string. `None` = no id = notification (no response).
+/// The request id as its **wire text**: a number is echoed verbatim (its
+/// original lexeme), a String id is re-emitted as a quoted, escaped JSON
+/// string, and `null` is echoed as `null`. `None` = the request has **no**
+/// `id` member = a notification (no response).
+///
+/// R277: JSON-RPC 2.0 / MCP allow a String id. The old match accepted only a
+/// Number and mapped everything else to `None` — the notification branch — so
+/// a string-id request got **no frame at all** and the client hung.
+///
+/// R279: two more facets of the same "the echo must be the id that was sent":
+/// - **`"id": null` is a request, not a notification.** JSON-RPC 2.0 §4 says
+///   the id MUST be a String, a Number or **NULL** when included, and the
+///   server MUST reply with the same value. The old code had no `Null` branch
+///   (it fell into `_ => None`) so `{"id":null,"method":"tools/list"}` emitted
+///   zero bytes and the client waited forever — the exact symptom R277 fixed
+///   for String ids, left open for `null`.
+/// - **a numeric id must come back verbatim.** `n.to_int()` saturates at
+///   Int32, so `{"id":4294967297,…}` was answered with `"id":2147483647` and
+///   `{"id":1.5,…}` with `"id":1`: a frame *was* sent, but with an id the
+///   client never used, so the response was unmatchable. The original lexeme
+///   (`repr`) is echoed when available.
 fn request_id_text(j : @json.Json) -> String? {
   match j {
-    { "id": Number(n, ..), .. } => Some(n.to_int().to_string())
-    { "id": String(s), .. } => Some("\"" + json_escape(s) + "\"")
+    @json.Json::Object(m) =>
+      match m.get("id") {
+        None => None
+        Some(@json.Json::Number(_, repr=Some(r))) => Some(r)
+        Some(@json.Json::Number(n, ..)) => Some(n.to_string())
+        Some(@json.Json::String(s)) => Some("\"" + json_escape(s) + "\"")
+        // Present but not a legal id shape (object / array / bool): answer
+        // anyway, with `null`, rather than silently swallowing the request.
+        Some(_) => Some("null")
+      }
     _ => None
   }
 }

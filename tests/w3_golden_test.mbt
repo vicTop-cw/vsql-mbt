@@ -274,6 +274,51 @@ test "emit dot/mermaid: quote in table name is escaped (R258)" {
 }
 
 ///|
+/// R281 (BUG-134): collision resolution used to compare **base** ids only, so
+/// a table whose sanitized name equals another table's *suffixed* id still got
+/// the same node id and the two tables collapsed into one node again (the very
+/// contract R258 established). `ods.users` / `ods_users` collide on the base
+/// `ods_users` and get hash suffixes; the third table is literally named
+/// `ods_users__50yd`, one of those suffixes. Every node id must be unique.
+test "emit dot/mermaid: suffixed id cannot collide with a real table name (R281)" {
+  let report = @analyze.extract_deps(
+    "SELECT * FROM ods.users;\n" +
+    "SELECT * FROM ods_users__50yd;\n" +
+    "INSERT INTO dwd.t SELECT * FROM ods_users;\n",
+  )
+  let dot = @emit.emit_dot(report)
+  let mmd = @emit.emit_mermaid(report)
+  // 三张源表 + 一张写表，四个节点 id 必须两两不同。
+  let ids = collect_mermaid_ids(mmd)
+  assert_eq(ids.length(), 4)
+  for i = 0; i < ids.length(); i = i + 1 {
+    for j = i + 1; j < ids.length(); j = j + 1 {
+      assert_true(ids[i] != ids[j])
+    }
+  }
+  // 两张表都在图里（没有被合并吞掉）。
+  assert_true(mmd.contains("[\"ods.users\"]"))
+  assert_true(mmd.contains("[\"ods_users__50yd\"]"))
+  assert_true(dot.contains("[label=\"ods.users\"]"))
+  assert_true(dot.contains("[label=\"ods_users__50yd\"]"))
+}
+
+///|
+/// R281: extracts the node ids from mermaid lines of the form
+/// `  <id>["<label>"]`.
+fn collect_mermaid_ids(mmd : String) -> Array[String] {
+  let out : Array[String] = []
+  for line in mmd.split("\n") {
+    let t = line.trim()
+    let open = t.find("[")
+    if open is Some(p) && p > 0 {
+      out.push(t[0:p].to_owned())
+    }
+  }
+  out
+}
+
+///|
 /// T0.3.2: preflight severity overrides — W_UNCOVERED_DEP upgraded to error
 /// flips the gate (E: prefix => ok()==false). Empty severity = plain gate.
 test "w3 preflight severity: W->E upgrade flips the gate" {

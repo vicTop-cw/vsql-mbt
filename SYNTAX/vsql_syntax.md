@@ -327,7 +327,7 @@ severity 可经配置块 `lint:` 调整。
 - `segments[]`:`{key, transforms, sinks, dialect}`,key = `<file>#<idx>`;块节点带 `kind="block"`;`after` 随段。
 - `saves[]`:`{path, line, mode, kind}`——`mode ∈ overwrite|append|ignore|error`(SaveMode 4 态)、`kind ∈ file|dir`(`file` = 整段渲染结果写到该路径;`dir` = 每段一个文件,`path` 是目录);`plan.db` 的 `saves` 表同列同口径(R278 补齐 `mode`/`kind`)。
 - `checks[]`:`{rule, target, op, expected, spec, line, mode, opts}`。`spec` 是门禁原文、`opts` 是选项对象(`need`/`wait`/`expect`/`min`/`max`/`result`/`skip`/`rule`/`tb`/…按解析序);`target/op/expected` 只承载 v0 legacy 三元组,结构化模式(`dep`/`assert`/`tb`/`result`)恒为空串——**消费方必须读 `spec`/`opts`**,只读三元组会拿到一条空门禁(R265: `plan.db` 的 `checks` 表同列同口径)。
-- `statements[]`:`{line, deps[], partitions[], full_table_scan, text}`(mbt 契约)。
+- `statements[]`:`{line, deps[], partitions[], full_table_scan, text}`(mbt 契约)。`deps[]` 的 `kind ∈ read|write`,`table` 是表名;`read` 侧覆盖 `FROM`/`JOIN` 的**整条表引用列表**(逗号列表、JOIN 链、括号表引用 `(t)`,以及 PostgreSQL `DELETE … USING` 的源表),`write` 侧是 `INSERT`/`CREATE`/`UPDATE`/`DELETE`/`MERGE` 目标(R279 补齐列表语义;此前只取关键字后第一张表)。`JOIN` 表位与 `FROM` 表位同口径(R280):表函数 `UNNEST(…)`/`EXPLODE(…)`/`TABLE(…)`、`LATERAL (…)`、查询组 `(SELECT …)` 都不是表、不产 `deps[]` 项;列表枚举不设「够用就停」的小上限(23 张表以上、65 个 CTE 以上都不截断)。`write` 侧的语句头修饰符不算表名(R281):`INSERT IGNORE [INTO] t`、`INSERT OR REPLACE|IGNORE|ABORT|FAIL|ROLLBACK [INTO] t`、`INSERT [LOW|HIGH]_PRIORITY|DELAYED …` 都写出真实目标;MySQL `REPLACE [INTO] t` 按 `Insert` 记写边。**条目只对应真有 SQL 的块(R282)**:单独成段的注解组(`--@check` / `--@depgate` / `--@resgate` / 悬空 `--}` / `--@endloop`)与纯注释块不产条目(它们与 SQL 之间隔空行时,旧实现各多出一条 `deps: []` 的幽灵条目);带 SQL 的注解行不受影响(`--@block b { SET x=1; --}`、`SELECT 1 --}` 仍算语句)。
 - 血缘:`lineage`(表级 reads/writes)预留/由 mbt `lineage_json` 产出。
 
 ---

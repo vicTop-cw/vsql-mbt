@@ -209,38 +209,66 @@ fn extract_block_deps(
   }
 
   for (pos, line_in_blk) in find_all_words_in(tl, "from") {
+    // R279: a FROM clause is a LIST of table references, not "the token right
+    // after the keyword". `walk_from_clause` enumerates the whole list —
+    // comma-separated items, `JOIN <item>` chains, and parenthesized table
+    // references — so every source table becomes a read edge.
+    //
     // G1/R275：动态表名占位探测——`FROM {X}` / `FROM ${X}` / `FROM dwd.t_${X}`
     // 渲染前都不是真实表，进 reads 就是幽灵边。判据见
-    // `dynamic_placeholder_of`（整段表表达式，前缀与内嵌同一口径）。
-    if dynamic_placeholder_of(b.text[pos + 4:]) is Some(d) {
+    // `dynamic_placeholder_of`（整段表表达式，前缀与内嵌同一口径），由 walker
+    // 在每个 item 位置调用。
+    let items : Array[(String, Int32, Bool)] = []
+    let dyns : Array[String] = []
+    walk_from_clause(b.text, pos + 4, 0, items, dyns)
+    for d in dyns {
       dynamic_reads = add_unique_str(dynamic_reads, d)
-      continue
     }
-    let tbl = table_token(b.text[pos + 4:])
-    if !tbl.is_empty() && !is_cte_name(tbl, ctes) && tbl != del_tbl {
-      reads = add_edge(
-        reads,
-        label,
-        tbl,
-        @core.DepKind::read(),
-        b.start_line + line_in_blk,
-      )
+    for (tbl, _, via_join) in items {
+      if !tbl.is_empty() && !is_cte_name(tbl, ctes) && tbl != del_tbl {
+        let kind = if via_join {
+          @core.DepKind::join()
+        } else {
+          @core.DepKind::read()
+        }
+        reads = add_edge(reads, label, tbl, kind, b.start_line + line_in_blk)
+      }
     }
   }
   for (pos, line_in_blk) in find_all_words_in(tl, "join") {
-    if dynamic_placeholder_of(b.text[pos + 4:]) is Some(d) {
+    // R280: `JOIN <item>` goes through the SAME item reader as the FROM list.
+    //
+    // `walk_from_clause` stops at `ON` / `USING` (`is_from_clause_stop`), so
+    // joins written *after* the first `ON` are only reached from here — but
+    // this loop used to read one raw `table_token`, which is exactly the
+    // reader R279 replaced. That resurrected the whole phantom-edge family on
+    // the JOIN path only: `FROM a CROSS JOIN UNNEST(arr)`, `JOIN EXPLODE(arr)`,
+    // `JOIN TABLE(flatten(...))` and `JOIN LATERAL (SELECT …)` each produced a
+    // `read UNNEST` / `read EXPLODE` / `read TABLE` / `read LATERAL` edge — a
+    // phantom DAG node in `graph`, a bogus `W_UNCOVERED_DEP` in `lint`, and a
+    // table that does not exist in every downstream consumer of deps. The
+    // FROM path was clean (R279) and this path was not, which is the same
+    // "position is classified, the item is not" split as BUG-124.
+    let items : Array[(String, Int32, Bool)] = []
+    let dyns : Array[String] = []
+    let _ = parse_table_item(b.text, pos + 4, 0, true, items, dyns)
+    for d in dyns {
       dynamic_reads = add_unique_str(dynamic_reads, d)
-      continue
     }
-    let tbl = table_token(b.text[pos + 4:])
-    if !tbl.is_empty() && !is_cte_name(tbl, ctes) {
-      reads = add_edge(
-        reads,
-        label,
-        tbl,
-        @core.DepKind::join(),
-        b.start_line + line_in_blk,
-      )
+    for (tbl, _, via_join) in items {
+      if !tbl.is_empty() && !is_cte_name(tbl, ctes) {
+        // The item's own flag decides read vs join: a parenthesized group
+        // recursed into here re-classifies its first item as a plain read,
+        // exactly like the FROM path does, so both paths land on the same
+        // (table, kind) and `add_edge` collapses them instead of reporting
+        // the same table twice with two kinds.
+        let kind = if via_join {
+          @core.DepKind::join()
+        } else {
+          @core.DepKind::read()
+        }
+        reads = add_edge(reads, label, tbl, kind, b.start_line + line_in_blk)
+      }
     }
   }
   // R256: `MERGE INTO t USING s ON ...` reads `s` as its source.
@@ -258,6 +286,19 @@ fn extract_block_deps(
       }
   }
   match insert_target(b.text, tl) {
+    None => ()
+    Some((tbl, line_in_blk)) =>
+      writes = add_edge(
+        writes,
+        label,
+        tbl,
+        @core.DepKind::insert(),
+        b.start_line + line_in_blk,
+      )
+  }
+  // R281: MySQL's `REPLACE [INTO] <t>` is an upsert — an insert that
+  // overwrites — and used to yield no write edge at all.
+  match replace_target(b.text, tl) {
     None => ()
     Some((tbl, line_in_blk)) =>
       writes = add_edge(
@@ -301,6 +342,38 @@ fn extract_block_deps(
         b.start_line + line_in_blk,
       )
   }
+  // R279: PostgreSQL's `DELETE FROM t USING s1, s2 WHERE …` reads the USING
+  // tables as well — they were invisible (only the write target was reported,
+  // so a delete that reads a fact table looked like it read nothing). A
+  // `USING (col, …)` column list belongs to a JOIN and is not a table source,
+  // so a `(` right after the keyword keeps the old behaviour.
+  match del {
+    None => ()
+    Some(_) =>
+      match find_word_in(tl, "using") {
+        None => ()
+        Some((pos, line_in_blk)) =>
+          if next_non_ws_char(b.text, pos + 5) != 0x28 {
+            let items : Array[(String, Int32, Bool)] = []
+            let dyns : Array[String] = []
+            walk_from_clause(b.text, pos + 5, 0, items, dyns)
+            for d in dyns {
+              dynamic_reads = add_unique_str(dynamic_reads, d)
+            }
+            for (tbl, _, _) in items {
+              if !tbl.is_empty() && !is_cte_name(tbl, ctes) && tbl != del_tbl {
+                reads = add_edge(
+                  reads,
+                  label,
+                  tbl,
+                  @core.DepKind::read(),
+                  b.start_line + line_in_blk,
+                )
+              }
+            }
+          }
+      }
+  }
   match merge_target(b.text, tl) {
     None => ()
     Some((tbl, line_in_blk)) =>
@@ -339,7 +412,12 @@ fn cte_scan(tl : String) -> (Array[String], Int32) {
   }
   cur = skip_ws(cur[4:])
   let mut round : Int32 = 0
-  while round < 64 {
+  // R280: 64 was a silent ceiling — a `WITH` clause with 65+ CTEs stopped
+  // collecting aliases, so `FROM c70` became a phantom read edge to a name
+  // that is not a table (bogus node + W_UNCOVERED_DEP). Each iteration
+  // consumes at least the alias name, so the loop is self-terminating; the
+  // cap only guards pathological input.
+  while round < 4096 {
     round = round + 1
     if has_prefix_ci_word(cur, "recursive") {
       cur = skip_ws(cur[9:])
@@ -591,7 +669,18 @@ fn is_cte_name(tbl : String, ctes : Array[String]) -> Bool {
 }
 
 ///|
-/// Appends an edge, deduplicating on (table, kind).
+/// Appends an edge, deduplicating on (stmt, table, kind).
+///
+/// R280: the key used to be (table, kind) only — the statement label was
+/// dropped, so `flatten_graph` collapsed edges *across statements*: the first
+/// statement to read a table owned its read edge and every later statement
+/// reading the same table silently produced none. Two `INSERT INTO dwd.t`
+/// statements reported one `write dwd.t` edge; `S1: read ods.a` appeared in
+/// the statement block while `S3 -> ods.a [read]` was missing below it. The
+/// report contradicted itself, and any consumer reading `edges` (the
+/// `S<line> -> table [kind]` contract) under-counted. Within one statement the
+/// label is constant, so this is a no-op there: the double count from the
+/// FROM walker plus the JOIN loop still collapses to a single edge.
 fn add_edge(
   list : Array[DepEdge],
   stmt : String,
@@ -600,7 +689,7 @@ fn add_edge(
   line : Int32,
 ) -> Array[DepEdge] {
   for e in list {
-    if e.table == table && kind == e.kind {
+    if e.stmt == stmt && e.table == table && e.kind == kind {
       return list
     }
   }
@@ -668,12 +757,112 @@ fn add_unique_str(list : Array[String], item : String) -> Array[String] {
 ///|
 /// Table name of an `INSERT [OVERWRITE|INTO] [TABLE] <t>` statement:
 /// (table, 0-based line in the block of the INSERT keyword).
+///
+/// R281: the statement may carry a dialect modifier **between** `INSERT` and
+/// the table. The reader used to skip only `OVERWRITE` / `INTO` / `TABLE`, so
+/// the modifier itself was read as the table name and the real target lost its
+/// write edge — the same "phantom node + invisible real table" shape R256
+/// closed for `UPDATE`:
+///
+/// - `INSERT IGNORE INTO dwd.i1 SELECT …` (MySQL) -> `write IGNORE`
+/// - `INSERT OR REPLACE INTO dwd.r2 SELECT …` (SQLite) -> `write OR`
+///
+/// SQLite is the embedded default dialect (`@run` with no configured dialect)
+/// and MySQL is implemented in `dialect/mysql.mbt`, so both forms are in scope.
 fn insert_target(text : String, tl : String) -> (String, Int32)? {
   let pos = lead_kw_pos(tl, "insert")
   if pos < 0 {
     return None
   }
-  let rest = skip_optional_kws(text[pos + 6:], ["OVERWRITE", "INTO", "TABLE"])
+  let rest = skip_optional_kws(skip_insert_modifiers(text[pos + 6:]), [
+    "OVERWRITE", "INTO", "TABLE",
+  ])
+  let tbl = table_token(rest)
+  if tbl.is_empty() {
+    None
+  } else {
+    Some((tbl, line_at(tl, pos)))
+  }
+}
+
+///|
+/// MySQL / SQLite insert modifiers (`INSERT IGNORE …`, `INSERT OR REPLACE …`,
+/// `INSERT LOW_PRIORITY …`) — words that stand between `INSERT` and the
+/// target table and are **not** table names.
+fn is_insert_modifier(w : String) -> Bool {
+  w == "ignore" ||
+  w == "or" ||
+  w == "replace" ||
+  w == "abort" ||
+  w == "fail" ||
+  w == "rollback" ||
+  w == "low_priority" ||
+  w == "high_priority" ||
+  w == "delayed"
+}
+
+///|
+/// Lowercased leading identifier word of `s` ("" when `s` does not start with
+/// an identifier character).
+fn leading_ident_lower(s : StringView) -> String {
+  let n = s.length()
+  let mut i : Int32 = 0
+  while i < n && is_ident_char(s[i]) {
+    i = i + 1
+  }
+  if i == 0 {
+    ""
+  } else {
+    s[0:i].to_owned().to_lower()
+  }
+}
+
+///|
+/// R281: skips the insert modifiers before the table reference.
+///
+/// A word is only consumed as a modifier when a clause keyword
+/// (`INTO` / `OVERWRITE` / `TABLE`) or another modifier follows it — otherwise
+/// `INSERT INTO ignore` would eat a table **literally named** `ignore` and the
+/// write edge would vanish the other way round. The loop always advances, so
+/// it terminates; the round cap is only a guard.
+fn skip_insert_modifiers(s : StringView) -> StringView {
+  let mut cur : StringView = skip_ws(s)
+  let mut rounds : Int32 = 0
+  while rounds < 8 {
+    rounds = rounds + 1
+    let w = leading_ident_lower(cur)
+    if w.is_empty() || !is_insert_modifier(w) {
+      return cur
+    }
+    let rest = skip_ws(cur[w.length():])
+    let next = leading_ident_lower(rest)
+    let followed_by_clause = next == "into" ||
+      next == "overwrite" ||
+      next == "table" ||
+      is_insert_modifier(next)
+    if !followed_by_clause {
+      return cur
+    }
+    cur = rest
+  }
+  cur
+}
+
+///|
+/// Table name of a MySQL `REPLACE [INTO] <t> …` statement:
+/// (table, 0-based line in the block of the REPLACE keyword).
+///
+/// R281: `REPLACE INTO t` is MySQL's upsert — an insert that overwrites — and
+/// it used to produce **no** write edge at all (only its `SELECT` sources were
+/// read), so the write vanished from plan / lineage / DAG while the same file's
+/// `INSERT … SELECT` reported one. It is recorded with the `Insert` kind
+/// (same data-flow direction, and the plan schema's write kinds stay closed).
+fn replace_target(text : String, tl : String) -> (String, Int32)? {
+  let pos = lead_kw_pos(tl, "replace")
+  if pos < 0 {
+    return None
+  }
+  let rest = skip_optional_kws(text[pos + 7:], ["INTO", "TABLE"])
   let tbl = table_token(rest)
   if tbl.is_empty() {
     None
@@ -1040,9 +1229,19 @@ fn is_partition_like(col : String) -> Bool {
 /// which truncated `` `t😀x` `` to `t` — a silent dep/lineage corruption that
 /// could collide with a real table named `t`.
 fn table_token(s : StringView) -> String {
+  let (tbl, _) = table_token_span(s)
+  tbl
+}
+
+///|
+/// R279: table token reader that also reports the **raw span length** it
+/// consumed (leading whitespace included), so the FROM-clause walker advances
+/// past exactly what it read — the old `table_token` only returned the name.
+fn table_token_span(s : StringView) -> (String, Int32) {
   let t = skip_ws(s)
+  let lead = s.length() - t.length()
   if t.is_empty() || t[0] == 0x28 {
-    return ""
+    return ("", 0)
   }
   let n = t.length()
   let mut i : Int32 = 0
@@ -1054,7 +1253,7 @@ fn table_token(s : StringView) -> String {
         j = j + 1
       }
       if j >= n {
-        return strip_ident_quotes(t[0:i].to_owned())
+        return (strip_ident_quotes(t[0:i].to_owned()), lead + i)
       }
       i = j + 1
     } else if c == 0x22 { // '"': quoted identifier, `""` escapes one quote
@@ -1073,7 +1272,7 @@ fn table_token(s : StringView) -> String {
         j = j + 1
       }
       if closed < 0 {
-        return strip_ident_quotes(t[0:i].to_owned())
+        return (strip_ident_quotes(t[0:i].to_owned()), lead + i)
       }
       i = j
     } else if is_tbl_char(c) {
@@ -1082,7 +1281,282 @@ fn table_token(s : StringView) -> String {
       break
     }
   }
-  strip_ident_quotes(t[0:i].to_owned())
+  (strip_ident_quotes(t[0:i].to_owned()), lead + i)
+}
+
+///|
+/// R279: walks the table reference list introduced by `FROM` / `JOIN`.
+///
+/// The old extraction took **one** `table_token` right after the keyword, so
+/// only the first source of a clause ever became a read edge:
+///
+/// - `SELECT * FROM ods.a, ods.b WHERE …` — the classic implicit join —
+///   yielded only `read ods.a`. `ods.b` vanished from deps / plan statements /
+///   lineage / DAG nodes, and lint then reported a **false**
+///   `W_UNCOVERED_DEP` for whatever consumed `ods.b`; rc=0, no diagnostic.
+/// - `SELECT * FROM (ods.a)` — a parenthesized table reference (legal in
+///   PostgreSQL and Spark: the grammar's `'(' table_ref ')'`) — yielded
+///   nothing at all: `table_token` returns "" for a leading `(`, and the
+///   parenthesis is an expression group so nothing inside counts either.
+///   `FROM ods.a JOIN (ods.b JOIN ods.c ON …) ON …` lost both inner tables
+///   the same way.
+///
+/// The walker enumerates comma-separated items, `[LEFT|RIGHT|FULL|INNER|
+/// CROSS|NATURAL|SEMI|ANTI] [OUTER] JOIN <item>` chains, and parenthesized
+/// table references (recursed into; a **query** group — `(SELECT …)`,
+/// `(WITH …)`, `(VALUES …)` — is skipped because the global `from` scan walks
+/// its own clause). It stops at the first clause keyword (`WHERE` / `GROUP` /
+/// `ON` / `USING` / `LATERAL` / …), so a comma in `GROUP BY a, b` or in a
+/// function argument list is never a table separator.
+///
+/// Appends `(table, offset, via_join)` to `out_tbl` and the raw text of
+/// dynamic table placeholders (`FROM {X}` / `FROM dwd.t_${X}`) to `out_dyn` —
+/// those must not become read edges (G1).
+fn walk_from_clause(
+  text : String,
+  start : Int32,
+  depth : Int32,
+  out_tbl : Array[(String, Int32, Bool)],
+  out_dyn : Array[String],
+) -> Unit {
+  let n = text.length()
+  let mut pos = start
+  let mut want_item = true
+  let mut from_join = false
+  let mut rounds = 0
+  // R280: the round cap used to be 64, and every table reference costs about
+  // three rounds (item, `,`, alias), so a FROM list with 23+ entries was
+  // silently cut: `SELECT * FROM t1 a1, …, t40 a40` reported 22 reads, rc=0,
+  // no diagnostic — 18 real read edges (and their DAG nodes / lineage) were
+  // simply missing. Every branch below either advances `pos` or breaks, so
+  // the loop terminates on its own; the cap stays only as a guard against a
+  // pathological statement, sized so that no legal clause can reach it.
+  while rounds < 100000 && pos < n {
+    rounds = rounds + 1
+    pos = skip_ws_comments(text, pos)
+    if pos >= n {
+      break
+    }
+    if want_item {
+      want_item = false
+      let next = parse_table_item(text, pos, depth, from_join, out_tbl, out_dyn)
+      if next <= pos {
+        break
+      }
+      pos = next
+      continue
+    }
+    // Between two items.
+    if text[pos] == 0x2C {
+      pos = pos + 1
+      want_item = true
+      from_join = false
+      continue
+    }
+    if !is_ident_char(text[pos]) {
+      break
+    }
+    let w = word_span(text, pos)
+    if w.is_empty() {
+      break
+    }
+    if w == "join" {
+      pos = pos + w.length()
+      want_item = true
+      from_join = true
+      continue
+    }
+    if is_join_modifier(w) {
+      pos = pos + w.length()
+      continue
+    }
+    if is_from_clause_stop(w) {
+      break
+    }
+    // An alias / `as` / any other word: not a clause keyword, so keep looking
+    // for the next `,` or `JOIN`.
+    pos = pos + w.length()
+  }
+}
+
+///|
+/// R279: reads **one** table reference at `start` and returns the offset just
+/// past it (the same offset when nothing could be consumed).
+///
+/// It pushes a read edge for a real table, skips the constructs that look like
+/// a table but are not:
+///
+/// - a parenthesized table reference `(t1)` / `(t1 JOIN t2 …)` — recursed, its
+///   inner tables are reads; a query group `(SELECT …)` is skipped (its own
+///   FROM clause is walked by the global scan);
+/// - a table-valued function `UNNEST(…)` / `EXPLODE(…)` / `TABLE(…)` — the
+///   argument list is skipped, no edge (`read UNNEST` was the phantom edge the
+///   old single-token reader produced as soon as a comma list reached it);
+/// - `LATERAL (…)` — a wrapper, not a table; `LATERAL VIEW …` stops the list;
+/// - `ONLY t` (PostgreSQL) — `only` is a wrapper, `t` is the read.
+fn parse_table_item(
+  text : String,
+  start : Int32,
+  depth : Int32,
+  from_join : Bool,
+  out_tbl : Array[(String, Int32, Bool)],
+  out_dyn : Array[String],
+) -> Int32 {
+  let n = text.length()
+  let pos = skip_ws_comments(text, start)
+  if pos >= n {
+    return n
+  }
+  if is_ident_char(text[pos]) {
+    let w = word_span(text, pos)
+    if w == "lateral" {
+      let after = skip_ws_comments(text, pos + w.length())
+      if after < n && text[after] == 0x28 {
+        return parse_table_item(text, after, depth, from_join, out_tbl, out_dyn)
+      }
+      return pos
+    }
+    if w == "only" {
+      return parse_table_item(
+        text,
+        pos + w.length(),
+        depth,
+        from_join,
+        out_tbl,
+        out_dyn,
+      )
+    }
+  }
+  if text[pos] == 0x28 {
+    match closing_paren_at(text, pos) {
+      None => n
+      Some(close) => {
+        if !group_starts_query(text, pos + 1) && depth < 8 {
+          walk_from_clause(text, pos + 1, depth + 1, out_tbl, out_dyn)
+        }
+        close + 1
+      }
+    }
+  } else {
+    match dynamic_placeholder_of(text[pos:]) {
+      Some(d) => {
+        out_dyn.push(d)
+        pos + d.length()
+      }
+      None => {
+        let (tbl, span) = table_token_span(text[pos:])
+        if span <= 0 {
+          return pos
+        }
+        let after = skip_ws_comments(text, pos + span)
+        if after < n && text[after] == 0x28 {
+          // Table-valued function: `UNNEST(…)`, `EXPLODE(…)`, `TABLE(…)`.
+          match closing_paren_at(text, after) {
+            Some(close) => close + 1
+            None => n
+          }
+        } else {
+          if !tbl.is_empty() {
+            out_tbl.push((tbl, pos, from_join))
+          }
+          pos + span
+        }
+      }
+    }
+  }
+}
+
+///|
+/// R279: the first char at/after `pos` that is not whitespace, or `0` past the
+/// end (used to tell `USING (cols)` from `USING <table list>`).
+fn next_non_ws_char(text : String, pos : Int32) -> UInt16 {
+  let n = text.length()
+  let mut i = pos
+  while i < n {
+    let c = text[i]
+    if c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D {
+      i = i + 1
+    } else {
+      return c
+    }
+  }
+  0
+}
+
+///|
+/// R279: lowercase identifier-bounded word starting at `pos`.
+fn word_span(text : String, pos : Int32) -> String {
+  let n = text.length()
+  let mut i = pos
+  while i < n && is_ident_char(text[i]) {
+    i = i + 1
+  }
+  text[pos:i].to_owned().to_lower()
+}
+
+///|
+/// R279: join modifiers that may precede the `join` keyword
+/// (`LEFT OUTER JOIN`, `NATURAL LEFT JOIN`, `SEMI JOIN`, …).
+fn is_join_modifier(w : String) -> Bool {
+  match w {
+    "inner"
+    | "left"
+    | "right"
+    | "full"
+    | "cross"
+    | "natural"
+    | "outer"
+    | "semi"
+    | "anti"
+    | "asof" => true
+    _ => false
+  }
+}
+
+///|
+/// R279: words that end a FROM clause. A comma after one of these belongs to
+/// that clause (or to a function argument list), not to the table list.
+fn is_from_clause_stop(w : String) -> Bool {
+  match w {
+    "on"
+    | "using"
+    | "where"
+    | "group"
+    | "order"
+    | "having"
+    | "limit"
+    | "offset"
+    | "union"
+    | "intersect"
+    | "except"
+    | "minus"
+    | "window"
+    | "qualify"
+    | "fetch"
+    | "returning"
+    | "select"
+    | "from"
+    | "set"
+    | "values"
+    | "when"
+    | "then"
+    | "else"
+    | "end"
+    | "lateral"
+    | "view"
+    | "distribute"
+    | "cluster"
+    | "sort"
+    | "insert"
+    | "create"
+    | "update"
+    | "delete"
+    | "with"
+    | "tablesample"
+    | "pivot"
+    | "unpivot" => true
+    _ => false
+  }
 }
 
 ///|
@@ -1504,7 +1978,12 @@ fn group_starts_query(tl : String, from : Int32) -> Bool {
       scanning = false
     }
   }
-  has_prefix_ci_word(tl[i:], "select") || has_prefix_ci_word(tl[i:], "with")
+  /// R279: `(VALUES …)` is a query expression too, not a parenthesized table
+  /// reference — without it the FROM-clause walker descended into
+  /// `FROM (VALUES (1),(2)) AS v(x)` and read `values` as a phantom table.
+  has_prefix_ci_word(tl[i:], "select") ||
+  has_prefix_ci_word(tl[i:], "with") ||
+  has_prefix_ci_word(tl[i:], "values")
 }
 
 ///|

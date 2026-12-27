@@ -19,6 +19,15 @@ pub fn render_dialect(
   let parts : Array[String] = []
   let mut renderer_name = ""
   let mut has_renderer = false
+  // R282: `--@dialect` 是**段修饰符**,绑定紧随其后的那一段 SQL,用完即清空
+  // (SYNTAX §4 前言 / USAGE §9:「三个段修饰注解只作用于紧随其后的那一段
+  // SQL(吸附后清空)」)。旧实现把 has_renderer/renderer_name 一路带到文档
+  // 结尾,于是第 2 段起全部被当成同一方言渲染 —— `--@dialect pg` 后跟两条
+  // `INSERT OVERWRITE TABLE`,两条都被改写成 DELETE+INSERT,而 plan.json 的
+  // `segments[].dialect` 只给第一段记了 pg:`--@dialect` 的声明面与执行面
+  // 各说各话。作用域因此按「一个逻辑段」计:`--@block` / `--@loop` 整块是
+  // 一个节点(体内多行同属一段),深度归零才算这一段结束。
+  let mut region_depth : Int32 = 0
   let segs = doc.segments
   let mut i = 0
   while i < segs.length() {
@@ -104,12 +113,30 @@ pub fn render_dialect(
               Err(e) => return Err(e)
               Ok(c) => c
             }
-          LoopStart(_, _, _, _, raw) => raw
-          LoopEnd(raw, _) => raw
+          LoopStart(_, _, _, _, raw) => {
+            // 循环头开启一个区块:体内的多行同属**一个**节点(AGENTS §4),
+            // 段修饰符要覆盖整块,故区块不闭合前不清空。
+            region_depth = region_depth + 1
+            raw
+          }
+          LoopEnd(raw, _) => {
+            if region_depth > 0 {
+              region_depth = region_depth - 1
+            }
+            raw
+          }
           Check(_, _, raw) => raw
           After(_, _, raw) => raw
-          BlockStart(_, _, raw) => raw
-          BlockEnd(raw, _) => raw
+          BlockStart(_, _, raw) => {
+            region_depth = region_depth + 1
+            raw
+          }
+          BlockEnd(raw, _) => {
+            if region_depth > 0 {
+              region_depth = region_depth - 1
+            }
+            raw
+          }
           Transform(_, _, raw) => raw
           Sink(_, _, raw) => raw
           Var(_, _, _, _) => ""
@@ -126,6 +153,12 @@ pub fn render_dialect(
           }
         } else {
           parts.push(substituted)
+        }
+        // R282: 这一段用完了 —— 段修饰符的吸附作用域到此结束
+        // (区块内 region_depth > 0,整块渲染完才清空)。
+        if region_depth == 0 {
+          has_renderer = false
+          renderer_name = ""
         }
       }
     }

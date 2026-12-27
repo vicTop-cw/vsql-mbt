@@ -197,3 +197,71 @@ PS 5.1 坑复现：Set-Content -Encoding UTF8 会写 BOM（dialect_test.mbt 首�
 ## 2026-12-24T01:49:26Z
 
 T0r34（R278，第三十三轮巡检）：本轮两条同族缺陷=「同一个承诺只兑现一半」。①plan.db saves 表缺 mode（G3 只改了 plan.json 一侧）→ 两视图分叉，读 sqlite 的执行器拿不到写模式；补齐 (path,line,mode,kind)。②`--@save dir:'目录'` canonical 形态四处只做解析：scan 原样存 dir:'…'（plan.json 出现非路径）、CLI rc=3 零产出、lint 误判 E_SAVE_LOOP_FIXED、自动命名从未实现；改法=SaveSpec.kind + scan 剥前缀/引号 + core.render_segments_named 逐段命名（无名 seg<idx>、静态循环 <名>=<值>）+ CLI 逐段落盘 + dynamic 循环 fail-closed E_SAVE_DIR_LOOP（不猜名字，否则被后一次迭代覆盖）。③`--@save out/mode=1.sql` 被 find("mode=") 误判 → 改 split_trailing_mode_token 只认空白分隔尾 token。经验：文档里的 canonical 形态要端到端跑一遍（解析过≠能用）；两视图契约每加一列都要两边同落。坑：PS5.1 `>` 重定向写 UTF-16，golden 用 cmd /c 重定向或 [IO.File]::WriteAllText(UTF8 无 BOM)+LF 归一；Add-Content 会带 CRLF，需事后归一。
+
+## 2026-12-24T16:16:38Z
+
+T0r36 / R279（2026-12-24，DevEco 巡检第 34 轮）：任务池 vsql-mbt 全为已完成/已归档（83 条，零待领取），按前几轮同口径以 publish_parallel 发布本轮根任务 T0r36 并 claim（assignee=deveco）。基线门禁：moon fmt --check rc=0、moon check --deny-warn rc=0、moon test --target all = 575/575/575/588 全绿。
+
+本轮抓手：沿 R271/R273/R275「关键字出现在哪个语法位置」再往前一层——**位置对了，但只消费了位置的第一个 token**。五条缺陷（BUG-123..127 全 FIXED）都是这个病：
+① deps 把 FROM 子句当单表（`FROM a, b` 只读 a；`INSERT … SELECT FROM s1, s2` 只读 s1；CTE 逗号列表同样）——表列表语义从未实现；
+② deps 括号表引用整体零读边（`FROM (t)`、`FROM ((t))`、`JOIN (b JOIN c ON …)`；`FROM (t)` 是 PG/Spark 合法文法），根因是 table_token 对首个 `(` 返回 "" + 该括号组被判 expression group；
+③ deps 漏 `DELETE … USING <表>` 的读源（只报写目标，「借事实表删除」看起来什么都没读）；
+④ MCP 把 `"id": null` 当通知（JSON-RPC 2.0 §4 允许 null id，必须回同一值）→ native 实测 0 字节、客户端悬挂（R277 修 String id 时漏了这一支）；
+⑤ MCP 数字 id 经 Int32 饱和且丢词形（R277 注释声称「顺带修好超 Int32 数字 id 失真」，实现却是 n.to_int()）：4294967297→2147483647、1.50→1.5 → 回执携带客户端从未用过的 id，看着「有响应」却无法配对，比不回帧更难查。
+
+实现要点：新增 walk_from_clause/parse_table_item/table_token_span/word_span/is_join_modifier/is_from_clause_stop/next_non_ws_char，from/join/DELETE USING 三处共用同一枚举器；group_starts_query 增认 `values`（否则 `FROM (VALUES …)` 会造幽灵 `read values`）；「不是表」的显式排除清单＝查询组 / 表函数（名字后紧跟 `(`）/ LATERAL 包装 / ONLY / JOIN … USING 列清单。MCP 侧 handle_line 改 @json.parse(…, preserve_number_repr=true)，request_id_text 按 repr 逐字回显并把 Null / 非法形状当「有 id」回帧。
+
+三条教训：
+1. 「取关键字后的第一个 token」是一种系统性缺陷形状——凡「子句 = 列表」的地方（FROM / USING / GROUP BY / ORDER BY）都要按列表枚举，并且要显式列出「看着像但不算」的排除集，否则修好缺边就会立刻长出幽灵边（UNNEST / LATERAL 各造一条 read，实测撞到）。
+2. 变异对照必须「还原后哈希一致」：本轮 5 处变异（逗号续接 / 括号递归 / DELETE USING / id 分支 / preserve_number_repr）全部备份→改→看红→整文件还原→SHA256 核对，防止手改残留。
+3. 断言「原样回显」类契约时要钉**词形**（1.50 不是 1.5、1e3 不是 1000），否则 `preserve_number_repr` 这种开关被摘掉测试仍绿——本轮第一版锁就漏了这一点，补 1.50/1e3 断言后 M4 才红。
+
+门禁：fmt/check 全绿；moon test --target all = 579/579/579/592（基线 +4，全目标新增 4 条锁）；build js/native rc=0；cli.js doctor all checks passed；js 与 native 的 deps 输出逐字一致；moon info 无 .mbti diff（新增函数全私有）；改动文件无 BOM / CR=0；temp/r34（含 mut 备份与探针）跑完即删。
+
+## 2026-12-24T18:28:02Z
+
+R280 / T0r37（2026-12-25，deveco 巡检第三十五轮）：上一轮把「FROM 后面是表引用列表」做对了（§AN），本轮往前一层问三个问题——判据被几个入口调用、去重键含哪些维度、循环上限会不会吃掉合法输入。
+
+1) 同一语义两条路径 = 两份实现。FROM 走 parse_table_item（排除表函数/LATERAL/括号组），JOIN 另有一条独立循环仍用裸 table_token（因为 walk_from_clause 在 ON/USING 停，`…JOIN b ON… JOIN c` 只能靠它）。于是 `JOIN UNNEST(…)`/`JOIN EXPLODE(…)`/`JOIN TABLE(…)`/`JOIN LATERAL (…)` 在 FROM 路径不造边、在 JOIN 路径造 `read UNNEST` 等幽灵边 → graph 幽灵节点 + lint 假 W_UNCOVERED_DEP。修：JOIN 循环复用同一个读取器，并按每项自己的 via_join 定 read/join（否则括号组会落成两种 kind，去重也救不回来——这是本轮踩到的第一个坑：改完 `JOIN (b JOIN c)` 出现 4 条读，因为我把所有项都硬写成 Join）。
+2) 去重键要含「谁的边」。add_edge 键 (table,kind) 丢 stmt → flatten_graph 跨语句折叠：两条 SELECT 读同表只有第一条有 edge（报告自相矛盾），两条 INSERT 写同表只有一条。键改 (stmt,table,kind)。
+3) 循环上限是静默契约。walk_from_clause `rounds<64` × 每表约 3 轮 = 23 张表以上静默截断（40 张只报 22 条，rc=0 无诊断）；cte_scan `round<64` = 第 65 个别名不收集 → `FROM c70` 成幽灵读边。两处循环本就单调推进/自终止，上限只该是护栏：100000 / 4096。
+
+教训：①「判据写对」只是第一步，还要问它被几个入口调用（两条路径必然漂移）；②去重的键少一个维度就等于丢一类边，且丢得静默；③为了防死循环加的「看着够用」的小上限，是另一种静默数据丢失——先证明循环自终止，再决定要不设上限。
+变异对照：deps.mbt 备份 → 四处回退 → 4 条新锁 + R275 连带共 5 红 → 整文件还原 → SHA256 一致。全量门 583/583/583/596 全绿（基线 579×3/592），js-nativedeps 输出逐字相同。
+
+## 2026-12-24T20:26:17Z
+
+T0r38 / R281（2026-12-25 巡检第三十六轮）：任务池零待领取（task_query status=待领取 空），按前几轮同口径 publish_parallel 发布 T0r38 并 claim。基线 583/583/583/596 绿、fmt rc=0。
+
+三条真缺陷（均 FIXED，带锁 + 仓内变异对照）：
+1) BUG-132（high）INSERT 修饰符被当表名：insert_target 只跳 OVERWRITE/INTO/TABLE ⇒ `INSERT IGNORE INTO dwd.i1` 出 `write IGNORE`、`INSERT OR REPLACE INTO dwd.r2`（SQLite=内嵌默认方言）出 `write OR`，真表无写边。修：is_insert_modifier/leading_ident_lower/skip_insert_modifiers，白名单 + 「后面必须还跟子句关键字或另一修饰符」防吃掉真叫 ignore 的表。
+2) BUG-133（high）MySQL `REPLACE [INTO] t` 零写边。修：replace_target，按 Insert 类记写边。
+3) BUG-134（medium）mermaid/DOT id 冲突消解只比 base id：真表名恰等于他表后缀 id（ods.users + ods_users ⇒ ods_users__50yd，再来真叫 ods_users__50yd 的表）时输出重复 id、两表塌成一个节点。修：resolve_node_ids 加收敛环（has_duplicate_id/id_count，加盐到不动点）。
+
+三条教训（已写进 GRAMMAR_NOTES §AP）：
+- 语句头不是「关键字 + 表名」二元组，而是「关键字 + 修饰符序列 + 表名」；判据要覆盖方言里的修饰符全集。
+- 反方向也要测：修饰符白名单必须能被「真叫 ignore 的表」反证，否则修 A 造 B。
+- 冲突消解不是「检测一次」而是「收敛到无冲突」；两遍式不是不动点。
+
+工具坑（本机实测，务必遵守）：
+- PowerShell 5.1 的 `Set-Content/Out-File -Encoding utf8` 写 **UTF-8 with BOM** ⇒ moon 直接把整文件解析成乱码（本次实测把 deps.mbt 改坏，报了几十条 unbound）。变异/批量改写一律用 `[System.IO.File]::WriteAllText($p,$t,(New-Object System.Text.UTF8Encoding($false)))`。
+- `powershell -File script.ps1 -From 'lead_kw_pos(tl, "replace")'` 传参会被外层吞掉内嵌双引号 ⇒ 报 PATTERN_NOT_FOUND。带引号的模式改用当前会话内联 `$t.Replace(...)`。
+- 备份务必存「已修好的版本」再跑变异；只存「修前版本」会在还原时把修复一起抹掉（本次踩了一次，重做了三处编辑）。
+
+端到端：deps/graph 的 js 与 native 输出逐字节相同；lint 不再点名 IGNORE/OR；daily_etl.vsql 六行读写与 USAGE §3 一致；cli doctor all checks passed。全量门 587/587/587/600 全绿（+4 全目标）、moon build js|native rc=0、fmt/check 全 0。
+
+遗留（已在 USAGE/§AP 记边界）：`FROM "a.b"`（引号里含点的单元标识符）与 `FROM a.b`（schema.table）在 deps 里仍塌成同一个 `a.b` —— 区分需要在表名里保留引号形态，会改动 119_plan_quoted_ident 等既有口径，属特性面（设计题）而非本轮 bug 修复范围。
+另：bug_fix 回执提示账本四态计数变了需跑 scripts/gen_plugins.py 重投插件态（Python 侧，MoonBit 侧无法代跑），合并前若 CI 有 check_plugin_sync 需补跑。
+
+## 2026-12-24T23:02:46Z
+
+R282 / T0r39（2026-12-25 第三十七轮巡检）：任务池 vsql-mbt 零待领取（task_query status=待领取 空），按前几轮同口径 publish_parallel 发 T0r39 并 claim。基线门禁 fmt rc=0 / check --deny-warn rc=0 / test --target all = 587/587/587/600 全绿。
+三条教训：
+1) 「全称谓词」的收尾分支就是「空集合」那一支——`is_directive_only` 循环里已对每个非空行 return false，收尾却写 `!seen`（只对空文本为真），而调用点已排除空文本 ⇒ 守卫恒假、等于没写。恒真/恒假都是「没写」，改守卫先问「它在什么输入下会返真」。
+2) 「无 SQL」不等于「无一 --@ 行」：修好守卫后还要问「注释算不算代码」——纯注释块同样不该成语句；但注解行不是注释（`--@block b { SET x=1; --}` 的 `{` 后是真 SQL），必须走 is_directive_line，别为了让新判据变绿而回退 BUG-8。
+3) 状态生命周期要与语义作用域同长：`--@dialect` 是段修饰符（「吸附后清空」），实现却把 has_renderer 粘到文档结尾 ⇒ 声明面（plan.segments[].dialect 只给第一段）与执行面（两条 INSERT OVERWRITE 都被改写）各说各话。凡「绑定下一段」的状态，落盘后必须清空；block/loop 整块一个节点，按区块深度计。
+工具坑：Add-Content 追加 MoonBit 测试后 moon fmt --check 会因「缺尾换行 / 行宽」报红 —— 追加完先 `moon fmt` 再验；PowerShell 打印 UTF-8 中文可能显示成乱码，判断编码要用 ReadAllBytes/Encoding 而不是控制台观感。
+
+## 2026-12-25T00:55:24Z
+
+R283 / 巡检收口轮（2026-12-25，deveco，无待领取单 → 不发布新根任务）：① 任务池 vsql-mbt 87 条中 status=待领取 为 0（task_query + list 双查）；② 未凭空造单，改为把积压 4 条待验收单（T0r36/T0r37/T0r38/T0r39）按 owner 验收口径实跑复核后验收：moon fmt --check rc=0、moon check --deny-warn rc=0、moon test --target all = wasm 593/wasm-gc 593/js 593/native 606 全绿 0 failed、moon build --target js/native rc=0；四条 deliverable 均非空且改动/锁/账本/CHANGELOG/文档齐全 → verify(verifier=deveco) 全部置已完成。③ 教训：待验收单会跨轮堆积（前三轮均写「按约定不在本单内代验」），收口动作必须有轮次显式承担，否则巡检产出永远停在 submitted。

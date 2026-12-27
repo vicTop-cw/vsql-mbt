@@ -639,3 +639,71 @@
 
 ### FIXED(2026-12-24T00:47:43Z / BUG-120, BUG-121, BUG-122)
 - evidence: 真源：emit/plan_db.mbt（saves 表补 mode/kind，INSERT 同列）、core/core.mbt（SaveSpec + kind）、core/scan.mbt（dir: 剥前缀与引号 → kind=dir；新增 split_trailing_mode_token 只认空白分隔尾 token）、core/render.mbt（新增 render_segments_named + seg_line_of）、adapters/cli/cli.mbt（新增 write_save 逐段落盘）、analyze/lint.mbt（dir 形态在 loop 内改判 E_SAVE_DIR_LOOP，die=static 放行）、emit/plan.mbt（saves JSON 带 kind）。回归锁：emit/plan_db_test.mbt「R278: plan db saves carry mode and kind (two views agree)」；core/core_test.mbt「R278: save path containing mode= is not a save mode」「R278: render_segments_named names one file per segment」「R278: render_segments_named expands static loops, rejects dynamic」「scan A3: save dir form validated」；analyze/lint_test.mbt「lint dir save inside loop checks expandability, not the path variable (R278)」；金样 106/121 plan.json 补 kind 字段。变异对照（仓内 temp/r33/mut，备份→改→看红→整文件还原→SHA256 一致 C743…/0C24…→删）：saves 表回退 (path,line) → 2 红；dir 路径回退原样存储 → 3 红。端到端：dir: 两段模板 → seg1.sql；静态 range 循环 → months=1..3.sql；dynamic 循环 rc=1 E_SAVE_DIR_LOOP；--@save out/mode=1.sql rc=0 且真写入。
+## BUG-123 [2026-12-24T16:01:32Z] [high] FIXED
+- summary: deps 把 FROM 子句当单表：逗号表列表里第二张起的表全部丢失（静默血缘缺失）
+- detail: analyze/deps.mbt::extract_block_deps 在 `from` / `join` 关键字后只取一个 table_token，FROM 子句的表列表语义从未实现。实测（js CLI deps，rc=0）：`SELECT * FROM ods.a, ods.b WHERE 1=1;` → 只输出 `read ods.a`；`SELECT * FROM ods.a, ods.b GROUP BY k, k2 ORDER BY 1, 2;` 同；`INSERT INTO dwd.t SELECT * FROM ods.s1, ods.s2` → 只有 s1。别名/AS 形态一律同样。deps 是 plan statements / lineage / DAG 节点 / lint（W_UNCOVERED_DEP）的共同输入，缺边 = 下游全部看不见 ods.b，且没有任何诊断。修复：新增 walk_from_clause（逗号列表 + JOIN 链 + 括号表引用 + 表函数/派生表排除 + 子句关键字终止），由 from/join/DELETE USING 三处共用。
+- reported_by: deveco
+## BUG-124 [2026-12-24T16:01:52Z] [high] FIXED
+- summary: deps 括号表引用 `(t)` / `JOIN (t1 JOIN t2)` 整体零读边（合法 PG/Spark 文法）
+- detail: analyze/deps.mbt：`table_token` 对以 `(` 开头的表表达式返回 ""，且 find_all_words_in 把该括号组判成 expression group（组内关键字一律不算结构），于是括号表引用整体零读边。实测（js CLI deps，rc=0）：`SELECT * FROM (ods.a);` → 完全无输出（连 full_table_scan 都没有，因为它只在 reads 非空时才判）；`SELECT * FROM ((ods.a));` 同；`SELECT * FROM ods.a JOIN (ods.b JOIN ods.c ON b.id=c.id) ON a.id=b.id;` → 只有 `read ods.a`，b/c 全丢。`FROM ( table_ref )` 是 PostgreSQL 与 Spark 的合法文法（表引用可加括号），不是表达式。修复：walk_from_clause 在表位遇 `(` 时按 group_starts_query 分流——查询组（select/with/values，含 `(VALUES …)`）跳过（其自身 FROM 由全局扫描收边），其余（括号表引用）递归枚举；表函数 UNNEST/EXPLODE/TABLE(…) 与 LATERAL 包装不算表。
+- reported_by: deveco
+## BUG-125 [2026-12-24T16:02:13Z] [medium] FIXED
+- summary: deps 漏记 `DELETE ... USING <表>` 的读边
+- detail: PostgreSQL 的 `DELETE FROM t USING s` 里 s 是读源，旧实现只报写目标 dwd.t（merge_source 只接 MERGE）。实测（js CLI deps，rc=0）：`DELETE FROM dwd.t USING ods.s WHERE dwd.t.id = ods.s.id;` → 仅 `write dwd.t`，无 `read ods.s`；`... USING ods.s1, ods.s2` 同样两张源表都不可见。后果：借事实表过滤的删除在血缘/DAG/lint 里看起来什么都没读。修复：仅当语句头是 DELETE 时，取首个词边界内的 `using`（find_word_in 是引号/注释/括号组感知的），若其后第一个非空白字符不是 `(`（那是 JOIN 的列清单）则用 walk_from_clause 枚举表列表。
+- reported_by: deveco
+## BUG-126 [2026-12-24T16:02:34Z] [high] FIXED
+- summary: MCP 把 `"id": null` 当通知：合法请求零回帧，客户端悬挂
+- detail: JSON-RPC 2.0 §4：请求「包含 id」时 id 必须是 String / Number / **NULL**，服务端必须回同一个值；只有「不含 id 成员」才是通知。adapters/mcp/mcp.mbt::request_id_text 旧匹配只有 Number/String 两支，`"id": null` 落到 `_ => None` = 通知分支。实测（native mcp_stdio.exe，管道喂一行）：`{"jsonrpc":"2.0","id":null,"method":"tools/list"}` → **0 字节输出**，客户端悬挂到超时；同一请求换 `"id":1` 正常回帧（R277 修的是 String id 的同族症状，null 被漏掉）。修复：id 成员存在即回帧——Null 原样回 `"id":null`，其它非法形状（object/array/bool）回 `"id":null` 也不吞请求。
+- reported_by: deveco
+## BUG-127 [2026-12-24T16:02:53Z] [medium] FIXED
+- summary: MCP 数字 id 经 Int32 饱和且丢词形：回执 id 与请求不符，无法配对
+- detail: R277 的注释声称「顺带修好超 Int32 数字 id 的回显失真」，实际实现是 `n.to_int().to_string()`——Int 是 32 位，转换饱和。实测（native mcp_stdio.exe）：`{"id":4294967297,…}` → 回执 `"id":2147483647`；`{"id":1.5,…}` → `"id":1`；`{"id":1.50,…}` → `"id":1.5`；`{"id":1e3,…}` → `"id":1000`。帧确实发了，但携带的是客户端从未用过的 id，请求/响应无法配对（比不回帧更难查：日志里看着「有响应」）。修复：handle_line 用 @json.parse(s, preserve_number_repr=true) 保留数字原始词形，request_id_text 优先回原词形（1.50 / 1e3 / 4294967297 逐字原样），无 repr 时退回 n.to_string()。
+- reported_by: deveco
+
+
+### FIXED(2026-12-24T16:03:11Z / BUG-123, BUG-124, BUG-125, BUG-126, BUG-127)
+- evidence: analyze/deps.mbt 新增 walk_from_clause / parse_table_item / table_token_span / word_span / is_join_modifier / is_from_clause_stop / next_non_ws_char，from 与 join 两处改为枚举整条表引用列表，group_starts_query 增认 `values`；adapters/mcp/mcp.mbt handle_line 改 @json.parse(..., preserve_number_repr=true)，request_id_text 按 repr 原样回显并把 Null/非法形状当「有 id」回帧。回归锁：analyze/deps_test.mbt「R279: comma-separated FROM list reads every table」「R279: parenthesized table reference and its inner joins are reads」「R279: DELETE ... USING reads its source tables, JOIN USING does not」+ adapters/mcp/mcp_test.mbt「mcp handle_line echoes every legal id shape verbatim (R279)」。变异对照（仓内 temp/r34/mut，备份→改→看红→整文件还原→SHA256 一致）：关掉逗号续接 → 逗号锁红 1!=3；关掉括号递归 → 括号锁红 0!=1；关掉 DELETE USING 判据 → USING 锁红；request_id_text 退回 n.to_int()+无 Null 分支 → id 锁红；去掉 preserve_number_repr → id 锁红（1.50/1e3 词形）。全量 moon test --target all = 579/579/579/592 绿。
+## BUG-128 [2026-12-24T18:10:34Z] [high] FIXED
+- summary: deps 的 JOIN 扫描绕过表项读取器：JOIN 表函数/LATERAL 造幽灵读边（read UNNEST/EXPLODE/TABLE/LATERAL）
+- detail: analyze/deps.mbt 的 `for ... find_all_words_in(tl,"join")` 循环用裸 `table_token` 读 JOIN 后一个 token，而 R279 已把 FROM 路径换成 walk_from_clause/parse_table_item（排除表函数、LATERAL、括号组）。结果：`FROM a CROSS JOIN UNNEST(arr)` → `read UNNEST`；`JOIN EXPLODE(arr)` → `read EXPLODE`；`JOIN TABLE(flatten(...))` → `read TABLE`；`JOIN LATERAL (SELECT ...)` → `read LATERAL`。实测 graph 出 6 个节点含 UNNEST/LATERAL/EXPLODE/TABLE，lint 对它们各报一条 W_UNCOVERED_DEP（rc=0）。deps 是 plan statements/lineage/DAG/lint 的共同输入。
+## BUG-129 [2026-12-24T18:11:07Z] [high] FIXED
+- summary: deps edges 去重键缺 stmt：跨语句吞边（第二条读/写同表的语句无 edge）
+- detail: analyze/deps.mbt::add_edge 去重键是 (table, kind)，**不含语句标签 stmt**；flatten_graph 用它汇总全局 edges，于是第一条读某表的语句独占该读边、后续语句静默无边：`SELECT * FROM ods.a;` + `SELECT * FROM ods.a;` 只出 1 条边，而 statements 里两条 `read ods.a` 都在（报告自相矛盾）；两条 `INSERT INTO dwd.t` 只出 1 条 `write dwd.t` 边（实测 S2 -> dwd.t [write] 缺失）。消费 render_deps_text 的 `S<line> -> table [kind]` 契约者会少算。
+## BUG-130 [2026-12-24T18:11:28Z] [high] FIXED
+- summary: deps FROM 列表 64 轮上限静默截断：23 张表以上只收前 22 条读边
+- detail: analyze/deps.mbt::walk_from_clause 循环上限 `rounds < 64`，每张表引用约耗 3 轮（表项 + 逗号 + 别名），于是 23 张表以上的 FROM 列表被静默截断：实测 `SELECT * FROM ods.t1 a1, …, ods.t40 a40 WHERE 1=1;` 只报 22 条 read（t23..t40 全丢），rc=0 且无任何诊断；graph 节点、lineage、W_UNCOVERED_DEP 判断随之失明。循环各分支均单调推进 pos 或 break，本身可终止，上限只该是病态输入护栏。
+## BUG-131 [2026-12-24T18:11:52Z] [medium] FIXED
+- summary: deps CTE 别名扫描 64 上限：第 65 个起别名不收集 → CTE 别名变幽灵读边
+- detail: analyze/deps.mbt::cte_scan 循环上限 `round < 64`：WITH 子句里第 65 个以后的 CTE 别名不再收集，`FROM c70` 便被当作真实表收边——实测 70 个 CTE 的文档里出现 `read c70`（幽灵读边 + 幽灵 DAG 节点 + 假 W_UNCOVERED_DEP）。每轮至少消耗别名，循环自终止，上限只该是护栏。
+
+
+### FIXED(2026-12-24T18:28:39Z / BUG-128, BUG-129, BUG-130, BUG-131)
+- evidence: 真源 analyze/deps.mbt：①JOIN 循环改调 parse_table_item（并按每项 via_join 定 read/join），不再用裸 table_token；②add_edge 去重键补 stmt → (stmt,table,kind)；③walk_from_clause rounds 上限 64→100000；④cte_scan round 上限 64→4096。回归锁 4 条（analyze/deps_test.mbt）：「R280: JOIN of a table function or LATERAL is not a read edge」(UNNEST/EXPLODE/TABLE(…)/LATERAL 子查询/ON 后 JOIN 链/括号组不重复/JOIN 路径动态表名)、「R280: edges are per statement, not per table」(两读一表 2 边、两写一表 4 边、语句内仍 1 边、nodes 仍按表去重)、「R280: a wide FROM list is not truncated at the round cap」(40 别名表 + 60 裸表)、「R280: a CTE list longer than 64 aliases is fully collected」(70 别名无幽灵边)。变异对照（仓内 temp/r35/mut，deps.mbt.bak → 四处回退 → 4 新锁 + R275 连带 5 红 → 整文件还原 → SHA256 38BD8557… 一致 → 目录已删）。端到端：probe2 四条 JOIN 表函数语句无幽灵边、graph 只剩真表、lint 不再点名 UNNEST/LATERAL/EXPLODE/TABLE；40 表收 40 条、70 CTE 收 71 条且无 c70、两次 INSERT 两条写边；examples/daily_etl.vsql 仍与 USAGE §3 逐字一致。全量门：moon fmt --check rc=0、moon check --deny-warn rc=0、moon test --target all 583/583/583/596 全绿（基线 579/579/579/592，+4 全目标）、moon build --target js|native rc=0、cli doctor all checks passed。
+## BUG-132 [2026-12-24T20:02:58Z] [high] FIXED
+- summary: INSERT 修饰符吞掉真实写目标：`INSERT IGNORE INTO t` 写成幽灵表 IGNORE、`INSERT OR REPLACE INTO t` 写成幽灵表 OR，真表写边全丢
+- detail: repo=vsql-mbt。analyze/deps.mbt::insert_target 只跳过 `OVERWRITE/INTO/TABLE` 三个关键字，紧接着的 token 一律当表名。MySQL 的 `INSERT IGNORE [INTO] t` 与 SQLite 的 `INSERT OR REPLACE|IGNORE|ABORT|FAIL|ROLLBACK [INTO] t` 的修饰符因此被当成表。实测（deps，rc=0）：`INSERT IGNORE INTO dwd.i1 SELECT * FROM ods.s1;` → `write IGNORE`（dwd.i1 无写边）；`INSERT OR REPLACE INTO dwd.r2 SELECT ...` → `write OR`（dwd.r2 无写边）。后果与 R256「UPDATE 无写边」同族但更糟：DAG 多出一个不存在的节点 IGNORE/OR（graph 画幽灵表、lineage 指向它、lint 对它报假 W_UNCOVERED_DEP），同时真写的表在血缘里彻底不可见，且 rc=0 无任何诊断。SQLite 是本仓内嵌默认方言（@run 缺省），MySQL 是 dialect/mysql.mbt 已实现的方言，两者都在承诺范围内。
+- reported_by: deveco
+## BUG-133 [2026-12-24T20:03:13Z] [high] FIXED
+- summary: MySQL `REPLACE INTO t` 完全没有写边：plan/lineage/DAG 里这条写入彻底消失
+- detail: repo=vsql-mbt。MySQL 的替换式写入语句 `REPLACE [INTO] <t> [VALUES|SELECT ...]` 是 dialect/mysql.mbt 已声明支持的方言语法（mysql.mbt:54 注释明确写着「future MySQL rewrites (e.g. REPLACE INTO) have a single home」），但 analyze/deps.mbt::extract_block_deps 只认 INSERT/CREATE/UPDATE/DELETE/MERGE 五类写语句，REPLACE 没有任何写边。实测（deps，rc=0）：`REPLACE INTO dwd.r SELECT * FROM ods.s2;` → 只报 `read ods.s2`，**无 write**（同文件的 `INSERT ... SELECT` 正常报 write）。后果：MySQL 侧最常用的 upsert 写法在 plan / lineage / DAG 里整条写边消失，下游消费 dwd.r 的任务在图上没有依赖，lint 也会对下游报假 W_UNCOVERED_DEP，rc=0 无诊断。
+- reported_by: deveco
+## BUG-134 [2026-12-24T20:03:30Z] [medium] FIXED
+- summary: mermaid/DOT 节点 id 冲突消解不闭合：真表名恰好等于他表的「后缀 id」时两表塌成一个节点
+- detail: repo=vsql-mbt。emit/mermaid.mbt::resolve_node_ids（emit/dot.mbt 共用）是「清洗 → 统计 base 冲突 → 仅冲突者追加 hash 后缀」两遍式。R258 修掉了「按清洗后 id 去重把两张表塌成一个节点」，但**冲突检测只比对 base id**：某张表的 base id 恰好等于另一张表追加后缀后的 id 时，两遍式仍会给出同一个 node id。实测（graph，rc=0）：`SELECT * FROM ods.users; SELECT * FROM ods_users__50yd; INSERT INTO dwd.t SELECT * FROM ods_users;` → 输出两行相同 id 的节点：`ods_users__50yd["ods.users"]` 与 `ods_users__50yd["ods_users__50yd"]` —— mermaid/DOT 会把它们渲染成同一个节点，`ods.users` 与 `ods_users__50yd` 两张真表塌成一张（正是 USAGE 承诺「两张表都保留」所不允许的）。构造条件是 `a.b`/`a_b` 这类 base 撞车（usql 里 `ods.users` 与 `ods_users` 这种最常见的 schema 限定 vs 下划线命名就够）+ 第三张表名正好等于 `<base>__<4位hash>`。
+- reported_by: deveco
+
+
+### FIXED(2026-12-24T20:25:49Z / BUG-132, BUG-133, BUG-134)
+- evidence: 三处真源修复 + 回归锁 + 仓内变异对照。① BUG-132（INSERT 修饰符当表名）：analyze/deps.mbt 新增 is_insert_modifier / leading_ident_lower / skip_insert_modifiers，insert_target 改为先跳修饰符再跳 OVERWRITE|INTO|TABLE；判据是「修饰符后面还跟着子句关键字或另一个修饰符」才跳过，故 `INSERT INTO ignore` 里的真表 remain。锁 analyze/deps_test.mbt「R281: insert modifiers are not write targets」(INSERT IGNORE / OR REPLACE / OR IGNORE / OR ABORT 四形性) + 「R281: a table named ignore survives the modifier skip」。② BUG-133（REPLACE 无写边）：新增 replace_target 并在 extract_block_deps 里按 @core.DepKind::insert() 记写边。锁「R281: REPLACE INTO writes its target」(含省略 INTO 的形态)。③ BUG-134（mermaid/DOT id 冲突消解不闭合）：emit/mermaid.mbt 的 resolve_node_ids 追加收敛环(has_duplicate_id/id_count + 加盐重算到不动点)，emit_dot 共用同一实现。锁 tests/w3_golden_test.mbt「emit dot/mermaid: suffixed id cannot collide with a real table name (R281)」。变异对照(仓内 temp/mut，改后整文件还原并 SHA256 核对一致，随后删目录)：skip_insert_modifiers 关成 while false → 2 条锁红("IGNORE" != "dwd.i1" / "IGNORE" != "ignore")；replace_target 语句头改成 replacex → 锁红 0 != 1；resolve_node_ids 收敛环关成 while false → w3 锁红。端到端：deps/graph 的 js 与 native 输出逐字节相同，write 目标全对，lint 不再点名 IGNORE/OR，examples/daily_etl.vsql 六行读写与 USAGE §3 一致，cli doctor all checks passed。全量门：moon fmt --check rc=0、moon check --deny-warn rc=0、moon test --target all = 587/587/587/600 全绿(基线 583/583/583/596)、moon build --target js|native rc=0。文档四处同源：CHANGELOG [Unreleased] R281 段、USAGE deps/graph 两节、SYNTAX statements[] 契约、docs/GRAMMAR_NOTES.md 新增 §AP。
+## BUG-135 [2026-12-24T23:01:55Z] [high] FIXED
+- summary: is_directive_only 收尾写反（!seen）→ 无 SQL 的块成为 plan 幽灵语句（注解组/纯注释块）
+- detail: analyze/sqltext.mbt::is_directive_only 的循环已对每个非空行判定（不满足 return false），收尾却写 `!seen`——只对空文本为真，而两个调用点已先排除空文本 ⇒ 守卫从未生效。实测（emit-plan，rc=0）：`--@check rowcount >= 1` + `--@depgate need=ods.dim` 与后面 SELECT 隔一空行时，plan.statements[] 多出 `{"text":"--@check …\n--@depgate …","deps":[]}`（plan.db/deps 同多一条，按语句派发的执行器得到只含注释的 no-op 节点）；悬空 `--}`/`--@endloop` 独立成段同中招。纯注释块（`-- 说明` + 空行 + SQL）同形状——旧判据只认 `--@` 行。修：新增 is_sql_free（注解行仍走 is_directive_line，带 SQL 的 `--@block b { SET x=1; --}` / `SELECT 1 --}` 照旧算 SQL；普通行经 @core.scan_sql_line 剥注释后无代码才算无 SQL）。锁：analyze/analyze_test.mbt 三条 + emit/plan_test.mbt 一条；变异把守卫改回恒假 → 四锁全红（2 != 1）。
+- reported_by: deveco
+## BUG-136 [2026-12-24T23:02:12Z] [high] FIXED
+- summary: --@dialect 段修饰符作用域粘到文档结尾（render_dialect 不清空）→ 后续段被同一方言改写
+- detail: dialect/render.mbt::render_dialect 命中 `--@dialect` 段后把 has_renderer/renderer_name 一路带到文档结尾 ⇒ 第 2 段起全部按同一方言渲染。实测：`--@dialect pg` 后跟两条 `INSERT OVERWRITE TABLE`，两条都被改写成 `DELETE + INSERT`，而 plan.json 的 segments[].dialect 只给第一段记了 pg。SYNTAX §4 前言 / USAGE §9 明写「段修饰符只作用于紧随其后的那一段 SQL（吸附后清空）」，实现是「吸附后粘住」——声明面与执行面分叉，多应用的改写没有诊断。修：作用域按一个逻辑段计，段渲染完即清空；`--@block` / `--@loop` 整块是一个节点（AGENTS §4），区块深度归零才清空。锁：dialect/dialect_test.mbt 两条（段边界 + loop 整块）；变异关掉清空块 → 两锁红。
+- reported_by: deveco
+
+
+### FIXED(2026-12-24T23:02:26Z / BUG-135, BUG-136)
+- evidence: 真源两处：analyze/sqltext.mbt（is_directive_only `!seen` → is_sql_free，含「注解行不是注释」的口径）、dialect/render.mbt（render_dialect 段作用域随段清空 + block/loop 区块深度）。回归锁：analyze/analyze_test.mbt「R282: directive-only block is not a statement」/「R282: comment-only block is not a statement」/「R282: lone terminator dropped, inline SQL kept」、emit/plan_test.mbt「R282: no ghost statement for a directive-only block」、dialect/dialect_test.mbt「R282: modifier scope ends with the segment it binds」/「R282: modifier covers a whole loop then ends」。变异对照（仓内 temp/mut，备份→改→看红→还原→SHA256 一致→删）：守卫改回 `&& true` ⇒ 四锁红（2 != 1）；清空块改 `if false` ⇒ 两锁红。全量门：fmt rc=0、check --deny-warn rc=0、moon test --target all = 593/593/593/606 全绿（基线 587/587/587/600）。

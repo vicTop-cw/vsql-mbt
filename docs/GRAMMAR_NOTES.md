@@ -369,3 +369,42 @@ R273/R274 收口的是**判据的入口**（先跳 trivia、判在真执行层�
 - **写模式 token 只认空白分隔的尾部**：旧实现用 `path.find("mode=")` 任意位置匹配，合法路径 `out/mode=1.sql` 被判成「mode=1.sql」而报 `E_SAVE_MODE`。判据：路径里出现 `mode=` 三个字符不等于作者在声明写模式；只有最后一个非引号空白后的 token 以 `mode=` 开头才算（引号内空白不是分隔）。
 
 三条都是「判据存在但只覆盖一半」的变体：落列只落 JSON、落盘只做解析、匹配只看子串。
+
+## AN. `FROM` 后面是**表引用列表**，不是一个 token（R279）
+
+§R271/§R273 判的是「关键字出现在哪个语法位置」；本轮四条的共性更靠前一层：**位置对了，但只消费了位置的第一个 token**。
+
+- **`FROM` / `JOIN` 引入的是表引用列表**：逗号分隔项、`[LEFT|RIGHT|FULL|INNER|CROSS|NATURAL|SEMI|ANTI] [OUTER] JOIN <项>` 链、以及 `'(' table_ref ')'`（PostgreSQL / Spark 文法里表引用可以加括号）。旧实现「取关键字后的第一个 `table_token`」，于是 `FROM ods.a, ods.b` 只读到 `ods.a`（`ods.b` 从 deps / plan statements / lineage / DAG / lint 里彻底消失，还会给它配假 `W_UNCOVERED_DEP`），`FROM (ods.a)` 与 `JOIN (ods.b JOIN ods.c …)` 更是整体零读边（`table_token` 对首个 `(` 返回空串，而该括号组又被判成 expression group）。判据：**按子句枚举**，不是按 token 取。
+- **「看着像表」的东西必须显式排除**：查询组 `(SELECT …)` / `(WITH …)` / `(VALUES …)`（其自身 `FROM` 由全局扫描收边，别在括号里再造一遍）、表函数 `UNNEST(…)` / `EXPLODE(…)` / `TABLE(…)`（名字后面紧跟 `(`）、`LATERAL (…)` 包装、`ONLY t` 的 `ONLY`、以及 `JOIN … USING (col, …)` 的**列清单**。把 `UNNEST` / `LATERAL` 当表名产出读边是同一族的反向错误（幽灵边）。
+- **子句关键字是列表的终止符**：`WHERE` / `GROUP` / `ORDER` / `HAVING` / `LIMIT` / `ON` / `USING` / `UNION` / `QUALIFY` / `WINDOW` / `LATERAL` / `TABLESAMPLE` …。`GROUP BY a, b`、`ORDER BY 1, 2`、`IN (1, 2)`、`f(x, y)` 里的逗号都不是表分隔符——它们是「逗号」但不是「这里」。
+- **`DELETE … USING <表列表>` 的 USING 也是读源**：PostgreSQL 允许借另一张表过滤删除，旧实现只报写目标（借事实表删除看起来什么都没读）。判据：语句头是 `DELETE` 且 `USING` 后第一个非空白字符不是 `(`（那是 JOIN 的列清单）时，按表列表枚举。
+
+**协议侧的同一条律（`id` 回显）**：判「这是通知还是请求」要看**规范全集**——JSON-RPC 2.0 §4 的 id 是 String / Number / **NULL**（含 null 必须回帧），只有「没有 id 成员」才是通知；数字 id 按**原始词形**回显（`to_int()` 是 32 位且会饱和：`4294967297` → `2147483647`、`1.50` → `1.5`，等于替请求方换了一个 id，比不回帧更难查）。判据：回执里的 id 必须与请求逐字可配对。
+## AO. 「同一语义的两条路径」要共用同一个读取器；上限与去重键也是契约（R280）
+
+§AN 把 `FROM` 之后的表引用做成了列表。本轮四条都在问同一个问题：**§AN 的判据是不是只在一条路径上生效**。
+
+- **同一语义两条路径 = 两份实现**：`FROM` 走 `walk_from_clause` / `parse_table_item`（§AN 的表项读取器，排除表函数 / `LATERAL` / 括号组），而 `JOIN` 另有一条独立循环仍用裸 `table_token`——因为 `walk_from_clause` 在 `ON` / `USING` 处停，`… JOIN b ON … JOIN c` 只能靠这条路径。于是**同一个 `JOIN` 关键字，两种行为**：`FROM a CROSS JOIN UNNEST(arr)` 在 FROM 路径不造边、在 JOIN 路径造 `read UNNEST`（同理 `read EXPLODE` / `read TABLE` / `read LATERAL`），幽灵节点进 `graph`、假 `W_UNCOVERED_DEP` 进 `lint`。判据：表位上的**每一个**入口都调同一个读取器，并且按项自己的 `via_join` 定 read/join（否则括号组会在两条路径上落成两种 kind，去重也救不回来）。
+- **去重键要含「谁的边」**：`add_edge` 的键 `(table, kind)` 丢掉语句标签，`flatten_graph` 汇总时把**跨语句**的同表同 kind 边折叠成一条：两条 `SELECT … FROM ods.a` 在 statements 里都有 `read ods.a`，edges 里只有第一条；两条 `INSERT INTO dwd.t` 只出一条写边。报告自相矛盾，读 `edges` 的消费者少算。判据：边的身份 = `(stmt, table, kind)`；语句内标签恒定，语句内的双路重复仍照旧折叠。
+- **循环上限是静默契约**：`walk_from_clause` 的 `rounds < 64` 配「每表约 3 轮」= 23 张表以上**静默**截断（40 张只报 22 条，rc=0 无诊断）；`cte_scan` 的 `round < 64` = 第 65 个 CTE 别名不收集，`FROM c70` 变成幽灵读边。两处的循环本身都单调推进（各分支要么前进 `pos` 要么 break），上限只该是病态输入护栏。判据：**自终止的循环不要给「看似够用」的小上限**；要给就给到任何合法输入都够不着的量级，并在注释里写明「这是护栏不是语义」。
+
+**共性一句话**：判据写对之后，还要问「它被几个入口调用」「它的键包含哪些维度」「它的上限会不会吃掉合法输入」——这三问分别对应本节的前三条。
+
+## AP. 写语句的**修饰符**也是语句头的一部分；冲突消解要收敛到「全局唯一」（R281）
+
+§AO 收口了读边的入口数、去重键与上限。本轮三条换一个角度问：**语句头的关键字序列是不是「一个关键字 + 一个表名」**，以及**冲突消解跑两遍是不是真的就没有冲突了**。
+
+- **`INSERT` 与表名之间可以有修饰符**：`insert_target` 只跳过 `OVERWRITE` / `INTO` / `TABLE`，于是 MySQL 的 `INSERT IGNORE [INTO] t` 把 `IGNORE` 当表名（写边 `IGNORE`、真表 `dwd.i1` 无边），SQLite 的 `INSERT OR REPLACE|IGNORE|ABORT|FAIL|ROLLBACK [INTO] t` 把 `OR` 当表名——**幽灵节点进 DAG、假 `W_UNCOVERED_DEP` 进 lint、真写表在血缘里彻底不可见，rc=0 无诊断**（与 §AK/R256 的 `UPDATE` 无写边同族）。SQLite 是本仓内嵌默认方言（`@run` 缺省）、MySQL 是 `dialect/mysql.mbt` 已实现的方言，两者都在承诺范围内。判据：修饰符按**白名单**跳过（`OR` / `IGNORE` / `REPLACE` / `ABORT` / `FAIL` / `ROLLBACK` / `LOW_PRIORITY` / `HIGH_PRIORITY` / `DELAYED`），且**只有当它后面还跟着子句关键字或另一个修饰符时才跳过**——否则 `INSERT INTO ignore` 会把一张真叫 `ignore` 的表吃掉（反向缺陷）。
+- **`REPLACE` 是写语句，不是「无写边」**：MySQL 的 `REPLACE [INTO] <t>` 是「插入并覆盖」的 upsert，旧实现只收它的 `SELECT` 读源、整条写边消失（同一份文件里的 `INSERT … SELECT` 却有写边）。判据：语句头关键字集合必须把方言里的写语句收全；`REPLACE` 记 `Insert` 类（数据流向相同，且 plan schema 的写 kind 保持闭集）。
+- **两遍式冲突消解不闭合**：`emit_mermaid` / `emit_dot` 的 node id 是「清洗 → 统计 **base id** 冲突 → 仅冲突者加哈希后缀」。冲突检测只比 base，于是当某张表的 base id 恰好等于**另一张表追加后缀后的 id** 时（`ods.users` + `ods_users` 撞车得到 `ods_users__50yd`，再加一张真叫 `ods_users__50yd` 的表），两遍式给出**重复 id**，mermaid/DOT 把两张真表画成一个节点——正是 §258 承诺「两张表都保留」所禁止的。判据：消解必须跑到**不动点**（只要还有重复就继续加盐重算，直到无重复或到护栏上限），而不是「假设一遍就够」。
+
+**共性一句话**：语句头不是「关键字 + 表名」的二元组，而是「关键字 + 可能的修饰符序列 + 表名」；冲突消解不是「检测一次」而是「收敛到无冲突」——两处都是「做了一半就宣称做完了」。
+## AQ. 「守卫写成恒假」与「吸附后粘住」：无 SQL 的块 / 段修饰符的作用域（R282）
+
+§AN/§AO/§AP 收口的是**读边**（谁被读、被读几次、读边怎么去重）。本轮换到两侧各问一句：**一段文本凭什么算「一条语句」**，以及**一个段修饰符凭什么只作用于一段**。
+
+- **守卫的收尾分支要按「正常路径」写，不是按「空输入」写**：`analyze/sqltext.mbt::is_directive_only` 的循环体已经对每个非空行做了判定（不满足就 `return false`），收尾却写成 `!seen`——这只对**空文本**为真，而两个调用点都已先 `!text.trim().is_empty()` 排除了空文本。于是「纯注解块不是语句」这条守卫**从未生效**（死代码），`--@check` / `--@depgate` 组与 SQL 之间隔一个空行就单独成了一条语句：`plan.statements[]` 多出 `{"text":"--@check …\n--@depgate …","deps":[]}`，`plan.db` / `deps` 同样多一条，按语句派发的执行器会拿到一个只含注释的 no-op 节点（`sqltext.mbt` 自己的注释就写着「免得 plan.json / deps 出现幽灵节点」，只是它没执行）。判据：**全称量化谓词的收尾返回值就是「空集合」那一支**（全为真 → `true`），且新增/收毛这类守卫时先问「它在什么输入下会返真」——恒真/恒假都算没写。
+- **「无 SQL」不等于「无一 `--@` 行」**：把上面那条修好后还有一半——纯**注释**块（`-- 说明` + 空行 + SQL）同样不是语句，旧判据只认 `--@` 前缀，于是注释块照样成为 plan 语句。判据：按「剥掉注释后还有没有代码」判（复用 `@core.scan_sql_line`，与 `W_DANGEROUS` / `W_VAR_UNBOUND` 同一数据区间口径）；但**注解行不是注释**——`--@block b { SET x=1; --}` 的 `{` 之后就是真 SQL，必须先走 `is_directive_line`（BUG-8 的口径不能因这次收口而回退）。
+- **段修饰符的作用域是「一个逻辑段」，不是「到文档结尾」**：SYNTAX §4 前言 / USAGE §9 都写「段修饰符只作用于紧随其后的那一段 SQL（吸附后清空）」，`plan.json` 的 `segments[].dialect` 也是逐段记账；但 `dialect/render.mbt::render_dialect` 命中 `Dialect` 段后把 `has_renderer` 一路带到末尾 ⇒ 第 2 段起全部按同一方言渲染（`--@dialect pg` + 两条 `INSERT OVERWRITE TABLE` → 两条都变 `DELETE + INSERT`，而 plan 里只有第一段有 `dialect`）：**声明面与执行面各说各话**。判据：状态的生命周期要与它的语义作用域同长——「绑定下一段」的状态必须在那一段落盘后清空；`--@block` / `--@loop` 整块是一个节点（AGENTS §4），故作用域按区块深度计，归零才清。
+
+**共性一句话**：一个「守卫/状态」的失效有两种典型形状——**收尾分支写反**（恒真或恒假，等于没写）与**生命周期比语义长**（该清的时候不清）；两者都不报错，只让下游安静地多出一条幽灵语句或多应用一次改写。

@@ -578,3 +578,323 @@ test "dynamic_table_rendered_in_deps_text" {
   let text = @analyze.render_deps_text(r)
   assert_true(text.contains("dynamic_table {dt_tbl}"))
 }
+
+///|
+/// R279: a FROM clause is a table **list**, not one table.
+///
+/// The old extraction took the single `table_token` right after the keyword,
+/// so `SELECT * FROM ods.a, ods.b WHERE …` (the classic implicit join) reported
+/// only `read ods.a`. `ods.b` disappeared from deps / plan statements /
+/// lineage / DAG nodes, and lint then raised a **false** `W_UNCOVERED_DEP` for
+/// its consumers — rc=0, no diagnostic at all.
+test "R279: comma-separated FROM list reads every table" {
+  let r = @analyze.extract_deps(
+    "SELECT * FROM ods.a, ods.b, ods.c WHERE 1=1;\n",
+  )
+  let s = r.statements[0]
+  assert_eq(s.reads.length(), 3)
+  assert_eq(s.reads[0].table, "ods.a")
+  assert_eq(s.reads[1].table, "ods.b")
+  assert_eq(s.reads[2].table, "ods.c")
+  // 别名形态同一口径
+  let aliased = @analyze.extract_deps(
+    "SELECT * FROM ods.a AS a1, ods.b b1 WHERE 1=1;\n",
+  )
+  assert_eq(aliased.statements[0].reads.length(), 2)
+  assert_eq(aliased.statements[0].reads[1].table, "ods.b")
+  // 逗号只在 FROM 子句里是分隔符:GROUP BY / ORDER BY 的逗号不是
+  let grouped = @analyze.extract_deps(
+    "SELECT k FROM ods.a, ods.b GROUP BY k, k2 ORDER BY 1, 2;\n",
+  )
+  assert_eq(grouped.statements[0].reads.length(), 2)
+  // 同一 clause 内的 JOIN 链照旧成立(且不重复计数)
+  let joined = @analyze.extract_deps(
+    "SELECT * FROM ods.a, ods.b JOIN ods.c ON 1=1;\n",
+  )
+  assert_eq(joined.statements[0].reads.length(), 3)
+  // 函数实参 / IN 清单里的逗号不许造边
+  let inlist = @analyze.extract_deps(
+    "SELECT * FROM ods.a WHERE id IN (1, 2) AND f(ods.b.x, 2) > 0;\n",
+  )
+  assert_eq(inlist.statements[0].reads.length(), 1)
+  // CTE 别名仍不是表,逗号列表里的真表照收
+  let cte = @analyze.extract_deps(
+    "WITH c AS (SELECT * FROM ods.src) SELECT * FROM c, ods.other WHERE 1=1;\n",
+  )
+  assert_eq(cte.statements[0].reads.length(), 2)
+  assert_eq(cte.statements[0].reads[0].table, "ods.src")
+  assert_eq(cte.statements[0].reads[1].table, "ods.other")
+}
+
+///|
+/// R279: a parenthesized table reference `(t)` / `(t1 JOIN t2 …)` is legal
+/// PostgreSQL/Spark (`'(' table_ref ')'`) and its tables are reads. The old
+/// single-token reader returned "" for a leading `(`, and the parenthesis was
+/// an *expression* group so nothing inside counted either: deps, plan,
+/// lineage and lint all saw zero tables.
+test "R279: parenthesized table reference and its inner joins are reads" {
+  let one = @analyze.extract_deps("SELECT * FROM (ods.a);\n")
+  assert_eq(one.statements[0].reads.length(), 1)
+  assert_eq(one.statements[0].reads[0].table, "ods.a")
+  let nested = @analyze.extract_deps("SELECT * FROM ((ods.a));\n")
+  assert_eq(nested.statements[0].reads.length(), 1)
+  assert_eq(nested.statements[0].reads[0].table, "ods.a")
+  let inner_join = @analyze.extract_deps(
+    "SELECT * FROM ods.a JOIN (ods.b JOIN ods.c ON b.id=c.id) ON a.id=b.id;\n",
+  )
+  assert_eq(inner_join.statements[0].reads.length(), 3)
+  // 对照:派生表 / VALUES 子句不是表(不许幽灵边)
+  let derived = @analyze.extract_deps(
+    "SELECT * FROM (SELECT 1 AS x) d, (VALUES (1)) v;\n",
+  )
+  assert_eq(derived.statements[0].reads.length(), 0)
+  // 对照:表函数与 LATERAL 包装不是表
+  let fncall = @analyze.extract_deps(
+    "SELECT * FROM ods.a, UNNEST(ARRAY[1,2]) AS u(x);\n",
+  )
+  assert_eq(fncall.statements[0].reads.length(), 1)
+  assert_eq(fncall.statements[0].reads[0].table, "ods.a")
+  let lat = @analyze.extract_deps(
+    "SELECT * FROM ods.a, LATERAL (SELECT 1 AS c) z;\n",
+  )
+  assert_eq(lat.statements[0].reads.length(), 1)
+  assert_eq(lat.statements[0].reads[0].table, "ods.a")
+  // 对照:子查询里的真表仍由子查询自己的 FROM 收边
+  let subq = @analyze.extract_deps(
+    "SELECT * FROM (SELECT id FROM ods.inner1) x; -- noqa\n",
+  )
+  assert_eq(subq.statements[0].reads.length(), 1)
+  assert_eq(subq.statements[0].reads[0].table, "ods.inner1")
+}
+
+///|
+/// R279: PostgreSQL's `DELETE FROM t USING s` reads `s`. Only the write target
+/// used to be reported, so a delete that filters through a fact table looked
+/// like it read nothing at all (same missing-edge family as the comma FROM
+/// list). `JOIN … USING (col, …)` is a **column** list, not a table source, and
+/// must stay a no-op here.
+test "R279: DELETE ... USING reads its source tables, JOIN USING does not" {
+  let one = @analyze.extract_deps(
+    "DELETE FROM dwd.t USING ods.s WHERE dwd.t.id = ods.s.id;\n",
+  )
+  let s = one.statements[0]
+  assert_eq(s.reads.length(), 1)
+  assert_eq(s.reads[0].table, "ods.s")
+  assert_eq(s.writes.length(), 1)
+  assert_eq(s.writes[0].table, "dwd.t")
+  // USING 后接表列表时逐张收边
+  let list = @analyze.extract_deps(
+    "DELETE FROM dwd.t USING ods.s1, ods.s2 WHERE dwd.t.id = ods.s1.id;\n",
+  )
+  assert_eq(list.statements[0].reads.length(), 2)
+  assert_eq(list.statements[0].reads[1].table, "ods.s2")
+  // 对照:JOIN ... USING (id) 的括号是列清单,不是表(不许造 `read id`)
+  let join_using = @analyze.extract_deps(
+    "SELECT * FROM ods.a JOIN ods.b USING (id);\n",
+  )
+  assert_eq(join_using.statements[0].reads.length(), 2)
+  assert_eq(join_using.statements[0].reads[0].table, "ods.a")
+  assert_eq(join_using.statements[0].reads[1].table, "ods.b")
+  // 对照:非 DELETE 语句的 USING 不按表列表解析
+  let merge_like = @analyze.extract_deps("SELECT 1 FROM ods.a WHERE 1=1;\n")
+  assert_eq(merge_like.statements[0].reads.length(), 1)
+}
+
+///|
+/// R280: the `JOIN` scan runs *in addition to* the FROM-list walker (the
+/// walker stops at `ON`/`USING`, so `… JOIN b ON … JOIN c` is only reachable
+/// from it). It used to read one raw `table_token`, so every construct the
+/// FROM path excludes came back as a phantom read **through the JOIN path
+/// only**: `read UNNEST` / `read EXPLODE` / `read TABLE` / `read LATERAL` —
+/// phantom DAG nodes in `graph` and bogus `W_UNCOVERED_DEP` in `lint`.
+test "R280: JOIN of a table function or LATERAL is not a read edge" {
+  let unnest = @analyze.extract_deps(
+    "SELECT * FROM ods.a CROSS JOIN UNNEST(arr) AS t;\n",
+  )
+  assert_eq(unnest.statements[0].reads.length(), 1)
+  assert_eq(unnest.statements[0].reads[0].table, "ods.a")
+  let explode = @analyze.extract_deps(
+    "SELECT * FROM ods.a JOIN EXPLODE(arr) AS e;\n",
+  )
+  assert_eq(explode.statements[0].reads.length(), 1)
+  assert_eq(explode.statements[0].reads[0].table, "ods.a")
+  let tblfn = @analyze.extract_deps(
+    "SELECT * FROM ods.a JOIN TABLE(flatten(input => arr)) AS f;\n",
+  )
+  assert_eq(tblfn.statements[0].reads.length(), 1)
+  // LATERAL 的括号是子查询:真表由子查询自己的 FROM 收边,`lateral` 本身不是表
+  let lateral = @analyze.extract_deps(
+    "SELECT * FROM ods.a LEFT JOIN LATERAL (SELECT * FROM ods.b) x ON true;\n",
+  )
+  assert_eq(lateral.statements[0].reads.length(), 2)
+  assert_eq(lateral.statements[0].reads[1].table, "ods.b")
+  // 对照:第一个 ON 之后的 JOIN 仍必须收边(walker 在 ON 处停,靠这条路径)
+  let chain = @analyze.extract_deps(
+    "SELECT * FROM ods.a JOIN ods.b ON ods.a.x = ods.b.y JOIN ods.c ON ods.b.y = ods.c.y;\n",
+  )
+  assert_eq(chain.statements[0].reads.length(), 3)
+  assert_eq(chain.statements[0].reads[2].table, "ods.c")
+  // 对照:括号内的 JOIN 组不因两条路径重复计数
+  let grouped = @analyze.extract_deps(
+    "SELECT * FROM (ods.a JOIN ods.b ON 1=1) JOIN ods.c ON 1=1;\n",
+  )
+  assert_eq(grouped.statements[0].reads.length(), 3)
+  // 对照:动态表名占位在 JOIN 路径上同样只进 dynamic_reads
+  let dynj = @analyze.extract_deps(
+    "SELECT * FROM ods.a JOIN dwd.t_${sfx} ON 1=1;\n",
+  )
+  assert_eq(dynj.statements[0].reads.length(), 1)
+  assert_eq(dynj.statements[0].dynamic_reads.length(), 1)
+}
+
+///|
+/// R280: `add_edge` deduplicated on (table, kind) **without the statement
+/// label**, so `flatten_graph` collapsed edges across statements: the first
+/// statement to read a table owned the edge and every later reader produced
+/// none. The report contradicted itself — `S1: read ods.a` and `S3: read
+/// ods.a` in the statement block, but only `S1 -> ods.a [read]` below it; two
+/// `INSERT INTO dwd.t` statements reported a single write edge.
+test "R280: edges are per statement, not per table" {
+  let two_readers = @analyze.extract_deps(
+    "SELECT * FROM ods.a WHERE 1=1;\nSELECT * FROM ods.a WHERE 2=2;\n",
+  )
+  assert_eq(two_readers.statements.length(), 2)
+  assert_eq(two_readers.edges.length(), 2)
+  assert_eq(two_readers.edges[0].stmt, "S1")
+  assert_eq(two_readers.edges[1].stmt, "S2")
+  // 对照:两次写入同一张表 = 两条边
+  let two_writers = @analyze.extract_deps(
+    "INSERT INTO dwd.t SELECT x FROM ods.s1;\nINSERT INTO dwd.t SELECT y FROM ods.s2;\n",
+  )
+  assert_eq(two_writers.edges.length(), 4)
+  // 对照:同一语句内的重复来源仍然只算一条边(FROM walker + JOIN 路径)
+  assert_eq(two_writers.statements[0].reads.length(), 1)
+  // 对照:节点表仍按表去重
+  assert_eq(two_readers.nodes.length(), 1)
+}
+
+///|
+/// R280: the FROM walker capped its loop at 64 rounds and each table reference
+/// costs about three (item, `,`, alias), so 23+ tables were silently dropped:
+/// `FROM t1 a1, …, t40 a40` reported 22 reads with rc=0 and no diagnostic.
+test "R280: a wide FROM list is not truncated at the round cap" {
+  let sb = StringBuilder()
+  sb.write_stringview("SELECT * FROM ")
+  let mut k = 1
+  while k <= 40 {
+    if k > 1 {
+      sb.write_stringview(", ")
+    }
+    sb.write_stringview("ods.t" + k.to_string() + " a" + k.to_string())
+    k = k + 1
+  }
+  sb.write_stringview(" WHERE 1=1;\n")
+  let r = @analyze.extract_deps(sb.to_string())
+  let s = r.statements[0]
+  assert_eq(s.reads.length(), 40)
+  assert_eq(s.reads[39].table, "ods.t40")
+  // 对照:60 张裸表(无别名)同样不截断
+  let sb2 = StringBuilder()
+  sb2.write_stringview("SELECT * FROM ")
+  let mut j = 1
+  while j <= 60 {
+    if j > 1 {
+      sb2.write_stringview(", ")
+    }
+    sb2.write_stringview("ods.u" + j.to_string())
+    j = j + 1
+  }
+  sb2.write_stringview(";\n")
+  assert_eq(
+    @analyze.extract_deps(sb2.to_string()).statements[0].reads.length(),
+    60,
+  )
+}
+
+///|
+/// R280: the CTE alias scan capped at 64 aliases, so a `WITH` clause with 65+
+/// CTEs stopped collecting names and `FROM c70` became a phantom read edge to
+/// a name that is not a table.
+test "R280: a CTE list longer than 64 aliases is fully collected" {
+  let sb = StringBuilder()
+  sb.write_stringview("WITH ")
+  let mut k = 1
+  while k <= 70 {
+    if k > 1 {
+      sb.write_stringview(", ")
+    }
+    sb.write_stringview(
+      "c" + k.to_string() + " AS (SELECT * FROM ods.s" + k.to_string() + ")",
+    )
+    k = k + 1
+  }
+  sb.write_stringview(" SELECT * FROM c70, ods.real WHERE 1=1;\n")
+  let r = @analyze.extract_deps(sb.to_string())
+  let s = r.statements[0]
+  assert_eq(s.reads.length(), 71)
+  let mut saw_alias = false
+  for e in s.reads {
+    if e.table == "c70" {
+      saw_alias = true
+    }
+  }
+  assert_false(saw_alias)
+}
+
+///|
+/// R281 (BUG-132): the insert modifiers between `INSERT` and the table are not
+/// table names.
+///
+/// `insert_target` skipped only `OVERWRITE` / `INTO` / `TABLE`, so the dialect
+/// modifier became the write target: `INSERT IGNORE INTO dwd.i1 SELECT …`
+/// (MySQL) reported a write edge to a table called `IGNORE` and `INSERT OR
+/// REPLACE INTO dwd.r2 SELECT …` (SQLite — the embedded default dialect)
+/// reported one to `OR`. The real target lost its write edge, a phantom DAG
+/// node appeared in `graph`, and `lint` then raised a false
+/// `W_UNCOVERED_DEP` against it — all with rc=0 and no diagnostic.
+test "R281: insert modifiers are not write targets" {
+  let doc = "INSERT IGNORE INTO dwd.i1 SELECT * FROM ods.s1;\n" +
+    "INSERT OR REPLACE INTO dwd.r2 SELECT * FROM ods.s2;\n" +
+    "INSERT OR IGNORE INTO dwd.r3 SELECT * FROM ods.s3;\n" +
+    "INSERT OR ABORT INTO dwd.r4 SELECT * FROM ods.s4;\n"
+  let r = @analyze.extract_deps(doc)
+  let want = ["dwd.i1", "dwd.r2", "dwd.r3", "dwd.r4"]
+  assert_eq(r.statements.length(), 4)
+  for i = 0; i < 4; i = i + 1 {
+    let s = r.statements[i]
+    assert_eq(s.writes.length(), 1)
+    assert_eq(s.writes[0].table, want[i])
+    assert_eq(s.reads.length(), 1)
+    assert_eq(s.reads[0].table, "ods.s" + (i + 1).to_string())
+  }
+}
+
+///|
+/// R281 (BUG-132): the modifier rule must not eat a table that is *literally*
+/// named `ignore` — it is only a modifier when a clause keyword follows.
+test "R281: a table named ignore survives the modifier skip" {
+  let r = @analyze.extract_deps(
+    "INSERT INTO ignore SELECT * FROM ods.s;\nINSERT IGNORE ignore SELECT * FROM ods.t;\n",
+  )
+  assert_eq(r.statements.length(), 2)
+  assert_eq(r.statements[0].writes.length(), 1)
+  assert_eq(r.statements[0].writes[0].table, "ignore")
+  assert_eq(r.statements[1].writes.length(), 1)
+  assert_eq(r.statements[1].writes[0].table, "ignore")
+}
+
+///|
+/// R281 (BUG-133): MySQL `REPLACE [INTO] <t>` is an upsert and used to yield
+/// no write edge at all — the write vanished from plan / lineage / DAG while
+/// the same document's `INSERT … SELECT` reported one.
+test "R281: REPLACE INTO writes its target" {
+  let r = @analyze.extract_deps(
+    "REPLACE INTO dwd.r SELECT * FROM ods.s1;\nREPLACE dwd.r2 SELECT * FROM ods.s2;\n",
+  )
+  assert_eq(r.statements.length(), 2)
+  assert_eq(r.statements[0].writes.length(), 1)
+  assert_eq(r.statements[0].writes[0].table, "dwd.r")
+  assert_true(r.statements[0].writes[0].kind is @core.Insert)
+  assert_eq(r.statements[1].writes.length(), 1)
+  assert_eq(r.statements[1].writes[0].table, "dwd.r2")
+}

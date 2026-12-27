@@ -140,9 +140,10 @@ pub fn split_stmt_blocks(lines : Array[SqlLine]) -> Array[StmtBlock] {
     }
     if boundary {
       let text = join_lines(buf)
-      // 纯注解块(`--}` / `--@endloop` / `--@xxx` 单独成段)不是 SQL 语句:
-      // 丢弃,免得 plan.json / deps 出现幽灵节点(BUG: 区块终结行被当语句)。
-      if !text.trim().is_empty() && !is_directive_only(text) {
+      // 无 SQL 的块不是语句:纯注解块(`--}` / `--@endloop` / 单独成段的
+      // `--@check`·`--@depgate` 组)与纯注释块都丢弃,免得 plan.json /
+      // plan.db / deps 出现幽灵节点(R282:旧判据恒为 false,守卫从未生效)。
+      if !text.trim().is_empty() && !is_sql_free(text) {
         out.push(StmtBlock(start, l.line, text))
       }
       buf = []
@@ -151,7 +152,7 @@ pub fn split_stmt_blocks(lines : Array[SqlLine]) -> Array[StmtBlock] {
     }
   }
   let tail = join_lines(buf)
-  if !tail.trim().is_empty() && !is_directive_only(tail) {
+  if !tail.trim().is_empty() && !is_sql_free(tail) {
     out.push(StmtBlock(start, lines[lines.length() - 1].line, tail))
   }
   out
@@ -187,21 +188,45 @@ fn region_closes(t : String) -> Bool {
 }
 
 ///|
-/// True when every non-blank line of the block is a vsql directive
-/// (`--@xxx …`, `--}`, `--@endloop`) — i.e. the block carries no SQL.
-fn is_directive_only(text : String) -> Bool {
-  let mut seen = false
+/// True when the block carries **no SQL**: every non-blank line is either a
+/// vsql directive (`--@xxx …`, `--}` / `--@endloop`) or comment text (a `--`
+/// line comment / the body of a `/* … */` block comment). Nothing in such a
+/// block can be executed, so it must not become a plan statement node.
+///
+/// R282: two defects closed here.
+/// (a) The old `is_directive_only` ended with `!seen`, which is `true` **only
+/// for empty text** — and both call sites already reject empty text, so the
+/// guard never fired. A `--@check` / `--@depgate` group separated from its SQL
+/// by a blank line therefore became its own `plan.statements[]` node
+/// (`"text": "--@check rowcount >= 1\n--@depgate need=ods.dim"`, `deps: []`) —
+/// exactly the ghost node the call site says it drops. A dangling `--}` /
+/// `--@endloop` block had the same fate.
+/// (b) A plain comment block had the same fate for a different reason: the old
+/// predicate only recognised `--@` lines, so `-- a note` + blank line + SQL put
+/// a comment-only "statement" into plan.json / plan.db / deps.
+fn is_sql_free(text : String) -> Bool {
+  let mut st : @core.SqlScanState = @core.SqlScanState::initial()
   for line in text.split("\n") {
     let t = line.trim().to_owned()
     if t.is_empty() {
       continue
     }
-    seen = true
-    if !is_directive_line(t) {
+    if t.has_prefix("--@") || t.has_suffix("--}") || t.has_prefix("--@endloop") {
+      // 注解行是语义行,不是注释:里面可能带真 SQL(`--@block b { SET x=1; --}`),
+      // 所以必须走 is_directive_line 判定,不能按注释吞掉(BUG-8 口径)。
+      if !is_directive_line(t) {
+        return false
+      }
+      continue
+    }
+    // 普通行:同一 lexer 剥 `--` 行注释与 `/* */` 块注释,剩余无代码即非 SQL。
+    let (code, next) = @core.scan_sql_line(line.to_owned(), st)
+    st = next
+    if !code.trim().is_empty() {
       return false
     }
   }
-  !seen
+  true
 }
 
 ///|

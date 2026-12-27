@@ -428,3 +428,53 @@ test "rewrite_insert_overwrite: dynamic partition key is rejected, not pasted in
     Err(message) => abort("static partition must rewrite, got: " + message)
   }
 }
+
+///|
+/// R282: `--@dialect` is a **segment modifier** — it binds the SQL segment that
+/// immediately follows and is cleared there (SYNTAX 搂4 preamble / USAGE 搂9).
+/// The old wiring kept `has_renderer` for the rest of the document, so every
+/// later segment was rendered under the same dialect: `--@dialect pg` followed
+/// by two `INSERT OVERWRITE TABLE` rewrote **both** into DELETE + INSERT while
+/// plan.json gave only the first segment a `dialect` — declaration and execution
+/// disagreed.
+test "render_dialect: modifier scope ends with the segment it binds (R282)" {
+  let src = "--@dialect pg\nINSERT OVERWRITE TABLE dwd.a SELECT 1;\nINSERT OVERWRITE TABLE dwd.b SELECT 2;\n"
+  match @core.scan(src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      match @dialect.render_dialect(doc, resolve) {
+        Err(e) => abort("unexpected: \{e.code}")
+        Ok(s) => {
+          // segment 1 carries the modifier -> rewritten to DELETE + INSERT
+          assert_true(s.contains("DELETE FROM dwd.a;"))
+          assert_true(s.contains("INSERT INTO dwd.a SELECT 1;"))
+          // segment 2 has no modifier -> stays byte-identical Spark
+          assert_false(s.contains("DELETE FROM dwd.b;"))
+          assert_true(s.contains("INSERT OVERWRITE TABLE dwd.b SELECT 2;"))
+        }
+      }
+    }
+  }
+}
+
+///|
+/// R282: a loop is ONE node (AGENTS §4), so a modifier in front of it covers the
+/// whole body and still ends with the loop, not with the document.
+test "render_dialect: modifier covers a whole loop then ends (R282)" {
+  let src = "--@dialect pg\n--@loop lp(i) {\nINSERT OVERWRITE TABLE dwd.c SELECT 3;\n--}\nINSERT OVERWRITE TABLE dwd.e SELECT 5;\n"
+  match @core.scan(src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      match @dialect.render_dialect(doc, resolve) {
+        Err(e) => abort("unexpected: \{e.code}")
+        Ok(s) => {
+          assert_true(s.contains("INSERT INTO dwd.c SELECT 3;"))
+          // the loop consumed the modifier: the next statement is untouched
+          assert_true(s.contains("INSERT OVERWRITE TABLE dwd.e SELECT 5;"))
+        }
+      }
+    }
+  }
+}

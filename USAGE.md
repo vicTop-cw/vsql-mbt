@@ -125,6 +125,7 @@ vsql emit-plan <template.vsql> [-o plan.json]
 - `vars[]` = `{name, value, line, kind, dialect, run_form}`（R264）：`kind` ∈ `str`/`file`/`expr`/`run`/`run_file`，run 家族另带 `dialect`（`sqlite`/`pg`/…）与 `run_form`（`sql` / `file`）。缺了这三个键，消费方就分不清 `ids <- @run_pg 'select …'`（value 是要执行的 SQL）与字面量 `ids <- 'select …'`；`emit-plan-db` 的 `vars` 表一直有这三列，两视图必须同内容。
 - `loops[]` 一律带 `parallel_work_id`（R264，纯调度属性；空串 = 并行）：paren 款 `{name, var, sep, line, end_line, parallel_work_id, mode}`，range 款 `{name, start, end, line, end_line, parallel_work_id, mode}`。
 - 供 fist-mbt 任务 DAG、CI 静态检查与人工复核消费。
+- **`statements[]` 只装真有 SQL 的块**（R282）：注解组（`--@check` / `--@depgate` 单独成段）与纯注释块不产语句节点——它们与后面的 SQL 之间隔空行时，旧实现会各自成为一条 `deps: []` 的「幽灵语句」（按语句派发的执行器会拿到一个只含注释的 no-op 节点）。带 SQL 的注解行不受影响（`--@block b { SET x=1; --}` 仍是语句，`SELECT 1 --}` 仍保留 SQL）。
 
 输出（`emit-plan examples/daily_etl.vsql`，节选）：
 
@@ -182,7 +183,9 @@ vsql deps <template.vsql> [-o deps.txt]
 - **括号组前的注释是 trivia（R272）**：`FROM (/* note */ SELECT … FROM ods.t)`、`FROM (\n-- note\nSELECT …)` 仍按查询组解析，子查询的表照常算读边；注释不会被当成组的首个词（旧实现只跳空白，整组被判表达式组、读边全丢）。函数实参里的 `FROM`（`EXTRACT(YEAR FROM dt)`）依旧不算读边。
 - **语句前的注释也是 trivia（R273）**：`--@sql s1` / `-- note` / `/* note */` 在前导行时，`WITH c AS (…) SELECT * FROM c` 的 CTE 别名照常被识别，不会多出 `c` 的幻灵读边与假 `W_UNCOVERED_DEP`（旧实现只跳空白，CTE 清单为空）。
 - **占位符埋在表名里也算动态表（R275）**：判据是**整段表表达式**而不是 token 首字符，所以 `FROM dwd.t_${sfx}`、`FROM "${db}".orders` 与 `FROM ${tbl}` 一样只出 `dynamic_table` 行（不进 read 边、不报 `W_DYNAMIC_TABLE` 之外的东西）。旧实现只看首字符，`dwd.t_${sfx}` 会被截成**幽灵读边 `dwd.t_`**（不存在的表进 deps/plan/lineage/DAG，lint 还给它配一条假 `W_UNCOVERED_DEP`）。注释里的 `{`（`FROM ods.t/*{x}*/`）与字符串字面量里的 `{` 不算表名，真实读边照常保留。已知边界：动态**写**目标（`INSERT INTO dwd.t_${sfx}`）暂无载荷字段承载。
-
+- **`JOIN` 与 `FROM` 共用同一个表项读取器；`S<n> -> table` 边按语句计（R280）**：`JOIN` 后的表项与 FROM 列表同口径，所以 `CROSS JOIN UNNEST(arr)`、`JOIN EXPLODE(arr)`、`JOIN TABLE(flatten(…))`、`LEFT JOIN LATERAL (…)` 都不出读边（旧实现只在 JOIN 这条路径上造出 `read UNNEST` / `read EXPLODE` / `read TABLE` / `read LATERAL`，`graph` 多出幽灵节点、`lint` 多出假 `W_UNCOVERED_DEP`）。末尾的 `S<n> -> table [read|write]` 边是**逐语句**的：两条语句读同一张表就是两条边、两条语句写同一张表也是两条（旧实现按表去重，第二条静默无边，与上面的 `S<n>: read …` 行自相矛盾）。另外表列表/CTE 别名的枚举没有「够用就停」的小上限——23 张表以上的 `FROM` 列表、65 个以上的 CTE 都不会被截断。
+- **写语句的修饰符不是表名；`REPLACE` 也是写（R281）**：`INSERT` 与表名之间的方言修饰符按白名单跳过——`INSERT IGNORE [INTO] t`（MySQL）、`INSERT OR REPLACE|IGNORE|ABORT|FAIL|ROLLBACK [INTO] t`（SQLite，`@run` 的默认方言）、`INSERT [LOW|HIGH]_PRIORITY|DELAYED …` 都写出真实目标表；旧实现把 `IGNORE` / `OR` 当表名，产出**幽灵写边**（`write IGNORE`）而真表无写边。修饰符只在后面还跟着 `INTO` / `OVERWRITE` / `TABLE` 或另一个修饰符时才跳过，因此一张真叫 `ignore` 的表（`INSERT INTO ignore …`）不会被吃掉。MySQL 的 `REPLACE [INTO] <t>` 是 upsert（插入并覆盖），按 `Insert` 类记写边——旧实现只收它的 `SELECT` 读源、整条写边消失。
+- **`FROM` 后面是表引用列表（R279）**：`deps` 按子句枚举整条表列表，不再「只取关键字后的第一个 token」。所以 `FROM ods.a, ods.b`（隐式连接）、`[LEFT|RIGHT|FULL|INNER|CROSS|NATURAL] JOIN` 链、括号表引用 `FROM (ods.a)` / `JOIN (ods.b JOIN ods.c ON …)`、以及 PostgreSQL 的 `DELETE FROM t USING s` 源表全部逐张收边；旧实现只收第一张（`FROM a, b` 里 `b` 从 deps/plan/lineage/DAG 里消失，`FROM (a)` 更是零读边，`DELETE … USING` 只剩写目标）。不是表的东西不造边：查询组 `(SELECT …)` / `(WITH …)` / `(VALUES …)`、表函数 `UNNEST(…)` / `EXPLODE(…)` / `TABLE(…)`、`LATERAL (…)` 包装、`ONLY`、`JOIN … USING (col, …)` 的列清单。子句关键字（`WHERE` / `GROUP` / `ORDER` / `ON` / `USING` / `UNION` …）终止列表，因此 `GROUP BY a, b`、`IN (1, 2)`、`f(x, y)` 里的逗号不会被当表分隔符。
 
 输出（`deps examples/daily_etl.vsql`）：
 
@@ -210,7 +213,7 @@ vsql graph <template.vsql> [-o graph.mmd]
 ```
 
 - 把 `deps` 的表级边渲染为 mermaid `graph LR`，可直接贴进文档 / fist-mbt DAG 视图。
-- 节点 id 由表名清洗（非标识符字符→`_`）；清洗后撞车（`a.b` 与 `a_b`）时自动追加确定性哈希后缀，两张表都保留。标签里的双引号（PG/Spark `"a""b"` 折叠为 `a"b`）写成 mermaid 实体 `#quot;`，保证输出始终可解析。同源的 `emit_dot()`（DOT `digraph`）与之结构一致，标签按 `\"` / `\\` 转义。
+- 节点 id 由表名清洗（非标识符字符→`_`）；清洗后撞车（`a.b` 与 `a_b`）时自动追加确定性哈希后缀，两张表都保留。消解跑到**不动点**（R281）：若某张表的清洗名恰好等于另一张表追加后缀后的 id（`ods.users` + `ods_users` 撞车得到 `ods_users__50yd`，再来一张真叫 `ods_users__50yd` 的表），仍会继续加盐重算直到**全部节点 id 两两不同**——旧实现只比 base id，这种情形仍会输出重复 id、把两张真表画成一个节点。标签里的双引号（PG/Spark `"a""b"` 折叠为 `a"b`）写成 mermaid 实体 `#quot;`，保证输出始终可解析。同源的 `emit_dot()`（DOT `digraph`）与之结构一致，标签按 `\"` / `\\` 转义。
 
 输出（`graph examples/daily_etl.vsql`）：
 
@@ -382,6 +385,7 @@ W:1 W_FULL_TABLE_SCAN statement reads a table without a partition-like predicate
 - 与 lint 的 `W_VAR_UNBOUND`(事后提示)互补:render guard 是事前拒绝。
 
 - 本仓只做**识别 + 结构化 + lint**:plan.json 段级含 `transforms` / `sinks` / `dialect`,执行由下游 runtime 负责。
+- **作用域真的是一段**（R282）：`dialect` 包里的 `render_dialect`（段级方言渲染入口）过去把命中的方言一路带到文档结尾——`--@dialect pg` 后跟两条 `INSERT OVERWRITE TABLE` 会**两条都**改写成 `DELETE + INSERT`，而 plan 只给第一段记了 `dialect`。现在段修饰符随「那一段」渲染完即清空；`--@block` / `--@loop` 整块是一个节点（体内多行同属一段），区块结束才清空。
 - 错误码:`E_TRANSFORM_EMPTY/PARAM/VALUE`、`E_SINK_EMPTY/UNKNOWN/MODE`、`E_DIALECT_SYNTAX/UNKNOWN/UNSUPPORTED`;lint 另有 `W_DIALECT_UNSUPPORTED` / `E_DANGLING_MODIFIER`(悬挂,error) / `W_MULTI_DIALECT`。
 - **不支持 `--@etl`**(历史注解已废弃):历史文件按未知注解原样透传,不报错。
 
@@ -439,7 +443,7 @@ dialects:
 
 `template` 为自包含注解 SQL 文本；`fragments` 为可选 `{path: content}` 对象（替代文件加载）。供外部 Agent / mcp-watcher 的 `mcp_tool_call` 触发。
 
-请求 `id` 可以是数字或字符串（JSON-RPC 2.0）：服务器按**线上原样**回显（`{"id":"abc-1"}` → `{"id":"abc-1",…}`），只有**没有 id** 的消息才按通知处理、不返回帧（R277；旧实现只认数字 id，字符串 id 的请求一个字节都不回，客户端悬挂到超时）。
+请求 `id` 按 JSON-RPC 2.0 的**规范全集**处理：`String` / `Number` / `null` 都算「有 id」，服务器**逐字原样**回显（`{"id":"abc-1"}` → `{"id":"abc-1",…}`、`{"id":null}` → `{"id":null,…}`、`{"id":1.50}` → `{"id":1.50,…}`、`{"id":4294967297}` 不会被收窄成 `2147483647`），只有**没有 id 成员**的消息才按通知处理、不返回帧。历史坑（均已修）：R277 前只认数字 id，字符串 id 的请求一个字节都不回；R279 前 `"id":null` 被当通知（同样零回帧），且数字 id 经 32 位 `to_int()` 饱和、词形被改写，回执携带的是客户端从未用过的 id（日志里看着「有响应」，却无法配对）。
 
 `vsql_emit` 的 `dialect` 与 CLI 同一套别名归一（`pg`/`postgresql` → postgres、`sparksql` → spark、大小写无关）；未知名或合法但无渲染器的名字（`sqlite`/`oracle`）返回显式错误，不再静默按 spark 渲染（R272）。
 

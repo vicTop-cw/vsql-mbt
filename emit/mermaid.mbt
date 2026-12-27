@@ -99,6 +99,17 @@ fn add_raw(raw_nodes : Array[String], table : String) -> Array[String] {
 ///|
 /// 两遍式第二步: 清洗 → 碰撞检测 → 仅冲突者追加哈希短后缀。
 /// 返回 table → node_id 的映射(所有原始名都有条目)。
+///
+/// R281: 第一版只在 **base id** 之间做冲突检测，因此还留了一个缺口——
+/// 当某张表的 base id 恰好等于另一张表**追加后缀后的 id** 时，两遍式给出的
+/// node id 仍然重复，mermaid/DOT 把两张真表画成同一个节点（USAGE 承诺
+/// 「两张表都保留」）。实测：`ods.users` 与 `ods_users`（base 撞车 →
+/// `ods_users__50yd` / `ods_users__kj3w`）再加第三张真表 `ods_users__50yd`
+/// （base 唯一 → 不加后缀）时，前两者与第三者撞成同一个 id。
+///
+/// 现在追加一步**收敛环**：只要还有重复 id，就把所有卷入重复的条目换成
+/// `<base>__<hash(table#salt)>`（salt 逐轮递增），直到无重复或到达上限。
+/// 每轮都有条目换 id，且 hash 输入包含轮次，故必然收敛。
 fn resolve_node_ids(raw_nodes : Array[String]) -> Array[(String, String)] {
   // 第一步: 全部清洗为 base id
   let base : Array[(String, String)] = []
@@ -120,7 +131,45 @@ fn resolve_node_ids(raw_nodes : Array[String]) -> Array[(String, String)] {
       out.push((t, b))
     }
   }
+  // 第三步: 收敛环——后缀 id 与别的表 base id 撞车时继续加盐重算
+  let mut salt = 0
+  while salt < 64 && has_duplicate_id(out) {
+    salt = salt + 1
+    for idx = 0; idx < out.length(); idx = idx + 1 {
+      let (t, id) = out[idx]
+      if id_count(out, id) >= 2 {
+        let b = mermaid_node_id_base(t)
+        out[idx] = (t, b + "__" + hash_suffix(t + "#" + salt.to_string()))
+      }
+    }
+  }
   out
+}
+
+///|
+/// R281: how many entries carry `id`.
+fn id_count(entries : Array[(String, String)], id : String) -> Int32 {
+  let mut n = 0
+  for (_, x) in entries {
+    if x == id {
+      n = n + 1
+    }
+  }
+  n
+}
+
+///|
+/// R281: true when two entries share a node id.
+fn has_duplicate_id(entries : Array[(String, String)]) -> Bool {
+  let n = entries.length()
+  for i = 0; i < n; i = i + 1 {
+    for j = i + 1; j < n; j = j + 1 {
+      if entries[i].1 == entries[j].1 {
+        return true
+      }
+    }
+  }
+  false
 }
 
 ///|

@@ -56,6 +56,48 @@ test "split_stmt_blocks: block body with blank line stays one node" {
 }
 
 ///|
+/// R282: a block whose lines carry no SQL (directives / comments only) is not
+/// a statement. The old `is_directive_only` ended with `!seen` — `true` only
+/// for empty text, which both call sites had already rejected — so the guard
+/// never fired: a `--@check` / `--@depgate` group separated from its SQL by a
+/// blank line became its own `plan.statements[]` node with `deps: []`.
+test "split_stmt_blocks: directive-only block is not a statement (R282)" {
+  let blocks = @analyze.split_stmt_blocks(
+    @analyze.split_sql_lines(
+      "--@check rowcount >= 1\n--@depgate need=ods.dim\n\nSELECT * FROM ods.a;\n",
+    ),
+  )
+  assert_eq(blocks.length(), 1)
+  assert_true(blocks[0].text.contains("SELECT * FROM ods.a"))
+  assert_false(blocks[0].text.contains("--@check"))
+}
+
+///|
+/// R282: the same ghost-node shape for a **comment**-only block (the old
+/// predicate only knew `--@` lines, so `-- a note` + blank line + SQL landed a
+/// comment-only "statement" in plan.json / plan.db / deps).
+test "split_stmt_blocks: comment-only block is not a statement (R282)" {
+  let blocks = @analyze.split_stmt_blocks(
+    @analyze.split_sql_lines(
+      "-- nightly load note\n/* still a note */\n\nSELECT 1;\n",
+    ),
+  )
+  assert_eq(blocks.length(), 1)
+  assert_true(blocks[0].text.contains("SELECT 1"))
+}
+
+///|
+/// R282: a dangling terminator block (`--}` alone) is dropped, while the BUG-8
+/// rule stays intact: a line that holds SQL **before** `--}` is a statement.
+test "split_stmt_blocks: lone terminator dropped, inline SQL kept (R282)" {
+  let blocks = @analyze.split_stmt_blocks(
+    @analyze.split_sql_lines("--}\n\nSELECT 1 --}\n"),
+  )
+  assert_eq(blocks.length(), 1)
+  assert_true(blocks[0].text.contains("SELECT 1"))
+}
+
+///|
 /// R246: a `;` ending a line inside an open string literal is not a
 /// terminator — the old splitter cut `SELECT 'a;` / `b' AS x;` into two nodes,
 /// handing the plan two halves of one broken statement.

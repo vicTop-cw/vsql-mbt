@@ -300,3 +300,80 @@ test "mcp handle_line answers String-id requests (R277)" {
     "",
   )
 }
+
+///|
+/// R279: the response id must be the id that was **sent**, for every legal
+/// id shape.
+///
+/// - `"id": null` is a request (JSON-RPC 2.0 §4: id MUST be a String, a
+///   Number or NULL when included; the server MUST reply with the same value),
+///   not a notification. The old handler had no `Null` branch, so it took the
+///   notification path and wrote **zero bytes** — measured through the native
+///   stdio bridge, the client waits forever (the R277 String-id symptom,
+///   left open for `null`).
+/// - a numeric id is echoed **verbatim**: the old `n.to_int()` saturated at
+///   Int32, so `4294967297` came back as `2147483647` and `1.5` as `1`. A
+///   frame was sent, but carrying an id the client never used, so the
+///   response could not be matched to its request.
+test "mcp handle_line echoes every legal id shape verbatim (R279)" {
+  // null id -> a frame with "id":null, not silence
+  let null_id = "{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"tools/list\"}"
+  let got = @mcp.handle_line(null_id)
+  assert_eq(got, @mcp.tools_list_response_raw("null"))
+  assert_true(got.has_prefix("{\"jsonrpc\":\"2.0\",\"id\":null,\"result\":{"))
+  // 超出 Int32 的数字 id 原样回显
+  let big = "{\"jsonrpc\":\"2.0\",\"id\":4294967297,\"method\":\"tools/list\"}"
+  assert_true(
+    @mcp.handle_line(big).has_prefix(
+      "{\"jsonrpc\":\"2.0\",\"id\":4294967297,\"result\":{",
+    ),
+  )
+  // 十六位以上整数同样不经 Double 截断
+  let huge = "{\"jsonrpc\":\"2.0\",\"id\":9007199254740993,\"method\":\"tools/list\"}"
+  assert_true(
+    @mcp.handle_line(huge).has_prefix(
+      "{\"jsonrpc\":\"2.0\",\"id\":9007199254740993,\"result\":{",
+    ),
+  )
+  // 小数 id 也原样(JSON-RPC 不推荐,但不能改写成别的 id)
+  let frac = "{\"jsonrpc\":\"2.0\",\"id\":1.5,\"method\":\"tools/list\"}"
+  assert_true(
+    @mcp.handle_line(frac).has_prefix(
+      "{\"jsonrpc\":\"2.0\",\"id\":1.5,\"result\":{",
+    ),
+  )
+  // 原始数字词形原样回显:1.50 不是 1.5、1e3 不是 1000(否则回执里的 id
+  // 与请求方发出的词形不同,匹配只能靠数值巧合)。
+  assert_true(
+    @mcp.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":1.50,\"method\":\"tools/list\"}",
+    ).has_prefix("{\"jsonrpc\":\"2.0\",\"id\":1.50,\"result\":{"),
+  )
+  assert_true(
+    @mcp.handle_line(
+      "{\"jsonrpc\":\"2.0\",\"id\":1e3,\"method\":\"tools/list\"}",
+    ).has_prefix("{\"jsonrpc\":\"2.0\",\"id\":1e3,\"result\":{"),
+  )
+  // 对照:真通知(无 id 成员)仍然一帧不发
+  let note = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
+  assert_eq(@mcp.handle_line(note), "")
+  // 对照:普通数字 / 字符串 id 的回显不变
+  let num = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\"}"
+  assert_true(
+    @mcp.handle_line(num).has_prefix(
+      "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{",
+    ),
+  )
+  let str = "{\"jsonrpc\":\"2.0\",\"id\":\"abc-1\",\"method\":\"tools/list\"}"
+  assert_true(
+    @mcp.handle_line(str).has_prefix(
+      "{\"jsonrpc\":\"2.0\",\"id\":\"abc-1\",\"result\":{",
+    ),
+  )
+  // `null` id 上的未知方法也回错误帧(带 null id),照样不静默
+  let unknown = "{\"jsonrpc\":\"2.0\",\"id\":null,\"method\":\"resources/list\"}"
+  assert_eq(
+    @mcp.handle_line(unknown),
+    "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32601,\"message\":\"method not found: resources/list\"}}",
+  )
+}
