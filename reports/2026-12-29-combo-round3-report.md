@@ -25,7 +25,7 @@
 - `moon fmt --check` exit 0；`moon check --deny-warn` exit 0。
 - `moon test --target all` = wasm 599/599、wasm-gc 599/599、js 599/599、native 612/612（failed 0）；`moon test --target js --release` = 599/599 passed。
 - `moon build --target js` / `--target native` exit 0；JS/native `doctor` all checks passed（version 0.1.7）。
-- 发布：tag `v0.1.7` / mooncakes v0.1.7 / 全新消费项目验证 / GitHub Actions success（结果回填 `docs/acceptance/20261229.md` §6）。
+- 发布：`d88f31bffb5fbd4d61e5f52d4ddac858c02e1356`（tag `v0.1.7`）；mooncakes `vicTop-cw/vsql-mbt@0.1.7` 已发布（moon search 确认）；全新消费项目 `moon add @0.1.7` + `@core.scan`/`@core.render` → `CONSUMER_API_OK SELECT 42;`；GitHub Actions `check` run `52495259870` success（详见 `docs/acceptance/20261229.md` §6）。
 
 ## 清整
 
