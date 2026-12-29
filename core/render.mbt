@@ -872,7 +872,7 @@ pub fn render_run(
 /// `$` 字符(Int 36 转 Char, 避开 JS 后端对 "${" 字面量的模板插值误解析)。
 fn dollar_char() -> Char {
   let c = 36
-  c.to_char().unwrap()
+  c.to_char().unwrap_or('$')
 }
 
 ///|

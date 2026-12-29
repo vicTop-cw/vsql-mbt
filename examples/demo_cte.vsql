@@ -1,0 +1,5 @@
+--@var dt 2026-11-28
+WITH base AS (
+  SELECT order_id, customer_id, total_amount FROM dwh.order_items WHERE dt = '${dt}'
+)
+CREATE TABLE dwh.orders_daily AS SELECT * FROM base WHERE total_amount > 0;

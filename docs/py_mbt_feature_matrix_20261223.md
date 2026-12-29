@@ -153,9 +153,9 @@
 
 | 项 | 所需 fixture | M3 状态 |
 |---|---|---|
-| `_default_run_date` T-1 缺省日 | 无 --date 注入时的缺省日语义（Python T-1 vs MBt CLI 层） | 未覆盖（需滚动时钟语义，见 §16 遗留） |
+| `_default_run_date` T-1 缺省日 | 无 --date 注入时的缺省日语义（Python T-1 vs MBt CLI 层） | **已裁决（2026-12-29，runtime-only）**：编译期不内建时钟；无 `--date` 时日期表达式原样下沉（USAGE §1），由执行层/调用方注入基准日 |
 | `_after_targets` 跨文件 after | --@include 链 + 跨文件 after 目标解析 | **已锁**：367（`file#<名>` + `file#N` 两种寻址 → 真实 DAG 边） |
-| `_file_nodes` 跨文件血缘 | 多文件 include 链的 lineage 完整性 | 部分：367 锁跨文件节点/边；`--@include` 片段内联血缘仍需 render 期解析夹具（见 §16） |
+| `_file_nodes` 跨文件血缘 | 多文件 include 链的 lineage 完整性 | 部分：367 锁跨文件节点/边；`--@include` 片段内联血缘仍需 render 期解析夹具（见 §16，**2026-12-29 明确为已知限制，不纳入本期验收承诺**） |
 | vic_cust_month_profit_wide.vsql / vic_fact_acct_loan_ds.vsql | T0r32 M3 指定的两个真源 fixture（月份串/${DSS}/未知变量/动态表分区/INSERT 列顺序/sink/transform/depgate/parallel_work_id）——**脱敏后抽最小集** | **已落地（合成）**：366 逐项覆盖七个特性点。⚠ 两个真源在仓外，本轮执行受「只在本仓工作区内操作」硬约束不得读取，故按特性清单**合成**同构最小样本（表名/字段全虚构），非真源抽取 |
 
 ## 15. 结论：missing-compile-time 候选（M4 建单依据）
@@ -192,8 +192,8 @@ G1-G5 收官 + R260-R276 巡检批后，vsql-mbt 对 Python 真源的编译期�
 
 | 项 | 为何未做 |
 |---|---|
-| `_default_run_date` T-1 缺省日语义 | 依赖「无 `--date` 时取系统今天−1」的时钟语义；纯编译期对账需要注入时钟，属 CLI/配置层改造，非本轮缺口修复范围 |
-| `--@include` 片段内联的跨文件血缘 | 需 render 期真实文件解析夹具（fixture 目录 + resolve），`run_dag_golden` 不走 render，需另立 harness |
+| `_default_run_date` T-1 缺省日语义 | **2026-12-29 裁决：runtime-only，不补**——编译期不内建系统时钟；无 `--date` 时日期表达式原样下沉（USAGE §1），由执行层/调用方注入基准日 |
+| `--@include` 片段内联的跨文件血缘 | **2026-12-29 明确为已知限制**：需 render 期真实文件解析夹具（fixture 目录 + resolve），本轮不纳入验收承诺；跨文件节点可用 `--@after` 显式建边（367 已锁） |
 
 ---
 

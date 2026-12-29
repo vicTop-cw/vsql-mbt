@@ -1,5 +1,7 @@
 # vsql jvm-runtime(W8)
 
+> **本期验收状态（2026-12-29）**：本目录是**实验性骨架**，不在 README / `docs/competition/项目申报书.md` 的本期基础验收承诺内；下方未勾选项（JDBC 真跑验收、musl mbt CLI 内嵌 jar 打包）与 `SparkExec` 的 `TODO(W8)` 保留为后续工作，不作为本期交付声明。
+>
 > 消费 plan 契约的 JVM 执行载体(AGENTS.md §3:runtime/jvm 内嵌 musl mbt CLI + JDBC 执行核,一核三发行)。本仓**只产出 plan**;本模块只**消费** plan——不实现编译器。
 
 ## 架构

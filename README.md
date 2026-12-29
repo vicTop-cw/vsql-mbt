@@ -5,7 +5,7 @@
 - **编译前端，不连接数据库服务**：编译期只处理 SQL 文本、plan 和诊断；执行与编排属于独立 runtime，不属于本次基础验收承诺。**唯一内置执行例外是 native 构建中的 SQLite `@run` 求值；JS/WASM 构建会明确提示需要 native build，不存在已交付的 js sql.js 执行路径。**
 - **core 零第三方依赖**：本轮承诺并验证 `js` 与 `native` 两条测试轴；浏览器 playground 与 MCP 为附加能力，不作为本次验收的必要条件。
 - **透传原则**：未识别语句原样输出并打 `pass_through` 标记——宁可少解析，不可阻断真实工作流。
-- **示例全部脱敏**；许可证 Apache-2.0；[mooncakes](https://mooncakes.io/packages/vicTop-cw/vsql-mbt) 当前已发布 `v0.1.5`（与 `moon.mod` 同版；CLI 方言校验加固：`preflight`/`dialect-diff` 未知方言显式拒绝；doctor 样例扩充）。仓库 GitHub：`vicTop-cw/vsql-mbt`。
+- **示例全部脱敏**；许可证 Apache-2.0；[mooncakes](https://mooncakes.io/packages/vicTop-cw/vsql-mbt) 当前已发布 `v0.1.6`（与 `moon.mod` 同版；包含 R282/R284/R285/R286 巡检与验收前收尾修复）。仓库 GitHub：`vicTop-cw/vsql-mbt`。
 
 ## 命名：vsql 的 v = virtual（虚拟）
 
@@ -34,7 +34,7 @@ node _build/js/debug/build/adapters/cli/cli.js doctor
 node _build/js/debug/build/adapters/cli/cli.js emit-sql examples/daily_etl.vsql --dialect spark
 ```
 
-`doctor` 不读写用户目录中的样例文件，精确检查 Spark/PG 输出、plan JSON 和 lint error 闸门。上述命令需要 MoonBit 工具链；**工具链版本要求：moonc ≥ 1.0.0-rc3（配套 moon ≥ 0.1.20261207）**，低于该版本请先升级工具链再执行 quickstart。**解压即用的多平台黑盒包、p3 普通账号和 Linux 静态二进制仍在实验阶段，不是本文承诺的已验证能力。**
+`doctor` 不读写用户目录中的样例文件，精确检查 Spark/PG 输出、plan JSON 和 lint error 闸门。上述命令需要 MoonBit 工具链；**工具链版本要求（对齐官方验收门槛）：`moonc ≥ 1.0.0-rc3`（配套 `moon ≥ 0.1.20261207`）**；本仓库 GitHub Actions 在 `moon 0.1.20261218` / `moonc v1.0.0-rc3+59b6157b9` 上实测 `check` 通过（run 52444969080），低于该门槛未验证。**解压即用的多平台黑盒包、p3 普通账号和 Linux 静态二进制仍在实验阶段，不是本文承诺的已验证能力。**
 
 浏览器 playground（零构建依赖，纯静态页 + moon 产出的 js）：
 
@@ -138,7 +138,7 @@ graph TD
 
 编译器获取途径（子项目内二选一）：`VSQL_CLI_JS` 环境变量指向 cli.js，或解压 `vsql-cli-*-js.zip` 黑盒包到子项目目录。
 
-**cli.js 运行时兼容承诺**：随包分发之 cli.js 承诺在 Node.js 18 LTS 及以上运行（当前实测 Node 25 通过）；不依赖任何 npm 依赖，Node 25+ 出现 breaking change 时按主版本评估修复。
+**cli.js 运行时兼容承诺**：随包分发之 cli.js 承诺在 Node.js 18 LTS 及以上运行（本机实测 Node v25.2.1；Node 18 本轮未现场复验）；不依赖任何 npm 依赖，Node 25+ 出现 breaking change 时按主版本评估修复。
 
 ## 状态与验收边界（2026-12-29）
 
@@ -151,6 +151,15 @@ graph TD
 - `runtime/jvm/` 与 `runtime/jvm/acceptance/`：JDBC/Spark 的独立 runtime 和验收程序，不是统一 CLI 的多数据库执行能力；历史本地真跑记录不代表所有环境可复现，JVM 入口仍有 skeleton 提示。
 - Linux musl 静态二进制、CentOS 7/p3 普通账号、Node 环境、Java 8/Spark 2.4.3 兼容、通用黑盒 zip：实验或后续工作，未完成本轮验收。
 - 不承诺完整 Spark SQL AST、任意 SQL 无损迁移、调度编排或生产落地。
+
+**已知限制（明示，不纳入本期验收承诺）**：
+
+- MCP 仅 stdio 传输，HTTP/SSE 未实现（`docs/ARCHITECTURE.md` §6）。
+- `--@var` 字符串函数 `pad` / `pad_left` / `pad_right` 仅支持 `(s, w)` 两参形态，三参自定义填充形态会按 lenient 原样透传（`USAGE.md` §4）。
+- `run` 子命令只内嵌执行 sqlite（默认方言）；`@run_pg` / `@run_mysql` / `@run_oracle` / `@run_spark` 按契约交对应 runtime 求值。
+- 不传 `--date` 时日期表达式原样下沉，由执行层/调用方注入基准日（不内建系统 T-1 时钟；见 `USAGE.md` §1 与 `docs/py_mbt_evidence_matrix_20261224.md` 的 2026-12-29 裁决）。
+- `--@include` 片段内联的血缘覆盖仍为部分（见 `docs/py_mbt_feature_matrix_20261223.md` §16）；跨文件节点可用 `--@after` 显式建边。
+- 性能 50ms 是 release 目标准线而非阻断门禁；`tests/perf_test.mbt` 只记录基准，不参与验收断言（见 `docs/ARCHITECTURE.md` §4）。
 
 CI 的必需检查固定为 Ubuntu + MoonBit latest（CN 镜像安装）的 `moon check --deny-warn`、JS/native 构建与测试、CLI doctor；格式检查为 advisory（权威门禁在提交钩子 `.githooks/pre-commit`）；musl workflow 为手动实验，不是验收门禁。实际通过情况以 GitHub Actions 的目标提交记录和 `docs/acceptance/20261229.md` 为准。
 

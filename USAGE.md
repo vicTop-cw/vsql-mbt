@@ -1,6 +1,6 @@
 # vsql-mbt 使用指南（USAGE）
 
-CLI 入口（JS 后端，随包 cli.js 承诺 Node.js 18 LTS 及以上；本机实测 Node 25）：
+CLI 入口（JS 后端，随包 cli.js 承诺 Node.js 18 LTS 及以上；本机实测 Node v25.2.1，Node 18 本轮未现场复验）：
 
 ```sh
 moon build --target js

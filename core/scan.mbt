@@ -918,7 +918,7 @@ fn ascii_lower(s : String) -> String {
   for ch in s {
     let code = ch.to_int()
     if code >= 65 && code <= 90 {
-      sb.write_char((code + 32).to_char().unwrap())
+      sb.write_char((code + 32).to_char().unwrap_or(ch))
     } else {
       sb.write_char(ch)
     }

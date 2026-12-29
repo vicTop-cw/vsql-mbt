@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-29
+
+### 验收前收尾（2026-12-29，R286 / 官方验收门槛对齐）
+
+- **playground 跟踪产物过期**：`playground/playground.js` 停留在 R276（211 KB），与当前源码构建产物（675 KB）不一致，直开 `index.html` 会运行旧逻辑（缺 R277–R284 的 PG fail-closed/段方言作用域等修复）。现按当前源码重新构建并提交 bundle，`playground/build.sh` 产物与之一致。
+- **演示模板补齐**：新增 `examples/demo_cte.vsql`、`examples/demo_bad.vsql`；`docs/demo-script.md` 的命令路径、checklist 与真实输出按实跑对齐（含 W_UNCOVERED_DEP / W_VAR_LINE_DEPRECATED / preflight 尾部行）。
+- **历史文档防误导**：`docs/acceptance/20261214.md`、`docs/competition/review-gap-report-20261211.md`、`docs/competition/初审缺口诊断报告-20261211.md` 顶部加历史快照 banner；`docs/competition/vsql_contest_conservative_acceptance_plan.md` §五 清单按 2026-12-29 实测回写（未完成项保留并注明原因）。
+- **工具链与运行时口径**：README 对齐官方验收门槛 `moonc ≥ 1.0.0-rc3`（CI 实测 `moon 0.1.20261218` / `moonc v1.0.0-rc3+59b6157b9`，见 run 52444969080）；AGENTS/README/USAGE/demo-script 的 Node 口径统一（对外承诺 Node.js 18 LTS+，本机实测 v25.2.1，Node 18 未现场复验）；README 增补「已知限制」节（MCP stdio-only / pad 三参未实现 / run 只内嵌 sqlite / 无 --date 不取 T-1 / include 血缘 partial / 50ms 非门禁）。
+- **性能输出去噪**：`tests/perf_test.mbt` 只记录基线，不再在普通测试输出打印 `[ALARM]`（改为描述性 `within/above-50ms-target(non-gating)`）；2026-12-29 release js 实测 pipeline mean≈57.6ms / no-json≈46.9ms，`docs/ARCHITECTURE.md` 明确 50ms 是 release 目标准线、未宣称达标。
+- **runtime/jvm 边界明示**：`runtime/jvm/README.md` 顶部标注实验骨架、不在本期验收承诺；未勾项（JDBC 真跑验收、musl mbt CLI 内嵌 jar 打包、SparkExec TODO(W8)）留后续；AGENTS §9 加验收范围注记。
+- **Clip 对齐遗留裁决**：`docs/py_mbt_evidence_matrix_20261224.md` / `feature_matrix_20261223.md` 记录 2026-12-29 裁决——并行/串行 loop 双上限不补（编译期 >100 降 dynamic + >5000 E_LOOP_LIMIT 已覆盖，串行 100 是运行期保护归 runtime）；`_default_run_date` T-1 缺省日归 runtime-only（无 `--date` 原样下沉，USAGE §1 已文档化）；`--@include` 跨文件血缘 partial 明示为已知限制。
+- **警告与静态扫描候选**：`adapters/cli/sqlite_ffi_test.native.mbt` 8 处未限定 `sqlite_eval` 改为 `@cli.sqlite_eval` 消除 warning 0025；`core/render.mbt` / `core/scan.mbt` / `analyze/deps.mbt` / `analyze/lint.mbt` / `emit/mermaid.mbt` 5 处 `to_char().unwrap()` 改 `unwrap_or` 或字符迭代（fist-mbt issue_scan 自研包 0 high）。
+- 发布：版本 0.1.6（`moon.mod` / `CLI_VERSION` / CHANGELOG 首段一致，tag `v0.1.6`，mooncakes 发布）；全量门 fmt/check/test --target all/build js+native/doctor 见 `docs/acceptance/20261229.md`。
+
 ### 验收前收尾（2026-12-29，R285）
 
 - **合并冲突残留（高）**：`00e7945` 并入 decl 分支后 `.gitignore` 保留了两处 `<<<<<<< HEAD ... ======= ... >>>>>>>` 冲突标记；`.github/workflows/stable_check.yml` 出现两次 toolchain 安装、阻断与 advisory 两份 `moon fmt --check`、两次 build，`musl-static.yml` 重复 `name:`/`runs-on:` 键。现恢复为单一可读配置：阻断门禁 = `moon check --deny-warn` + `moon build --target js/native` + `moon test --target js/native` + JS CLI doctor；格式检查仅 advisory（权威在 `.githooks/pre-commit`）；musl 保持手动实验；`.gitignore` 合并两侧忽略规则。

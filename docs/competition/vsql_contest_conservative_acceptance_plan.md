@@ -172,19 +172,21 @@
 
 **门禁**：申报书的每项“已实现/已验证”都能在验收报告中找到对应命令或公开 run；找不到的句子删除或改为“计划中”。
 
-## 五、验证清单（完成定义）
+## 五、验证清单（完成定义；2026-12-29 按实测回写）
 
-- [ ] 实际 Proposal 已核对；范围调整如需赛方确认，已有书面结果。
-- [ ] 权威申报书为一页，7 项齐全，3 个场景完整，无“五方言/四库都能跑/p3 已通用”等越界表述。
-- [ ] `emit-sql` 的 Spark/PG/非法方言行为有测试且实测通过。
-- [ ] `doctor` 在隔离目录完成精确检查，不覆盖用户文件。
-- [ ] 干净 checkout 上 `moon check`、build、js/native tests 通过。
-- [ ] GitHub 目标提交的必需 CI 至少一次 success；实验性 musl 不混入承诺。
-- [ ] 黑盒 zip 在空目录按 README 复现，SHA256/manifest 齐全。
-- [ ] MoonBit 库在全新消费项目中完成一次 API 调用。
-- [ ] README、USAGE、CHANGELOG、tag、mooncakes 与申报书口径一致。
-- [ ] 验收报告记录真实 SHA、版本、环境、结果与限制，无内部敏感信息。
-- [ ] 本月新增贡献有提交记录支撑；没有空提交、重复提交或把历史成果冒充本月新增。
+> 本清单原写于 2026-12-14；2026-12-29 按当次实测回写勾选与备注，未完成项保留 `[ ]` 并注明原因。最新证据见 `docs/acceptance/20261229.md`。
+
+- [ ] 实际 Proposal 已核对；范围调整如需赛方确认，已有书面结果。**（未完成：需参赛者提供实际提交件/官方反馈；仓库内无原件）**
+- [x] 权威申报书为一页，7 项齐全，3 个场景完整，无“五方言/四库都能跑/p3 已通用”等越界表述。**（`docs/competition/项目申报书.md` / `project-proposal.md` 已对齐；根目录旧副本已改指针）**
+- [x] `emit-sql` 的 Spark/PG/非法方言行为有测试且实测通过。**（2026-12-29：spark/postgres/mysql rc=0；oracle exit=1 `E_DIALECT_UNSUPPORTED`）**
+- [x] `doctor` 在隔离目录完成精确检查，不覆盖用户文件。**（JS/native doctor all checks passed；纯内存实现，见 `adapters/cli/cli.mbt` doctor_main）**
+- [x] 干净 checkout 上 `moon check`、build、js/native tests 通过。**（本地全量门禁 + GitHub Actions `check` success；CI 实测 moonc v1.0.0-rc3+59b6157b9）**
+- [x] GitHub 目标提交的必需 CI 至少一次 success；实验性 musl 不混入承诺。**（run 52444156816 / 52444969080 success；后续 0.1.6 提交见验收记录）**
+- [ ] 黑盒 zip 在空目录按 README 复现，SHA256/manifest 齐全。**（未完成：`scripts/pack.py` 存在但本轮未做空目录打包复现；P1）**
+- [ ] MoonBit 库在全新消费项目中完成一次 API 调用。**（未完成：需 0.1.6 发布后用全新项目 `moon add` 验证；发布后补）**
+- [x] README、USAGE、CHANGELOG、tag、mooncakes 与申报书口径一致。**（0.1.6 发布后对齐；见 `docs/acceptance/20261229.md`）**
+- [x] 验收报告记录真实 SHA、版本、环境、结果与限制，无内部敏感信息。**（见 `docs/acceptance/20261229.md`）**
+- [x] 本月新增贡献有提交记录支撑；没有空提交、重复提交或把历史成果冒充本月新增。**（`git log --since=2026-12-01` 可按主题复算；CHANGELOG `0.1.6` 汇总）**
 
 ## 六、风险与处理
 

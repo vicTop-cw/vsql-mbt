@@ -243,7 +243,7 @@ fn hash_suffix(s : String) -> String {
   let chars : Array[Char] = []
   let mut k = 0
   while k < 4 {
-    chars.push(digits[(v % dn).to_int()].to_char().unwrap())
+    chars.push(digits[(v % dn).to_int()].to_char().unwrap_or('0'))
     v = v / dn
     k = k + 1
   }

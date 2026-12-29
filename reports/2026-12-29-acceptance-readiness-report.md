@@ -38,3 +38,9 @@
 
 - 超额修复：`.gitignore` 并集冲突标记、CI workflow 重复步骤/重复 YAML 键与双格式门禁口径。
 - 来源：`git log`、`git status`、`gh run list/view`、fist-mbt MCP 0.3.17（`task_stats`/`list`/`get`/`agent_acl_grant`/`claim`/`heartbeat`）、`moon version --all` / `moon test --target all` / CLI 实测输出。
+
+## R286：官方验收门槛对齐与 10 项遗留清零（2026-12-29）
+
+- 官方验收要求落地：`moonc ≥ 1.0.0-rc3` 已在 GitHub Actions latest 工具链实测通过（`moon 0.1.20261218` / `moonc v1.0.0-rc3+59b6157b9`，run 52444969080；0.1.6 由同一 workflow 复跑），README 版本门槛/Node 口径/CI 说明统一；README 增补已知限制节。
+- 10 项遗留全部处置：playground bundle 重建并提交（676,180 字节，与构建产物一致）；新增 `examples/demo_cte.vsql` / `examples/demo_bad.vsql` 并对齐 demo-script 输出；历史验收/诊断文档加 banner；acceptance plan §五 按实测回写；性能测试输出改非阻塞标签并在 ARCHITECTURE 记录 release 实测（pipeline≈57.6ms / no-json≈46.9ms，50ms 仅目标未宣称达标）；runtime/jvm README 顶部标注实验骨架不在验收承诺（AGENTS §9 加注）；Clip 对齐残留裁决（并行/串行双上限不补、`_default_run_date` runtime-only、include 血缘 partial）；native 测试 8 处 `@cli.sqlite_eval` 去 warning 0025；5 处 `to_char().unwrap()` 改安全形态（issue_scan 自研包 0 high）；本地 `temp/` 与 scenario2/3/4/out 共 13 项 ignored 运行产物清理。
+- 版本与发布：`moon.mod` / `CLI_VERSION` / CHANGELOG 统一为 `0.1.6`；tag `v0.1.6` + mooncakes 发布；详细发布结果/CI 链接见 `docs/acceptance/20261229.md` §6。

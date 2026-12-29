@@ -1,7 +1,7 @@
 # vsql-mbt 5 分钟演示脚本（docs/demo-script.md）
 
 > 用途：赛事录屏。全新机器按 README 5 分钟内跑通。全程零执行、零数据库连接、示例全部脱敏。
-> 前置：装好 MoonBit 工具链（`moon --version` 能跑）与 Node 20+。仓库 clone 后先 `moon fetch`。
+> 前置：装好 MoonBit 工具链（`moonc ≥ 1.0.0-rc3`；`moon --version` 能跑）与 Node.js 18 LTS+（本机实测 v25.2.1）。仓库 clone 后先 `moon fetch`。
 > 旁白节奏：每个镜头先说"我要看什么"，再敲命令，再点输出里的关键点。总时长约 5 分钟。
 
 ## 镜头 0（:00–:30）开场 + 定位
@@ -111,7 +111,7 @@ graph LR
 
 ## 镜头 2（1:40–2:50）模板 B：CTE + CTAS（多方言迁移）→ dialect + dialect-diff
 
-模板 B（脱敏，新建 `demo_cte.vsql`）：
+模板 B（脱敏，仓库自带 `examples/demo_cte.vsql`）：
 
 ```vsql
 --@var dt 2026-11-28
@@ -124,8 +124,8 @@ CREATE TABLE dwh.orders_daily AS SELECT * FROM base WHERE total_amount > 0;
 命令 1：同一模板，Spark 与 PostgreSQL 各渲染一次。
 
 ```sh
-node _build/js/debug/build/adapters/cli/cli.js dialect demo_cte.vsql --dialect spark
-node _build/js/debug/build/adapters/cli/cli.js dialect demo_cte.vsql --dialect postgres
+node _build/js/debug/build/adapters/cli/cli.js dialect examples/demo_cte.vsql --dialect spark
+node _build/js/debug/build/adapters/cli/cli.js dialect examples/demo_cte.vsql --dialect postgres
 ```
 
 真实输出（两方言 emit 相同——W3 的 transform 对两方言恒等）：
@@ -140,7 +140,7 @@ CREATE TABLE dwh.orders_daily AS SELECT * FROM base WHERE total_amount > 0;
 命令 2：差异对照报告。
 
 ```sh
-node _build/js/debug/build/adapters/cli/cli.js dialect-diff demo_cte.vsql
+node _build/js/debug/build/adapters/cli/cli.js dialect-diff examples/demo_cte.vsql
 ```
 
 真实输出（节选）：
@@ -166,7 +166,7 @@ node _build/js/debug/build/adapters/cli/cli.js dialect-diff demo_cte.vsql
 
 ## 镜头 3（2:50–4:00）模板 C：坏模板 → lint + preflight（错误定位）
 
-模板 C（脱敏，新建 `demo_bad.vsql`）：
+模板 C（脱敏，仓库自带 `examples/demo_bad.vsql`）：
 
 ```vsql
 --@var dt 2026-11-28
@@ -177,7 +177,7 @@ SELECT x FROM dwh.t1;
 命令 1：lint，故意暴露未闭合循环 + 全表扫描。
 
 ```sh
-node _build/js/debug/build/adapters/cli/cli.js lint demo_bad.vsql; echo "exit=$?"
+node _build/js/debug/build/adapters/cli/cli.js lint examples/demo_bad.vsql; echo "exit=$?"
 ```
 
 真实输出（exit=1）：
@@ -185,6 +185,8 @@ node _build/js/debug/build/adapters/cli/cli.js lint demo_bad.vsql; echo "exit=$?
 ```text
 E:2 E_LOOP_UNCLOSED loop `i` opened at line 2 is not closed with --@endloop
 W:1 W_FULL_TABLE_SCAN statement reads a table without a partition-like predicate (dt/ds/pt)
+W:2 W_UNCOVERED_DEP table read but not covered by --@after chain: dwh.t1
+W:1 W_VAR_LINE_DEPRECATED --@var line form is deprecated; use the block form `--@var { NAME <- 'value' --}`
 ```
 
 旁白："行号、错误码、可读原因都给到了——未闭合的 `--@loop` 是 error 级，全表扫描是 warning 级。有 error 就非 0 退出，CI 能直接拦。"
@@ -192,7 +194,7 @@ W:1 W_FULL_TABLE_SCAN statement reads a table without a partition-like predicate
 命令 2：preflight（fist-mbt 接入门）。
 
 ```sh
-node _build/js/debug/build/adapters/cli/cli.js preflight demo_bad.vsql; echo "exit=$?"
+node _build/js/debug/build/adapters/cli/cli.js preflight examples/demo_bad.vsql; echo "exit=$?"
 ```
 
 真实输出（exit=1，与 lint 同源，但在**原始文本**上跑，不因渲染失败中止）：
@@ -200,6 +202,9 @@ node _build/js/debug/build/adapters/cli/cli.js preflight demo_bad.vsql; echo "ex
 ```text
 E:2 E_LOOP_UNCLOSED loop `i` opened at line 2 is not closed with --@endloop
 W:1 W_FULL_TABLE_SCAN statement reads a table without a partition-like predicate (dt/ds/pt)
+W:2 W_UNCOVERED_DEP table read but not covered by --@after chain: dwh.t1
+W:1 W_VAR_LINE_DEPRECATED --@var line form is deprecated; use the block form `--@var { NAME <- 'value' --}`
+sink: 0 / transform: 0 / dialect:
 ```
 
 旁白："这正是 fist-mbt 在任务 publish 前的拦截门——非法注解任务在这里被结构化拒绝，原因带行号。"
@@ -223,15 +228,15 @@ cd playground && ./build.sh   # = moon build --target js + 拷贝 bundle
 
 ## 附录：录屏前 checklist
 
-- [ ] `moon --version` 正常；`node --version` ≥ 20。
+- [ ] `moonc ≥ 1.0.0-rc3` 且 `moon --version` 正常；`node --version` 正常（Node.js 18 LTS+；本机实测 v25.2.1）。
 - [ ] `moon fetch` 拉齐依赖（async / x）。
 - [ ] `moon build --target js` 成功，`_build/js/debug/build/adapters/cli/cli.js` 存在。
-- [ ] 三个 demo 模板就位：`examples/daily_etl.vsql`（自带）、`demo_cte.vsql`、`demo_bad.vsql`。
+- [ ] 三个 demo 模板就位：`examples/daily_etl.vsql`、`examples/demo_cte.vsql`、`examples/demo_bad.vsql`。
 - [ ] `playground/build.sh` 跑通，`playground/index.html` 能在浏览器打开。
 - [ ] mermaid 渲染器备好（graph 镜头用）。
 - [ ] 镜头内所有表名/库名均为脱敏占位（`dwh` / `ods` / `t1` / `t0` 等），无生产库表字段。
 
-## 附录：模板 B / C 文件内容（照抄即可）
+## 附录：模板 B / C 文件内容（已入库 `examples/`，以下为内容对照）
 
 `demo_cte.vsql`：
 

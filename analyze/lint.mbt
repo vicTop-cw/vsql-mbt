@@ -1044,7 +1044,7 @@ fn loop_save_findings(
     // 就报出来，别让代码跑到写盘才炸。
     if seg.kind == "loop" && seg.name != "" {
       let dollar_i = 36
-      let dollar = dollar_i.to_char().unwrap()
+      let dollar = dollar_i.to_char().unwrap_or('$')
       let bound = loop_binding_var(doc, seg.name)
       let placeholder = dollar.to_string() + "{" + bound + "}"
       let mut loop_mode = ""

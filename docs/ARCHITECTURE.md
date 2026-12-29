@@ -112,7 +112,7 @@ Document { segments, vars, checks, includes, saves, loops }
 - **方言快照**：同一模板分别 Spark/PG/MySQL emit（MySQL 为 R222 扩展），锁定差异（W3 diff 对照 golden 415）。
 - **错误快照**：非法注解、未闭合循环、未定义变量，断言行号与错误码（golden 3xx / preflight golden 4xx）。
 - **双后端**：CI 同时 `moon test --target js` 与 `moon test --target native`；core/analyze/dialect/emit 的纯函数两边都跑，验证"成为依赖"（fist-mbt native 能 import core）。
-- **性能基线**（`tests/perf_*`）：1000 行模板编译耗时，记录不阻断（PLAN §4 判据 < 50ms，Node 20+）。
+- **性能基线**（`tests/perf_*`）：1000 行模板编译耗时**仅记录、不阻断、非验收门禁**；PLAN §4 的 50ms 是 release 目标准线。2026-12-29 release js 实测 pipeline mean≈57.6ms / no-json≈46.9ms，debug 更慢（见 `docs/acceptance/20261229.md`）；未优化到 50ms 以下，不宣称性能达标。
 - **数据合规**：`examples/` 与 `tests/golden/` 禁用生产库表字段；提交前关键词扫描。
 
 ## 5. 与 fist-mbt 的集成

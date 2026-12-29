@@ -141,8 +141,8 @@
 |---|---|---|
 | **already** | ~45 项 | 注解文法 15 + 变量日期 5 + render guard 4 + 残留占位 3 + loop 约束 4 + strict 2 + depgate 5 + sink 3 + plan 4 + DAG 6 + 方言 4 + 错误码 4 |
 | **runtime-only-out-of-scope** | ~8 项 | dry_run/check=False（运行期）/ 真 sink 执行 / Job 运行态 / _dialect_conn 真连接 / E_DIALECT_RUNTIME |
-| **needs-fixture** | 1 项 | `_default_run_date` T-1 缺省日（M3 fixture 366 已覆盖月份串，T-1 缺省待核） |
-| **needs-owner 裁决** | 1 项 | **并行/串行双上限区分**（Python :1276 并行 5000/串行 100 双拒绝 vs vsql-mbt 统一 5000 + 100 static 降级——编译期语义 vs 运行期语义边界，owner 定夺是否补） |
+| **needs-fixture** | 0 项（2026-12-29 裁定，见 §14） | `_default_run_date` T-1 缺省日：编译期不内建系统时钟，无 `--date` 时日期表达式原样下沉（USAGE §1 已文档化），由执行层/调用方注入基准日 → 归入 runtime-only-out-of-scope（已裁决，不再待核） |
+| **needs-owner 裁决** | 0 项（2026-12-29 裁定，见 §14） | **并行/串行双上限区分**：裁定**不补**（编译期前端 >100 降级 dynamic、>5000 E_LOOP_LIMIT 已覆盖；100 拒绝是运行期保护，前端不应因循环大拒），运行期由 runtime 负责 |
 | **missing-compile-time** | **0 项** | M4 已收口三缺口（E_SINK_BLOCK/E_TRANSFORM_BLOCK/E_DIALECT_BLOCK + W_NO_SEGMENT，c892969）——**本轮无新确证编译期缺口** |
 
 ### T0r35 三未验证项最终答案（轮2/轮3 自验）
@@ -153,9 +153,9 @@
 
 ### 唯一待 owner 裁决项
 
-**并行/串行双上限区分**：Python :1276 `limit = 5000 if parallel_work_id else 100`（并行享 5000，串行限 100，都是拒绝上限）；vsql-mbt 统一 5000（E_LOOP_LIMIT 拒绝）+ 100（static/dynamic 降级，非拒绝）。**问题**：vsql-mbt 是否需要补「并行 loop 上限区分」？
-- **倾向不补**：vsql-mbt 是编译期前端，loop 上限是运行期展开策略（static/dynamic 降级已覆盖大循环场景）；Python 的 100 拒绝上限是运行期保护（防串行模板爆炸），vsql-mbt 降级不拒绝更合理（编译期不该因循环大就拒）。
-- **若补**：需 owner 明确「编译期是否该拒大串行循环」——当前降级语义（>100 降 dynamic）已是不拒绝的宽处理。
+**并行/串行双上限区分（2026-12-29 已裁决：不补，关闭）**：Python :1276 `limit = 5000 if parallel_work_id else 100`（并行享 5000，串行限 100，都是拒绝上限）；vsql-mbt 统一 5000（E_LOOP_LIMIT 拒绝）+ 100（static/dynamic 降级，非拒绝）。
+- **裁决**：不补「并行/串行双上限区分」。vsql-mbt 是编译期前端，loop 上限是运行期展开策略（static/dynamic 降级已覆盖大循环场景）；Python 的 100 拒绝上限是运行期保护（防串行模板爆炸），vsql-mbt 降级不拒绝更合理（编译期不该因循环大就拒）。
+- **附：`_default_run_date` T-1 缺省日（2026-12-29 已裁决：runtime-only）**：编译期不内建系统时钟；不传 `--date` 时日期表达式原样下沉（USAGE §1），由执行层/调用方注入基准日，不再要求复刻 Python 的 T-1 缺省。
 
 ---
 *T0r35 由监工直接落地（actus 通道两次委派 deveco 失败：needs_login → 空转 259s）。*

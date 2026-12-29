@@ -76,7 +76,7 @@
 
 ## 5. 工具链与门禁
 
-**版本地板**：MoonBit `0.1.20261207`（454d7df）；JS 后端需 Node ≥ 24（本机实测 v25.2.1）。
+**版本地板**：MoonBit `0.1.20261207`（454d7df）；官方验收要求 `moonc ≥ 1.0.0-rc3`——GitHub Actions 实测 `moon 0.1.20261218` / `moonc v1.0.0-rc3+59b6157b9` 通过 `check`（run 52444969080）。JS 后端本机开发环境实测 Node v25.2.1；对外兼容承诺见 README（Node.js 18 LTS+，Node 18 本轮未现场复验）。
 
 ```sh
 moon fmt                     # 格式
@@ -132,6 +132,8 @@ moon test --target all --release
 | W7 | plan 落库 + 血缘辅助 + lint 规则 + severity 配置 | 311–314、319–321、324–326 绿 |
 | W8-0 | **1h spike**：native `-static` + `sqlite3.c` amalgamation 静态链接实证 | 无 libsqlite3 的干净容器可跑 `@run` |
 | W8 | 再渲染幂等 + native CLI 吐 plan.json + **jvm-runtime（内置 `runtime/jvm/`）** + `@run` 家族实证 + 分发 | 两次渲染逐字节一致；每方言 3 用例通过 |
+
+> **验收范围注记（2026-12-29）**：W8 中的 jvm-runtime / JDBC 真跑 / 分发增强不纳入本期基础验收承诺（见 README「状态与验收边界」、`runtime/jvm/README.md` 状态 banner 与 `docs/acceptance/20261229.md`）；本期只保证 MoonBit 编译前端库、Spark/PostgreSQL 两个必验方言（MySQL 为 R222 扩展实现）、CLI 与测试。
 
 ---
 

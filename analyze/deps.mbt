@@ -1680,14 +1680,18 @@ fn strip_quotes(s : String) -> String {
       return inner
     }
     let sb = StringBuilder()
-    let m = inner.length()
+    let chars : Array[Char] = []
+    for ch in inner {
+      chars.push(ch)
+    }
+    let m = chars.length()
     let mut i : Int32 = 0
     while i < m {
-      if inner[i] == 0x27 && i + 1 < m && inner[i + 1] == 0x27 {
+      if chars[i] == '\'' && i + 1 < m && chars[i + 1] == '\'' {
         sb.write_char('\'')
         i = i + 2
       } else {
-        sb.write_char(inner[i].to_char().unwrap())
+        sb.write_char(chars[i])
         i = i + 1
       }
     }
