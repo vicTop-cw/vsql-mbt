@@ -297,3 +297,7 @@ R288 / T0r42 组合链第 2/3 轮（openseek）：寻虫发现 main 包测试布
 ## 2026-12-29T09:50:00Z
 
 R289 / T0r43 组合链第 3/3 轮（openseek）：寻虫发现两处收尾缺陷——`USAGE.md` §5/§8 示例仍引用不存在的 `/tmp/lint_demo.vsql` 且输出只有 2 行（实际 `examples/demo_bad.vsql` 还有 W_UNCOVERED_DEP / W_VAR_LINE_DEPRECATED，preflight 多 sink 行）；R287/R288 后 main 与 mooncakes 0.1.6 再次漂移；另有 scenario5 `_build`/`.mooncakes` 与 runtime/jvm acceptance `lib`/`build` ignored 残留。修复：USAGE 示例改 `examples/demo_bad.vsql` 并补实测输出；版本统一 0.1.7（moon.mod/CLI_VERSION/CHANGELOG/ pack.py fallback/README/申报书/立项卡/验收记录；playground bundle 随 0.1.7 同步）；清理上述 ignored 缓存。全量实测：fmt --check/check --deny-warn、test --target all = wasm 599/wasm-gc 599/js 599/native 612 全绿、test --target js --release 599/599、build js+native、doctor js+native (0.1.7) 全绿。发布 tag v0.1.7 + mooncakes + 消费验证 + CI 结果回填验收记录。三轮 combo chain T0r41/T0r42/T0r43 完成；报告 reports/2026-12-29-combo-round3-report.md。
+
+## 2026-12-29T10:15:00Z
+
+R290 / T0r44 组合链第 1/3 轮（新一轮，openseek）：寻虫发现 `scripts/run_dag_check.sh` 注释承诺“js 后端为权威门禁”却写了裸 `moon test`，而 moon.mod `preferred_target = "wasm"` ⇒ 实际只跑 wasm（假绿风险）；以及验收计划 §五 证据仍停留 v0.1.6。修：脚本改 `moon test --target js` 并注释 preferred_target 陷阱；验收计划清单更新到 v0.1.7（runs 52495259870/52495682579、tag d88f31b、消费 0.1.7、CHANGELOG 0.1.7；黑盒 zip 保留并注本机无 python）。验证：fmt --check/check --deny-warn/test --target all（599/599/599/612）/test --target js（599）/build js 全绿。报告 reports/2026-12-29-combo-round4-report.md；BUG-146。

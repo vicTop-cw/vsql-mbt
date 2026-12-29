@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 巡检修复（2026-12-29，R290 / 组合链第 1 轮）
+
+- **`scripts/run_dag_check.sh` 测试目标与注释不一致（高，假绿风险）**：脚本注释写“js 后端为权威门禁”，但实际 `moon test` 不带 `--target`；而 `moon.mod` 的 `preferred_target = "wasm"`，所以默认只跑 wasm，js 权威门禁未执行。现改为 `moon test --target js` 并在注释说明。
+- **验收计划清单停留在 v0.1.6 证据**：`docs/competition/vsql_contest_conservative_acceptance_plan.md` §五仍引用 run 52457042669 / mooncakes 0.1.6 / tag 8d41b7d / CHANGELOG 0.1.6；现更新为 v0.1.7（run 52495259870 + docs run 52495682579、tag `v0.1.7` = `d88f31b`、消费项目 0.1.7、CHANGELOG 0.1.7，黑盒 zip 保留未做并注明本机无 python）。
+- 验证：`moon fmt --check`/`moon check --deny-warn`/`moon test --target all` 全绿；`moon test --target js` 599/599；`moon build --target js` 通过；报告 `reports/2026-12-29-combo-round4-report.md`。
+
 ## [0.1.7] - 2026-12-29
 
 ### 巡检修复（2026-12-29，R289 / 组合链第 3 轮）

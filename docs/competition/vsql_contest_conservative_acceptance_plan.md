@@ -181,12 +181,12 @@
 - [x] `emit-sql` 的 Spark/PG/非法方言行为有测试且实测通过。**（2026-12-29：spark/postgres/mysql rc=0；oracle exit=1 `E_DIALECT_UNSUPPORTED`）**
 - [x] `doctor` 在隔离目录完成精确检查，不覆盖用户文件。**（JS/native doctor all checks passed；纯内存实现，见 `adapters/cli/cli.mbt` doctor_main）**
 - [x] 干净 checkout 上 `moon check`、build、js/native tests 通过。**（本地全量门禁 + GitHub Actions `check` success；CI 实测 moonc v1.0.0-rc3+59b6157b9）**
-- [x] GitHub 目标提交的必需 CI 至少一次 success；实验性 musl 不混入承诺。**（run 52457042669 = v0.1.6 发布提交 success；历史 run 52444156816 / 52444969080 亦 success；musl 手动）**
-- [ ] 黑盒 zip 在空目录按 README 复现，SHA256/manifest 齐全。**（未完成：`scripts/pack.py` 存在但本轮未做空目录打包复现；P1，不影响官方 9 条基础验收）**
-- [x] MoonBit 库在全新消费项目中完成一次 API 调用。**（2026-12-29：临时项目 `moon add vicTop-cw/vsql-mbt@0.1.6` + `@core.scan`/`@core.render` → `CONSUMER_API_OK SELECT 42;` exit 0）**
-- [x] README、USAGE、CHANGELOG、tag、mooncakes 与申报书口径一致。**（v0.1.6：mooncakes `moon search` 确认 0.1.6；tag `v0.1.6` = `8d41b7d`；见 `docs/acceptance/20261229.md` §6）**
+- [x] GitHub 目标提交的必需 CI 至少一次 success；实验性 musl 不混入承诺。**（run 52495259870 = v0.1.7 发布提交 success；docs 回填 run 52495682579 success；历史 run 52457042669 / 52444156816 / 52444969080 亦 success；musl 手动）**
+- [ ] 黑盒 zip 在空目录按 README 复现，SHA256/manifest 齐全。**（未完成：`scripts/pack.py` 存在但本机无 python 未做空目录打包复现；P1，不影响官方 9 条基础验收）**
+- [x] MoonBit 库在全新消费项目中完成一次 API 调用。**（2026-12-29：临时项目 `moon add vicTop-cw/vsql-mbt@0.1.7` + `@core.scan`/`@core.render` → `CONSUMER_API_OK SELECT 42;` exit 0）**
+- [x] README、USAGE、CHANGELOG、tag、mooncakes 与申报书口径一致。**（v0.1.7：mooncakes `moon search` 确认 0.1.7；tag `v0.1.7` = `d88f31b`；见 `docs/acceptance/20261229.md` §6）**
 - [x] 验收报告记录真实 SHA、版本、环境、结果与限制，无内部敏感信息。**（见 `docs/acceptance/20261229.md`）**
-- [x] 本月新增贡献有提交记录支撑；没有空提交、重复提交或把历史成果冒充本月新增。**（`git log --since=2026-12-01` 可按主题复算；CHANGELOG `0.1.6` 汇总）**
+- [x] 本月新增贡献有提交记录支撑；没有空提交、重复提交或把历史成果冒充本月新增。**（`git log --since=2026-12-01` 可按主题复算；CHANGELOG `0.1.7` 汇总）**
 
 ## 六、风险与处理
 

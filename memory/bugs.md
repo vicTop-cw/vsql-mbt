@@ -768,3 +768,11 @@
 
 ### FIXED(2026-12-29T09:50:00Z / BUG-145)
 - evidence: USAGE 输出与 `moon run ... lint/preflight examples/demo_bad.vsql` 实测逐行一致；`moon test --target all` = wasm 599/wasm-gc 599/js 599/native 612 全绿、js release 599/599、doctor 0.1.7 all checks passed；发布与消费验证见 docs/acceptance/20261229.md §6。报告 reports/2026-12-29-combo-round3-report.md。
+
+## BUG-146 [2026-12-29T10:15:00Z] [high] FIXED
+- summary: run_dag_check.sh 注释称 js 权威却裸跑 moon test，preferred_target=wasm 导致只测 wasm（假绿）；验收计划清单停留 v0.1.6
+- detail: `scripts/run_dag_check.sh` 第 6 行 `moon test` 无 `--target`；`moon.mod` `preferred_target = "wasm"` ⇒ 默认跑 wasm，注释承诺的 js 轴未执行。`docs/competition/vsql_contest_conservative_acceptance_plan.md` §五仍引用旧 run 52457042669 / 0.1.6 / 8d41b7d。修：脚本改 `moon test --target js`；计划清单更新 v0.1.7 证据（run 52495259870 / 52495682579、tag d88f31b、consumer 0.1.7、CHANGELOG 0.1.7）。
+- reported_by: openseek
+
+### FIXED(2026-12-29T10:15:00Z / BUG-146)
+- evidence: 脚本第 6 行 `moon test --target js`；等价判据 `moon check --deny-warn` + `moon test --target js` 599/599 通过；全量 test --target all = 599/599/599/612 全绿。报告 reports/2026-12-29-combo-round4-report.md。
