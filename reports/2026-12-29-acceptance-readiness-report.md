@@ -44,3 +44,9 @@
 - 官方验收要求落地：`moonc ≥ 1.0.0-rc3` 已在 GitHub Actions latest 工具链实测通过（`moon 0.1.20261218` / `moonc v1.0.0-rc3+59b6157b9`，run 52444969080；0.1.6 由同一 workflow 复跑），README 版本门槛/Node 口径/CI 说明统一；README 增补已知限制节。
 - 10 项遗留全部处置：playground bundle 重建并提交（676,180 字节，与构建产物一致）；新增 `examples/demo_cte.vsql` / `examples/demo_bad.vsql` 并对齐 demo-script 输出；历史验收/诊断文档加 banner；acceptance plan §五 按实测回写；性能测试输出改非阻塞标签并在 ARCHITECTURE 记录 release 实测（pipeline≈57.6ms / no-json≈46.9ms，50ms 仅目标未宣称达标）；runtime/jvm README 顶部标注实验骨架不在验收承诺（AGENTS §9 加注）；Clip 对齐残留裁决（并行/串行双上限不补、`_default_run_date` runtime-only、include 血缘 partial）；native 测试 8 处 `@cli.sqlite_eval` 去 warning 0025；5 处 `to_char().unwrap()` 改安全形态（issue_scan 自研包 0 high）；本地 `temp/` 与 scenario2/3/4/out 共 13 项 ignored 运行产物清理。
 - 版本与发布：`moon.mod` / `CLI_VERSION` / CHANGELOG 统一为 `0.1.6`；tag `v0.1.6` + mooncakes 发布；详细发布结果/CI 链接见 `docs/acceptance/20261229.md` §6。
+
+### 最终发布核验（2026-12-29，v0.1.6）
+
+- 发布提交 `8d41b7dbb7fd6abd3210856cc5a51fc5790ec638`（tag `v0.1.6`），推送 GitHub/GitCode `main` + tag 成功；GitHub Actions `check` run `52457042669` conclusion **success**（CI 工具链 `moon 0.1.20261218` / `moonc v1.0.0-rc3+59b6157b9`，满足官方 `moonc ≥ 1.0.0-rc3`）。
+- mooncakes 发布成功：`moon search vsql-mbt` 返回 `vicTop-cw/vsql-mbt@0.1.6`；全新临时消费项目 `moon add vicTop-cw/vsql-mbt@0.1.6` + `@core.scan`/`@core.render` 输出 `CONSUMER_API_OK SELECT 42;`（exit 0），用后已删除。
+- 当次记录：`docs/acceptance/20261229.md` §6。

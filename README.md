@@ -34,7 +34,7 @@ node _build/js/debug/build/adapters/cli/cli.js doctor
 node _build/js/debug/build/adapters/cli/cli.js emit-sql examples/daily_etl.vsql --dialect spark
 ```
 
-`doctor` 不读写用户目录中的样例文件，精确检查 Spark/PG 输出、plan JSON 和 lint error 闸门。上述命令需要 MoonBit 工具链；**工具链版本要求（对齐官方验收门槛）：`moonc ≥ 1.0.0-rc3`（配套 `moon ≥ 0.1.20261207`）**；本仓库 GitHub Actions 在 `moon 0.1.20261218` / `moonc v1.0.0-rc3+59b6157b9` 上实测 `check` 通过（run 52444969080），低于该门槛未验证。**解压即用的多平台黑盒包、p3 普通账号和 Linux 静态二进制仍在实验阶段，不是本文承诺的已验证能力。**
+`doctor` 不读写用户目录中的样例文件，精确检查 Spark/PG 输出、plan JSON 和 lint error 闸门。上述命令需要 MoonBit 工具链；**工具链版本要求（对齐官方验收门槛）：`moonc ≥ 1.0.0-rc3`（配套 `moon ≥ 0.1.20261207`）**；本仓库 GitHub Actions 在 `moon 0.1.20261218` / `moonc v1.0.0-rc3+59b6157b9` 上实测 `check` 通过（run 52444969080；v0.1.6 发布提交 run 52457042669 亦 success），低于该门槛未验证。**解压即用的多平台黑盒包、p3 普通账号和 Linux 静态二进制仍在实验阶段，不是本文承诺的已验证能力。**
 
 浏览器 playground（零构建依赖，纯静态页 + moon 产出的 js）：
 
