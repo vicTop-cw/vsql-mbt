@@ -15,7 +15,7 @@ native 后端可同样构建：`moon build --target native`（产物为可执行
 |---|---|
 | `<template.vsql>` | 输入模板（必须，`.vsql` 后缀） |
 | `-o <path>` | 输出文件；缺省打印到 stdout（自动创建父目录） |
-| `--dialect spark\|postgres`（兼容 `pg` 别名） | 目标编译器方言，缺省 `spark`；**仅** `emit-sql` / `dialect` / `dialect-diff` / `preflight` 接受（其余子命令按用法错误退出 2），其他名称非 0 退出 |
+| `--dialect spark\|postgres\|pg\|mysql`（`pg` 为 postgres 别名） | 目标编译器方言，缺省 `spark`；**仅** `emit-sql` / `dialect` / `dialect-diff` / `preflight` 接受（其余子命令按用法错误退出 2），其他名称非 0 退出 |
 | `-h` / `--help` / `--version` | 任意位置生效（R263）：打印 usage / 版本号并退出 0；此前只在「唯一参数」时生效，交给子命令时被静默忽略 |
 
 模板路径只能给一个（R263）：出现第二个 `.vsql` 位置参数（`-o out.vsql` 这类 flag 值不算）时按用法错误退出 2（`more than one template path: …`），不再静默只渲染第一个。
@@ -50,16 +50,17 @@ native 后端可同样构建：`moon build --target native`（产物为可执行
 ## 1. `emit-sql` — 渲染为目标方言 SQL
 
 ```sh
-vsql emit-sql <template.vsql> [-o out.sql] [--dialect spark|postgres]
+vsql emit-sql <template.vsql> [-o out.sql] [--dialect spark|postgres|pg|mysql]
 ```
 
-- 渲染注解（`${var}` 替换、`--@include` 片段内联），再套用 `--dialect` 指定的编译器方言（默认 `spark`，`postgres`/`pg` 为 PostgreSQL）。`--@sql <段名>` 只命名段，不负责文件内联。
+- 渲染注解（`${var}` 替换、`--@include` 片段内联），再套用 `--dialect` 指定的编译器方言（默认 `spark`，`postgres`/`pg` 为 PostgreSQL，`mysql` 为 MySQL 扩展实现）。`--@sql <段名>` 只命名段，不负责文件内联。
 - **PostgreSQL `INSERT OVERWRITE` 改写**：`--dialect postgres|pg` 会把每条（多语句逐条）`INSERT OVERWRITE TABLE <t> [PARTITION (col = val)]` 改写成 `DELETE FROM <t> [WHERE col = val];` + `INSERT INTO <t> ...`。PARTITION 子句从原文原样保留大小写与引号——`PARTITION (region='EU-West')` 得到 `WHERE region='EU-West'`（不会被小写化），引号内的 `)` 不会截断子句。逐条改写的切分口径与语句边界一致：双引号标识符（`"a;b"`）与 `/* … */` 块注释内的 `;` 不切；文档里没有可改写语句时输出逐字节原样（连语句间空行都不动）。
 - **多列 PARTITION 与语句上方注释**：`PARTITION (dt='x', region='y')` 按顶层逗号拆成 `WHERE dt='x' AND region='y'`（旧实现直接拼逗号，产出非法 SQL）；语句上方的前导 `--` / `/* */` 注释不再让改写整体失效（旧实现只在语句首字符匹配前缀，注释在头就跳过改写，Spark 语法会漏进 PG 产物）。
 - **表名以任意空白结束（R269）**：`INSERT OVERWRITE TABLE dwd.t` 换行接 `SELECT` 是最常见的排版，旧扫描只认 ASCII 空格，把下一行吞进表名后产出 `DELETE FROM dwd.t\nSELECT;`——**无条件 DELETE 整表**且语法错；`<TAB>PARTITION (...)` 同理会丢掉谓词。现在换行 / TAB / CR 都会结束表名，`DELETE FROM dwd.t;` + `INSERT INTO dwd.t SELECT …` 与 `DELETE FROM dwd.t WHERE dt='x';` 各自正确。
 - **同行块注释不吞语句（R271）**：`/* note */ INSERT OVERWRITE TABLE dwd.t SELECT 1;`（注释与语句同一行）此前按「整行是注释」处理，前缀检查看不到 `insert overwrite table`，于是 Spark 语法原样漏进 PostgreSQL 产物且 exit=0。现在前缀 trivia 逐字符消费（空白 / `--` 至行尾 / `/* … */` 整段），注释前缀逐字保留、代码照常改写；多行块注释的收尾行带代码同理。
 - **CTE 前缀的写入也改写（R273）**：`WITH src AS (…) INSERT OVERWRITE TABLE dwd.t SELECT * FROM src;` 的语句头是 `with`，旧前缀检查看不到写入子句，整条语句原样透传（Spark 语法静默漏进 PG 产物、exit=0）。现在按「paren / 引号 / 注释感知」的扫描定位顶层 `insert overwrite table`，CTE 子句与 INSERT 一起保留：`DELETE FROM dwd.t;` + `WITH src AS (…) INSERT INTO dwd.t SELECT * FROM src;`（PG 里 CTE 属于 INSERT，故 DELETE 独立在前）。`PARTITION (…)` 仍转成 `WHERE`；`EXPLAIN …` 与字面量/注释里的同形文本不误改。
 - **动态分区不再拼进 WHERE（R277）**：Spark 的 `PARTITION (dt)` / `PARTITION (dt='x', hr)`（裸列名 = 动态分区，按查询结果写分区）**无法**表达成 PG 的静态 `DELETE … WHERE`。旧实现把裸列名原样拼进 WHERE，产出 `DELETE FROM t WHERE dt;` / `DELETE FROM t WHERE dt='x' AND hr;`（非法 SQL）却 exit 0。现在只有带 `=` 的静态谓词会被改写（值里的 `=` 如 `dt='a=b'` 不算动态），动态分区 fail-closed：`emit-sql --dialect postgres` 打印 `E_DIALECT_PARTITION: …` 并 **exit 1**，MCP `vsql_emit` 返回 `isError`，playground 的 PostgreSQL 标签页显示 `dialect error: …`。补 `IS NOT NULL` 会删错行、退成全表 DELETE 会删错分区，两者都比报错更坏，故不做。
+- **MySQL（R222 扩展实现）**：`--dialect mysql` 使用反引号标识符转义（内嵌反引号翻倍）与 Spark→MySQL 类型映射（`mysql_type`）；`INSERT OVERWRITE TABLE` 无等价改写，按透传原则原样输出。不承诺完整 MySQL 语法覆盖；`dialect-diff` 仍只对照 Spark/PostgreSQL。
 - **loop 展开边界**：默认 `emit-sql` 不展开 `--@loop`（循环体保留原样注解透传，供执行层/调度消费）；需要编译期静态展开（字面范围 ≤100 且两端可落进 Int32）时显式加 `--expand-loops`。这与 executor/dag 层的 `expand_loops()` 契约一致——文档即实现。实例数上限 5000（`lint` 报 `E_LOOP_LIMIT`）：负下界（`-1..1000000`）与超出 Int32 的字面量（`0..4294967296`）同样计入，不会被跳过或回绕成小范围。**展开的迭代体继承 `--date` 与 `--render-mode`**：循环体内的 `${run_date-1}` 与 `{run_date}` 照样按基准日求值，strict 模式下循环体内的未绑定变量同样报错（循环内/外口径一致）。**`parallel_work_id` 两种写法都收**（R264）：规范形态 `--@loop lp1(i) parallel_work_id="w1" {` 与 range 形态 `--@loop r1 in 1..2 parallel_work_id="w1" {`（`<TAB>` 分隔同样算数），括号写法 `[parallel_work_id="w1"]` 作为兼容形态保留；未知/畸形参数一律 `E_LOOP_PARAM` fail-closed。该属性是纯调度属性（不改图），落在 `plan.json` 的 `loops[].parallel_work_id`。
 - **单行区块形态**：`--@block b { SET x=1; --}` 与 `--@loop i in 1..2 { SELECT …; --}` 与多行形态语义完全一致（一个节点、字面量范围照常判 `static`）。渲染时它们会规范化为「头部 / 块体 / `--}`」三行，块体只输出一次；终结符行尾的 SQL（`SELECT 2; --}`）也只出现一次。`<sep>` 里含 `{` 的合法写法（`--@loop l(x, '{') { SELECT …; --}`）同样可用（R270：体起始 `{` 的定位按引号感知，不再命中分隔符里的 `{`）。
 - `--@save` 声明的落盘路径会被写入（与 `-o` 并存）。plan 里的 `saves[].path` 按 POSIX 形态落库（`out\a.sql` → `out/a.sql`，与 `template` / `segments[].key` 同口径），CLI 自身仍写到原始路径。`saves[]` = `{path, line, mode, kind}`（`plan.db` 的 `saves` 表同列，R278）。
@@ -299,9 +300,9 @@ W:6 W_UNCOVERED_DEP table read but not covered by --@after chain: ods.items_raw
 vsql dialect <template.vsql> --dialect postgres [-o out.sql]
 ```
 
-- 与 `emit-sql` 共用同一方言选择函数（`spark` 默认 / `postgres` 或 `pg`）；未知方言返回 `E_DIALECT_UNSUPPORTED` 并非 0 退出。`emit-sql --dialect postgres` 与 `dialect ... --dialect postgres` 输出一致。
+- 与 `emit-sql` 共用同一方言选择函数（`spark` 默认 / `postgres` 或 `pg` / `mysql`）；未知方言返回 `E_DIALECT_UNSUPPORTED` 并非 0 退出。`emit-sql --dialect postgres` 与 `dialect ... --dialect postgres` 输出一致。
 - 渲染口径也与 `emit-sql` 完全一致（R260）：同样读取 `--date` / `--render-mode`，共用 `render_with_flags`。`dialect --date 20260101` 会把 `${run_date}` 算成 `20260101`（此前静默忽略基准日，输出未渲染文本），`dialect --render-mode strict` 对未绑定变量同样退出 1。
-- 方言差异锁定在标识符转义 / 占位符约定 / 类型映射 / 语句级改写（PG 侧 `INSERT OVERWRITE TABLE` → DELETE+INSERT），见 `dialect-diff`。
+- 方言差异锁定在标识符转义 / 占位符约定 / 类型映射 / 语句级改写（PG 侧 `INSERT OVERWRITE TABLE` → DELETE+INSERT；MySQL 侧语句透传），见 `dialect-diff`。
 
 ---
 
@@ -445,7 +446,7 @@ dialects:
 
 请求 `id` 按 JSON-RPC 2.0 的**规范全集**处理：`String` / `Number` / `null` 都算「有 id」，服务器**逐字原样**回显（`{"id":"abc-1"}` → `{"id":"abc-1",…}`、`{"id":null}` → `{"id":null,…}`、`{"id":1.50}` → `{"id":1.50,…}`、`{"id":4294967297}` 不会被收窄成 `2147483647`），只有**没有 id 成员**的消息才按通知处理、不返回帧。历史坑（均已修）：R277 前只认数字 id，字符串 id 的请求一个字节都不回；R279 前 `"id":null` 被当通知（同样零回帧），且数字 id 经 32 位 `to_int()` 饱和、词形被改写，回执携带的是客户端从未用过的 id（日志里看着「有响应」，却无法配对）。
 
-`vsql_emit` 的 `dialect` 与 CLI 同一套别名归一（`pg`/`postgresql` → postgres、`sparksql` → spark、大小写无关）；未知名或合法但无渲染器的名字（`sqlite`/`oracle`）返回显式错误，不再静默按 spark 渲染（R272）。
+`vsql_emit` 的 `dialect` 与 CLI 同一套别名归一（`pg`/`postgresql` → postgres、`sparksql` → spark、大小写无关）；支持 `spark` / `postgres` / `mysql`（R222 扩展实现），未知名或合法但无渲染器的名字（`sqlite`/`oracle`）返回显式错误，不再静默按 spark 渲染（R272）。
 
 ---
 

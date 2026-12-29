@@ -59,7 +59,7 @@ node _build/js/debug/build/adapters/cli/cli.js lint      examples/daily_etl.vsql
 node _build/js/debug/build/adapters/cli/cli.js emit-sql examples/daily_etl.vsql --dialect postgres
 ```
 
-`emit-sql` 与 `dialect` 都支持 `--dialect spark|postgres`（`pg` 为别名）；未支持的名称会返回 `E_DIALECT_UNSUPPORTED` 并非 0 退出，不会静默按 Spark 处理。
+`emit-sql` 与 `dialect` 都支持 `--dialect spark|postgres|mysql`（`pg` 为 postgres 别名）；未支持的名称会返回 `E_DIALECT_UNSUPPORTED` 并非 0 退出，不会静默按 Spark 处理。
 
 ## 注解 DSL
 
@@ -78,6 +78,7 @@ node _build/js/debug/build/adapters/cli/cli.js emit-sql examples/daily_etl.vsql 
 |---|---|---|---|---|---|
 | Spark SQL | 默认 | 反引号 | `PARTITION (k='v')` | 支持（透传） | `${name}` 渲染期替换 |
 | PostgreSQL | W3 可插拔实现 | 双引号（内嵌翻倍） | 透传 | `INSERT OVERWRITE TABLE` → DELETE+INSERT（有限形态） | 位置参数 `$1…`（文档化差异） |
+| MySQL | R222 扩展实现（非本期必验承诺） | 反引号（内嵌翻倍） | 透传 | 透传（无等价改写） | `?` / `%s` 位置占位约定（文档化差异） |
 
 `transform_statement` 的方言差异锁定在**标识符转义 / 占位符约定 / 类型映射 / 语句级改写**四处（PG 侧 `INSERT OVERWRITE TABLE` → DELETE+INSERT 等价式），由 `dialect-diff` 子命令输出对照报告（golden 415 锁定）。新增方言只需实现 `Dialect` trait，不动 core。
 
@@ -89,9 +90,11 @@ graph TD
   S --> R[core.render<br/>变量替换 · 循环展开 · 片段内联 · pass_through]
   R --> D1[SparkDialect]
   R --> D2[PostgresDialect]
+  R --> D3[MysqlDialect]
   R --> A[analyze<br/>extract_deps · lint · preflight]
   D1 --> E1[emit: 目标方言 SQL]
   D2 --> E1
+  D3 --> E1
   R --> P[emit.build_plan<br/>plan.json schema v1]
   A --> E2[deps 文本报告]
   A --> E3[emit_mermaid 依赖图]
@@ -108,7 +111,7 @@ graph TD
 | 目录 | 职责 |
 |---|---|
 | `core/` | 注解词法 / AST / render / 错误定位（零第三方依赖，双后端） |
-| `dialect/` | `Dialect` trait + `SparkDialect` + `PostgresDialect` + 差异报告 |
+| `dialect/` | `Dialect` trait + `SparkDialect` + `PostgresDialect` + `MysqlDialect` + 差异报告 |
 | `analyze/` | 依赖反演（deps）/ lint v0 / preflight / 透传报告 |
 | `emit/` | emit-sql 管线 / plan.json / mermaid 输出 |
 | `adapters/cli/` | JS/native CLI（10 子命令，含 doctor） |
@@ -137,9 +140,9 @@ graph TD
 
 **cli.js 运行时兼容承诺**：随包分发之 cli.js 承诺在 Node.js 18 LTS 及以上运行（当前实测 Node 25 通过）；不依赖任何 npm 依赖，Node 25+ 出现 breaking change 时按主版本评估修复。
 
-## 状态与验收边界（2026-12-14）
+## 状态与验收边界（2026-12-29）
 
-**本次基础验收承诺**：MoonBit 编译前端库、Spark/PostgreSQL 两个编译器方言、变量/循环等已覆盖的注解渲染、`emit-sql`/`emit-plan`/`deps`/`graph`/`lint`/`preflight`、金样与测试、可复现 README、CI、mooncakes 发布。具体范围以 `docs/competition/项目申报书.md` 和 `docs/acceptance/` 的当次证据为准。
+**本次基础验收承诺**：MoonBit 编译前端库、Spark/PostgreSQL 两个编译器方言（另附 R222 扩展的 MySQL 第三实现，范围见方言矩阵）、变量/循环等已覆盖的注解渲染、`emit-sql`/`emit-plan`/`deps`/`graph`/`lint`/`preflight`、金样与测试、可复现 README、CI、mooncakes 发布。具体范围以 `docs/competition/项目申报书.md` 和 `docs/acceptance/20261229.md` 的当次证据为准。
 
 **已有实现但不作为本次验收保证**：
 
@@ -149,7 +152,7 @@ graph TD
 - Linux musl 静态二进制、CentOS 7/p3 普通账号、Node 环境、Java 8/Spark 2.4.3 兼容、通用黑盒 zip：实验或后续工作，未完成本轮验收。
 - 不承诺完整 Spark SQL AST、任意 SQL 无损迁移、调度编排或生产落地。
 
-CI 的必需检查固定为 Ubuntu + MoonBit `0.1.20261207`（454d7df）的 check、格式、JS 构建、JS/native 测试与 CLI doctor；musl workflow 为手动实验，不是验收门禁。实际通过情况以 GitHub Actions 的目标提交记录和 `docs/acceptance/` 为准。
+CI 的必需检查固定为 Ubuntu + MoonBit latest（CN 镜像安装）的 `moon check --deny-warn`、JS/native 构建与测试、CLI doctor；格式检查为 advisory（权威门禁在提交钩子 `.githooks/pre-commit`）；musl workflow 为手动实验，不是验收门禁。实际通过情况以 GitHub Actions 的目标提交记录和 `docs/acceptance/20261229.md` 为准。
 
 ## 许可
 

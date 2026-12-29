@@ -9,8 +9,6 @@ jobs:
   musl-static:
     name: musl static build (ubuntu, experimental)
     runs-on: ubuntu-latest
-    name: musl static build (ubuntu, non-blocking)
-    runs-on: ubuntu-latest
     # musl 静态链是"分发增强项",不是章程阶段三要求的验收条件
     # (要求的是 CI 覆盖检查 / 构建 / 测试,见 stable_check.yml)。
     # 现状:musl-gcc 静态链接需要为 glibc 专有符号提供别名
@@ -30,8 +28,7 @@ jobs:
           version: latest
 
       - name: moon version
-        run: |
-          moon version --all
+        run: moon version --all
 
       - name: Build static binary (experimental)
         run: bash scripts/build-musl-static.sh ./vsql-static

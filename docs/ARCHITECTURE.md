@@ -50,6 +50,7 @@
 - `Dialect` trait：`name` / `escape_ident` / `transform_statement`。
 - `SparkDialect`（默认）：反引号标识符转义、分区语法、`INSERT OVERWRITE` 透传。
 - `PostgresDialect`：双引号转义（内嵌翻倍）、`$1` 位置占位约定、spark→pg 类型映射（`pg_type`）。
+- `MysqlDialect`（R222 扩展实现）：反引号转义（内嵌翻倍）、spark→mysql 类型映射（`mysql_type`）、`INSERT OVERWRITE` 透传。
 - `transform_statement` 的方言差异锁定在标识符转义 / 占位符约定 / 类型映射 / 语句级改写四处（PG 侧 `INSERT OVERWRITE TABLE` → DELETE+INSERT 等价式），`render_diff_report` 输出对照报告（golden 415 锁定）。
 
 ### analyze（纯函数，双后端可测）
@@ -104,11 +105,11 @@ Document { segments, vars, checks, includes, saves, loops }
 
 ## 4. golden 测试体系
 
-- **golden（`tests/golden/`，112 条）**：输入 `.vsql` + 期望输出（`.sql`/`.plan.json`/`.deps.txt`/`.graph.mmd`/`.lint.txt`），**逐字节比对（除空白规范化**——`normalize_ws` 把 token 流压平后比较）。三类来源：
+- **golden（`tests/golden/`，含 `project/` 子集）**：输入 `.vsql` + 期望输出（`.sql`/`.plan.json`/`.deps.txt`/`.graph.mmd`/`.lint.txt`），**逐字节比对（除空白规范化**——`normalize_ws` 把 token 流压平后比较）。三类来源：
   - **emit golden**（`golden_test.mbt`）：`scan → emit_sql(Spark) → 空白规范化 == 期望 .sql`。
   - **plan golden**（`w2_golden_test.mbt`）：`build_plan → emit_plan == 期望 .plan.json`。
   - **deps / graph / lint golden**（`w2_golden_test.mbt`/`w3_golden_test.mbt`）：依赖、mermaid、lint 诊断的逐行/逐 token 比对。
-- **方言快照**：同一模板分别 Spark/PG emit，锁定差异（W3 diff 对照 golden 415）。
+- **方言快照**：同一模板分别 Spark/PG/MySQL emit（MySQL 为 R222 扩展），锁定差异（W3 diff 对照 golden 415）。
 - **错误快照**：非法注解、未闭合循环、未定义变量，断言行号与错误码（golden 3xx / preflight golden 4xx）。
 - **双后端**：CI 同时 `moon test --target js` 与 `moon test --target native`；core/analyze/dialect/emit 的纯函数两边都跑，验证"成为依赖"（fist-mbt native 能 import core）。
 - **性能基线**（`tests/perf_*`）：1000 行模板编译耗时，记录不阻断（PLAN §4 判据 < 50ms，Node 20+）。

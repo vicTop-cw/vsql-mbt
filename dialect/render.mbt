@@ -72,8 +72,10 @@ pub fn render_dialect(
         for v in doc.vars {
           vars.push(v)
         }
+        let mut body_line : Int32 = 1
         let substituted = match seg {
           Sql(path, line, _) => {
+            body_line = line
             let content = match resolve_fragment(path) {
               Err(msg) =>
                 return Err(
@@ -92,6 +94,7 @@ pub fn render_dialect(
           }
           Include(path, line, _) => {
             // 片段内联(A2):与 Sql 片段臂同语义,经当前段方言改写。
+            body_line = line
             let content = match resolve_fragment(path) {
               Err(msg) =>
                 return Err(
@@ -108,11 +111,13 @@ pub fn render_dialect(
               Ok(c) => c
             }
           }
-          Raw(text, line) =>
+          Raw(text, line) => {
+            body_line = line
             match @core.substitute_vars(text, vars, line) {
               Err(e) => return Err(e)
               Ok(c) => c
             }
+          }
           LoopStart(_, _, _, _, raw) => {
             // 循环头开启一个区块:体内的多行同属**一个**节点(AGENTS §4),
             // 段修饰符要覆盖整块,故区块不闭合前不清空。
@@ -148,7 +153,19 @@ pub fn render_dialect(
           match select_dialect(renderer_name) {
             // R251: a segment may hold several top-level statements — rewrite
             // each one instead of only the first.
-            Ok(d) => parts.push(transform_document(d, substituted))
+            //
+            // R284: checked form — a dynamic Spark partition cannot become a
+            // static DELETE; the old unchecked `transform_document` swallowed
+            // the error and passed the Spark syntax through under `--@dialect pg`
+            // (exit 0, no diagnostic), unlike CLI/MCP/playground (R277).
+            Ok(d) =>
+              match transform_document_checked(d, substituted) {
+                Ok(sql) => parts.push(sql)
+                Err(message) =>
+                  return Err(
+                    @core.VsqlError("E_DIALECT_PARTITION", body_line, message),
+                  )
+              }
             Err(_) => parts.push(substituted)
           }
         } else {

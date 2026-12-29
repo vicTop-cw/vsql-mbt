@@ -31,3 +31,10 @@ git log --since="<赛事启动日期>" --until="<验收提交日期>" \
 - 公开 CI run 链接与结论；
 - 0.1.2 是否发布、tag 与 mooncakes 链接；
 - 当次测试实际数量，而非沿用旧报告中的 337/347。
+
+## 验收前收尾（2026-12-29）
+
+- 目标版本：`moon.mod` / `CLI_VERSION` / tag / mooncakes 均为 **v0.1.5**（tag 指向 `d35bb77`）；`main` 在 v0.1.5 之后包含 R282/R284 与验收收尾提交（CHANGELOG `[Unreleased]`）；0.1.2–0.1.5 均已发布并有 tag，前文“0.1.2 是否发布”等历史待办已过期。
+- 本地实测（2026-12-29）：`moon fmt --check` rc=0；`moon check --deny-warn` rc=0；`moon test --target all` = wasm 598/598、wasm-gc 598/598、js 598/598、native 611/611；`moon build --target js|native` rc=0；JS/native `doctor` all checks passed；`emit-sql` 的 Spark/PG/MySQL 与未知方言 `oracle` 非 0 退出均实测。
+- 仓库清理：仅保留 `main` 分支与单工作树，已并入的远端分支清理；`git worktree list` 只有主工作树。
+- 当次详细记录（含目标提交 SHA 与 CI run 链接）：`docs/acceptance/20261229.md`。

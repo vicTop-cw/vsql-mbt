@@ -707,3 +707,31 @@
 
 ### FIXED(2026-12-24T23:02:26Z / BUG-135, BUG-136)
 - evidence: 真源两处：analyze/sqltext.mbt（is_directive_only `!seen` → is_sql_free，含「注解行不是注释」的口径）、dialect/render.mbt（render_dialect 段作用域随段清空 + block/loop 区块深度）。回归锁：analyze/analyze_test.mbt「R282: directive-only block is not a statement」/「R282: comment-only block is not a statement」/「R282: lone terminator dropped, inline SQL kept」、emit/plan_test.mbt「R282: no ghost statement for a directive-only block」、dialect/dialect_test.mbt「R282: modifier scope ends with the segment it binds」/「R282: modifier covers a whole loop then ends」。变异对照（仓内 temp/mut，备份→改→看红→还原→SHA256 一致→删）：守卫改回 `&& true` ⇒ 四锁红（2 != 1）；清空块改 `if false` ⇒ 两锁红。全量门：fmt rc=0、check --deny-warn rc=0、moon test --target all = 593/593/593/606 全绿（基线 587/587/587/600）。
+## BUG-137 [2026-12-29T01:56:37Z] [high] FIXED
+- summary: PG 改写关键字之间只认单个空格：INSERT\nOVERWRITE TABLE 等合法排版整条漏改（R284）
+- detail: dialect/postgres.mbt::rewrite_insert_overwrite_checked 用固定前缀 "insert overwrite table " 做 has_prefix，换行/双空格/TAB 分隔的语句头绕过改写，Spark 语法原样漏进 PG 产物（rc=0 无诊断）。修：insert_overwrite_head_end 按词边界+任意空白匹配关键字序列，TABLE 与表名之间要求至少一个空白。锁：dialect/dialect_test.mbt「rewrite_insert_overwrite: whitespace-flexible keyword head (R284)」。
+- reported_by: deveco
+## BUG-138 [2026-12-29T01:56:39Z] [high] FIXED
+- summary: 有 Result 错误通道的方言入口仍走非 checked 改写：动态分区 fail-open 原样透传（R284）
+- detail: dialect/render.mbt::render_dialect 与 emit/emit.mbt::emit_sql 返回 Result 却调非 checked 的 transform_document，--@dialect pg 段内 INSERT OVERWRITE TABLE dwd.t PARTITION (dt) 原样透传 Spark 语法、不报 E_DIALECT_PARTITION。修：两处改走 transform_document_checked，失败返回 E_DIALECT_PARTITION。锁：dialect/dialect_test.mbt「render_dialect: dynamic partition fails closed (R284)」+ emit/emit_test.mbt「emit_sql dynamic partition fails closed (R284)」。
+- reported_by: deveco
+## BUG-139 [2026-12-29T02:25:46Z] [medium] FIXED
+- summary: dialect-diff 仍走吞错版改写：动态分区原样打印在「Emit under postgres」栏（R284）
+- detail: dialect/diff.mbt::render_under 调 transform_document（无错误通道、失败原样返回），dialect-diff 对动态分区模板在 postgres 栏原样输出 Spark 语法、rc=0。修：改走 transform_document_checked，失败按既有 scan error/render error 约定输出 "dialect error: [E_DIALECT_PARTITION] …"。锁：dialect/dialect_test.mbt「render_diff_report: dynamic partition fails closed (R284)」。
+
+
+### FIXED(2026-12-29T02:30:00Z / BUG-137, BUG-138, BUG-139)
+- evidence: 真源三处：dialect/postgres.mbt（insert_overwrite_head_end 词边界+任意空白关键字头）、dialect/render.mbt + emit/emit.mbt（改走 transform_document_checked，fail-closed 返回 E_DIALECT_PARTITION）、dialect/diff.mbt（render_under 改走 checked，输出 dialect error 诊断）。回归锁：dialect/dialect_test.mbt 三条（whitespace-flexible keyword head / render_dialect dynamic partition fails closed / render_diff_report dynamic partition fails closed）+ emit/emit_test.mbt 一条（emit_sql dynamic partition fails closed）。端到端：emit-sql --dialect postgres 换行/双空格夹具均输出 DELETE+INSERT；dialect-diff 动态分区输出 dialect error: [E_DIALECT_PARTITION]；全量门 fmt rc=0、check --deny-warn rc=0、moon test --target all = 598/598/598/611 全绿（基线 594，js +4）、moon build js|native rc=0、moon info 无 .mbti diff。
+
+## BUG-140 [2026-12-29T03:55:00Z] [high] FIXED
+- summary: 合并提交 00e7945 留下并集冲突残留：.gitignore 含冲突标记、CI workflow 重复步骤/双口径
+- detail: `git grep` 在 HEAD 的 `.gitignore` 命中两处 `<<<<<<< HEAD / ======= / >>>>>>> decl/initial-review-20261211`（worktrees/temp 段与 scenario4/309_errors 段）。`.github/workflows/stable_check.yml` 合并后同时存在 cn-mirror 安装 + setup-moonbit 安装、阻断 `moon fmt --check` + advisory `moon fmt --check`、两次 build（js/native 与单独 js）；`.github/workflows/musl-static.yml` 重复 `name:` 与 `runs-on:` 键。修：`.gitignore` 合并两侧规则去标记；稳定 CI 收口为「version check → cn-mirror 安装 → check --deny-warn → advisory fmt → build js/native → test js/native → JS doctor」，musl 恢复手动 workflow_dispatch 单份配置。
+- reported_by: openseek
+
+## BUG-141 [2026-12-29T03:55:00Z] [medium] FIXED
+- summary: 验收材料与实现漂移：MySQL 已实现仍写两方言，根目录旧申报书/立项卡与权威件矛盾，多处数字/版本/CI 口径过期
+- detail: `dialect/mysql.mbt` 与 `doctor`（dialects: spark, postgres, mysql）证明 MySQL 第三实现存在，但 README/USAGE/docs/competition 仍写 Spark/PostgreSQL 两个方言，USAGE `--dialect` 准入缺 mysql；根目录 `项目申报书.md`（2529B，v0.1.1/五方言/301 条/js sql.js 等旧口径）与 `立项卡.md` 和 `docs/competition/` 权威件矛盾；docs/competition/项目申报书.md 含 `js sql.js`、337/347、v0.1.1、`--release` CI 矩阵等过期陈述；docs/ARCHITECTURE.md 写死 golden 112。修：按 2026-12-29 实测统一对齐 README/USAGE/ARCHITECTURE/competition 文档（MySQL 标 R222 扩展实现、不纳入必验；测试 598/598/598/611；版本 v0.1.5；CI 以实际 workflow 为准）；根目录两份改为 `docs/competition/` 权威件指针。
+- reported_by: openseek
+
+### FIXED(2026-12-29T04:00:00Z / BUG-140, BUG-141)
+- evidence: 真源：`.gitignore`（去冲突标记、两侧规则合并）、`.github/workflows/stable_check.yml` + `musl-static.yml`（去重、单一裁决）、README/USAGE/docs/ARCHITECTURE/docs/competition/* 与根目录指针文件。实测：moon fmt --check rc=0；moon check --deny-warn rc=0；moon test --target all = wasm 598/598、wasm-gc 598/598、js 598/598、native 611/611；moon build --target js|native rc=0；JS/native doctor all checks passed；emit-sql --dialect mysql rc=0、--dialect oracle exit 1 E_DIALECT_UNSUPPORTED。全量记录见 docs/acceptance/20261229.md 与 reports/2026-12-29-acceptance-readiness-report.md。

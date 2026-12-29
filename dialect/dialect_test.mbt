@@ -478,3 +478,61 @@ test "render_dialect: modifier covers a whole loop then ends (R282)" {
     }
   }
 }
+
+///|
+/// R284: keyword whitespace is not limited to a single ASCII space. The fixed
+/// `"insert overwrite table "` prefix check let newline/TAB/double-space
+/// layouts leak Spark syntax into PostgreSQL output at exit 0.
+test "rewrite_insert_overwrite: whitespace-flexible keyword head (R284)" {
+  let expected = "DELETE FROM dwd.t;\nINSERT INTO dwd.t SELECT 1;"
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(
+      "INSERT\nOVERWRITE TABLE dwd.t\nSELECT 1;",
+    ),
+    expected,
+  )
+  assert_eq(
+    @dialect.rewrite_insert_overwrite(
+      "insert  overwrite\tTABLE dwd.t SELECT 1;",
+    ),
+    expected,
+  )
+  // CTE path also tolerates newline-separated head
+  let got = @dialect.rewrite_insert_overwrite(
+    "WITH src AS (SELECT 1 AS a)\nINSERT\nOVERWRITE TABLE dwd.t\nSELECT a FROM src;",
+  )
+  assert_true(got.contains("DELETE FROM dwd.t;\nWITH src"))
+  assert_true(got.contains("INSERT INTO dwd.t SELECT a FROM src;"))
+  // EXPLAIN is still not rewritten
+  let explain = "EXPLAIN INSERT OVERWRITE TABLE dwd.t SELECT 1;"
+  assert_eq(@dialect.rewrite_insert_overwrite(explain), explain)
+}
+
+///|
+/// R284: per-segment `--@dialect pg` render path must fail closed on a
+/// dynamic partition like CLI/MCP/playground (R277), not silently pass the
+/// Spark statement through with Ok.
+test "render_dialect: dynamic partition fails closed (R284)" {
+  let src = "--@dialect pg\nINSERT OVERWRITE TABLE dwd.t PARTITION (dt) SELECT 1;\n"
+  match @core.scan(src) {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      match @dialect.render_dialect(doc, resolve) {
+        Ok(s) => abort("dynamic partition must not pass through: " + s)
+        Err(e) => assert_eq(e.code, "E_DIALECT_PARTITION")
+      }
+    }
+  }
+}
+
+///|
+/// R284: dialect-diff must not print Spark syntax under "Emit under postgres"
+/// when the partition is dynamic; render_under fails closed with the same
+/// E_DIALECT_PARTITION diagnostic as emit-sql.
+test "render_diff_report: dynamic partition fails closed (R284)" {
+  let report = @dialect.render_diff_report(
+    "INSERT OVERWRITE TABLE dwd.t PARTITION (dt) SELECT 1;\n",
+  )
+  assert_true(report.contains("dialect error: [E_DIALECT_PARTITION]"))
+}

@@ -6,15 +6,12 @@ target
 .moonagent/
 out/
 *.mbti
-<<<<<<< HEAD
 # 多 agent 并行编辑用的 git worktree 沙箱（本地空间，不入库）
 .worktrees/
 
 # 巡检运行态产物（探针/变异备份/交付摘要/pidfile）：本地状态，不入库
 temp/
 .devco_patrol.pid
-=======
->>>>>>> decl/initial-review-20261211
 
 # FIST-Mbt 编排台账（ns 私有库 + 运行日志）：本地状态，不入库（W5 清盘）
 .fist-mbt/
@@ -41,7 +38,6 @@ examples/realworld/**/derby.log
 __pycache__/
 *.pyc
 
-<<<<<<< HEAD
 # scenario4 本地运行时产物（PG 分发目录/日志/临时脚本/申报副本）：不入发布 zip
 examples/realworld/scenario4-task-trigger/pgtmp/
 examples/realworld/scenario4-task-trigger/pgdata/
@@ -51,10 +47,9 @@ examples/realworld/scenario4-task-trigger/vsql_tasks_*.jsonl
 examples/realworld/scenario4-task-trigger/vsql_task_executor/*.jsonl
 examples/realworld/scenario4-task-trigger/项目申报书.md
 examples/realworld/scenario4-task-trigger/项目立项卡.md
-=======
+
 # 309_errors 用例的冗余单文件副本目录(与同名已跟踪 .vsql 重复,本地生成)
 tests/golden/project/309_errors/a/
 tests/golden/project/309_errors/b_seg/
 tests/golden/project/309_errors/b_unknown/
 tests/golden/project/309_errors/c_cycle/
->>>>>>> decl/initial-review-20261211

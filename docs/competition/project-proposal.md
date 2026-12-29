@@ -12,7 +12,7 @@ vsql-mbt：注解 SQL 工作流编译器，输入 `.vsql` 文本，输出方言 
 
 ## 3. 项目方向与通用性
 
-面向数据工程和 Agent 生成 SQL 的提交前检查。输入是纯文本，输出是 SQL/JSON/文本，不依赖内部业务表或私有协议。本期只保证 **Spark、PostgreSQL 两个编译器方言及文档列出的有限差异**；其他数据库和运行时不在承诺内。
+面向数据工程和 Agent 生成 SQL 的提交前检查。输入是纯文本，输出是 SQL/JSON/文本，不依赖内部业务表或私有协议。本期只保证 **Spark、PostgreSQL 两个编译器方言及文档列出的有限差异**；仓库另有 MySQL 第三实现（R222，反引号标识 / 类型映射 / 语句透传），不纳入本期必验承诺；其他数据库和运行时不在承诺内。
 
 ## 4. 三个完整使用场景
 
@@ -23,7 +23,7 @@ vsql-mbt：注解 SQL 工作流编译器，输入 `.vsql` 文本，输出方言 
 ## 5. 本期核心功能与预期验收物
 
 - MoonBit 库与 CLI：已覆盖的注解渲染、`emit-sql`、`emit-plan`、`deps`、`graph`、`lint`、`preflight`、`doctor`。
-- Spark/PostgreSQL 两个方言；未知方言明确失败，不静默回退。
+- Spark/PostgreSQL 两个方言（另有 MySQL 扩展实现）；未知方言明确失败，不静默回退。
 - 至少一个可运行示例及合法/违规金样；JS/native 测试、README、CHANGELOG、清晰提交历史、Apache-2.0 LICENSE。
 - 公开 CI 的 check、格式、JS 构建和 JS/native 测试记录；mooncakes 发布版本与申报版本一致。
 

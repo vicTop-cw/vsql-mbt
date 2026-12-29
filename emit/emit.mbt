@@ -33,6 +33,9 @@ pub fn emit_sql(
   match @core.render(doc, resolve_fragment) {
     Err(e) => Err(e)
     Ok(text) =>
-      Ok(EmitResult(@dialect.transform_document(dialect, text), doc.saves))
+      match @dialect.transform_document_checked(dialect, text) {
+        Ok(sql) => Ok(EmitResult(sql, doc.saves))
+        Err(message) => Err(@core.VsqlError("E_DIALECT_PARTITION", 1, message))
+      }
   }
 }

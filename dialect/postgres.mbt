@@ -179,8 +179,6 @@ pub fn rewrite_insert_overwrite_checked(
   // comment above `INSERT OVERWRITE TABLE` silently disabled the rewrite and
   // the Spark statement leaked into PostgreSQL output (exit 0).
   let (lead, core) = split_leading_trivia(stmt)
-  let low = core.to_lower()
-  let prefix = "insert overwrite table "
   // R273: a leading CTE clause does not move the write out of reach. Spark
   // accepts `WITH src AS (...) INSERT OVERWRITE TABLE t SELECT ...`; the old
   // prefix check only looked at the statement head (`with`), so the whole
@@ -189,7 +187,14 @@ pub fn rewrite_insert_overwrite_checked(
   // The CTE clause belongs to the INSERT statement in PostgreSQL too, so the
   // DELETE stays first and the CTE rides along with the INSERT:
   //     DELETE FROM t;  WITH src AS (...) INSERT INTO t SELECT ...
-  let cte_head = if low.has_prefix(prefix) {
+  //
+  // R284: 关键字之间的空白不限于单个 ASCII 空格 —— 旧实现用固定前缀
+  // `"insert overwrite table "` 做 `has_prefix`，于是 `INSERT\nOVERWRITE
+  // TABLE t` / `INSERT  OVERWRITE TABLE t` / `<TAB>` 分隔这些合法排版整条漏改，
+  // Spark 语法原样漏进 PostgreSQL 产物（rc=0、无诊断）。与 R269 的「表名只认
+  // 空格」同族：改为按词边界 + 空白游标匹配三个关键字（与 CTE 路径的
+  // find_top_level_insert_overwrite 同一判据）。
+  let cte_head = if insert_overwrite_head_end(core) >= 0 {
     0
   } else if starts_with_ci_word(core, 0, "with") {
     find_top_level_insert_overwrite(core)
@@ -201,11 +206,11 @@ pub fn rewrite_insert_overwrite_checked(
   }
   let cte_part = core[0:cte_head].trim().to_owned()
   let core = core[cte_head:]
-  let low = low[cte_head:]
-  if !low.has_prefix(prefix) {
+  let head_end = insert_overwrite_head_end(core)
+  if head_end < 0 {
     return Ok(stmt)
   }
-  let body_start = prefix.length()
+  let body_start = head_end
   // table name: up to the first whitespace character.
   //
   // R269: the scan used to stop at the ASCII space only (0x20), so the very
@@ -220,11 +225,19 @@ pub fn rewrite_insert_overwrite_checked(
   // `PARTITION (...)` had the same effect (`DELETE FROM dwd.t<TAB>PARTITION;`,
   // predicate lost). Any of the four whitespace bytes ends the name.
   let n = core.length()
-  let mut i = body_start
+  let mut ts = body_start
+  while ts < n && is_space_code(core[ts].to_int()) {
+    ts += 1
+  }
+  // R284: `TABLE` must be separated from the table name by whitespace.
+  if ts == body_start || ts >= n {
+    return Ok(stmt)
+  }
+  let mut i = ts
   while i < n && !is_space_code(core[i].to_int()) {
     i += 1
   }
-  let table = core[body_start:i].to_owned()
+  let table = core[ts:i].to_owned()
   let mut where_clause = ""
   // optional PARTITION (col = val) — single-column Spark style
   // (i points at the space right after the table name)
@@ -339,7 +352,7 @@ fn is_static_partition_predicate(t : String) -> Bool {
 ///|
 /// True when `s` has `word` at `i` with identifier boundaries, case-insensitive
 /// (ASCII). Used by the CTE detection below (R273).
-fn starts_with_ci_word(s : String, i : Int32, word : String) -> Bool {
+fn starts_with_ci_word(s : StringView, i : Int32, word : String) -> Bool {
   let n = s.length()
   let m = word.length()
   if i + m > n {
@@ -464,6 +477,39 @@ fn find_top_level_insert_overwrite(s : String) -> Int32 {
     i = i + 1
   }
   -1
+}
+
+///|
+/// R284: Char offset right after the statement-head `INSERT OVERWRITE TABLE`
+/// keyword sequence (case-insensitive, any whitespace bytes between words,
+/// identifier boundaries enforced), or -1. The head used to be checked with a
+/// literal `"insert overwrite table "` prefix, so newline/TAB/double-space
+/// layouts (`INSERT\nOVERWRITE TABLE t`) slipped past the rewrite and leaked
+/// Spark syntax into PostgreSQL output at exit 0.
+fn insert_overwrite_head_end(s : StringView) -> Int32 {
+  let n = s.length()
+  if !starts_with_ci_word(s, 0, "insert") {
+    return -1
+  }
+  let mut k = 6
+  let mut saw_space = false
+  while k < n && is_space_code(s[k].to_int()) {
+    saw_space = true
+    k = k + 1
+  }
+  if !saw_space || !starts_with_ci_word(s, k, "overwrite") {
+    return -1
+  }
+  k = k + 9
+  saw_space = false
+  while k < n && is_space_code(s[k].to_int()) {
+    saw_space = true
+    k = k + 1
+  }
+  if !saw_space || !starts_with_ci_word(s, k, "table") {
+    return -1
+  }
+  k + 5
 }
 
 ///|

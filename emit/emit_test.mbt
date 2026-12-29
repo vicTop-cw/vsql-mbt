@@ -89,3 +89,20 @@ test "emit_sql rewrites every insert overwrite (R257)" {
     }
   }
 }
+
+///|
+/// R284: emit_sql must fail closed on a dynamic partition instead of
+/// swallowing the dialect error and returning Spark syntax under PostgreSQL.
+test "emit_sql dynamic partition fails closed (R284)" {
+  match @core.scan("INSERT OVERWRITE TABLE dwd.t PARTITION (dt) SELECT 1;\n") {
+    Err(e) => abort("unexpected: \{e.code}")
+    Ok(doc) => {
+      let resolve = fn(_ : String) { Err("no fragments") }
+      let dialect = @dialect.PostgresDialect() as &@dialect.Dialect
+      match @emit.emit_sql(doc, dialect, resolve) {
+        Ok(r) => abort("dynamic partition must not emit: " + r.sql)
+        Err(e) => assert_eq(e.code, "E_DIALECT_PARTITION")
+      }
+    }
+  }
+}

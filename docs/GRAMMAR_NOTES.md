@@ -408,3 +408,13 @@ R273/R274 收口的是**判据的入口**（先跳 trivia、判在真执行层�
 - **段修饰符的作用域是「一个逻辑段」，不是「到文档结尾」**：SYNTAX §4 前言 / USAGE §9 都写「段修饰符只作用于紧随其后的那一段 SQL（吸附后清空）」，`plan.json` 的 `segments[].dialect` 也是逐段记账；但 `dialect/render.mbt::render_dialect` 命中 `Dialect` 段后把 `has_renderer` 一路带到末尾 ⇒ 第 2 段起全部按同一方言渲染（`--@dialect pg` + 两条 `INSERT OVERWRITE TABLE` → 两条都变 `DELETE + INSERT`，而 plan 里只有第一段有 `dialect`）：**声明面与执行面各说各话**。判据：状态的生命周期要与它的语义作用域同长——「绑定下一段」的状态必须在那一段落盘后清空；`--@block` / `--@loop` 整块是一个节点（AGENTS §4），故作用域按区块深度计，归零才清。
 
 **共性一句话**：一个「守卫/状态」的失效有两种典型形状——**收尾分支写反**（恒真或恒假，等于没写）与**生命周期比语义长**（该清的时候不清）；两者都不报错，只让下游安静地多出一条幽灵语句或多应用一次改写。
+## AR. 关键字分隔只认单空格 / 有错误通道却没走 checked（R284）
+
+§AQ 收口的是「守卫/状态」。本轮问两个更靠边的点：**词边界之间的空白算不算语法**，以及**同一判据的调用点是否都在用 fail-closed 形态**。
+
+- **关键字之间的空白不限于单个 ASCII 空格**：`dialect/postgres.mbt::rewrite_insert_overwrite_checked` 用固定前缀 `"insert overwrite table "` 做 `has_prefix`，于是 `INSERT\nOVERWRITE TABLE t`、`INSERT  OVERWRITE TABLE t`、`<TAB>` 分隔这三种合法排版整条漏改，Spark 语法原样漏进 PostgreSQL 产物（rc=0、无诊断）——与 R269「表名只认空格」同族。判据：语句头按**词边界 + 空白游标**匹配关键字序列（`insert_overwrite_head_end`，与 CTE 路径同一判据），表名与 `TABLE` 之间必须至少有一个空白字符。
+- **有错误通道的调用方必须走 checked 形态**：`dialect/render.mbt::render_dialect` 返回 `Result` 却调用非 checked 的 `transform_document`，动态分区（`PARTITION (dt)`）的错误被吞掉 → `--@dialect pg` 段原样透传 Spark 语法；`emit/emit.mbt::emit_sql` 同样。判据：R277 定的 `E_DIALECT_PARTITION` 是「不可改写即 fail-closed」，凡返回 `Result` 的入口都不得回落代表值；旧 String 接口的「原样透传」只留给确实没有错误通道的调用方。
+
+- **同族第三处调用点**：`dialect/diff.mbt::render_under` 用 `transform_document`（无错误通道，失败静默原样返回）——`dialect-diff` 在 postgres 栏原样打印 Spark 动态分区语法、rc=0。它虽无 `Result` 签名，但已有 `scan error`/`render error` 前缀约定，即事实上的错误通道；现改走 `transform_document_checked` 并对齐为 `dialect error: [E_DIALECT_PARTITION] …`。
+
+**共性一句话**：`"a b c "` 这种把分隔符写死的字面量前缀，是「R269 修了后一半、前一半还在」的典型；而「有 Result 却用吞错的包装」等于把判据重新变回 fail-open。

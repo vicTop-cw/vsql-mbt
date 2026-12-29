@@ -119,7 +119,14 @@ fn render_under(
     Ok(doc) =>
       match @core.render(doc, resolve) {
         Err(e) => "render error: [" + e.code + "] line " + e.line.to_string()
-        Ok(text) => transform_document(dialect, text)
+        // R284: fail closed on dynamic partition like every other dialect
+        // entry point instead of silently printing Spark syntax under
+        // "Emit under postgres".
+        Ok(text) =>
+          match transform_document_checked(dialect, text) {
+            Ok(sql) => sql
+            Err(message) => "dialect error: [E_DIALECT_PARTITION] " + message
+          }
       }
   }
 }
