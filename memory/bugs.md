@@ -744,3 +744,11 @@
 
 ### FIXED(2026-12-29T04:50:00Z / BUG-142)
 - evidence: 代码/文档真源见 R286 CHANGELOG 段与 `docs/acceptance/20261229.md` §2/§3/§6；本地实测 `moon fmt --check` rc=0、`moon check --deny-warn` rc=0、`moon test --target all` = wasm 598/wasm-gc 598/js 598/native 611（failed 0）、`moon test --target js --release` 598/598、`moon build --target js|native` rc=0、JS/native doctor all checks passed（version 0.1.6）、demo_cte/demo_bad 输出与文档一致、playground 产物 equal=true；issue_scan 自研包 0 high；`moon publish --dry-run` 通过。
+
+## BUG-143 [2026-12-29T09:20:00Z] [medium] FIXED
+- summary: 脚本/提交钩子缺可执行位（100644）；pack.py 打包 README 方言/子命令过期；pre-commit 未用 --deny-warn
+- detail: `git ls-files -s` 显示 `.githooks/pre-commit`、`playground/build.sh`、`scripts/run_dag_check.sh`、`scripts/build-musl-static.sh` 均为 100644，README 的 `cd playground && ./build.sh` 在 Linux/macOS 会 Permission denied；`scripts/pack.py` README_JS 仍写只提供 Spark/PostgreSQL、缺 `--dialect mysql`/`emit-plan-db`、fallback 版本 0.1.1；`.githooks/pre-commit` 只跑 `moon check` 未用 `--deny-warn`。修：四文件 `git add --chmod=+x` → 100755；pack.py README/fallback 对齐 v0.1.6；钩子改 `moon check --deny-warn`。
+- reported_by: openseek
+
+### FIXED(2026-12-29T09:20:00Z / BUG-143)
+- evidence: git ls-files -s 四文件 100755；pack.py 含 mysql 示例与 emit-plan-db；钩子 --deny-warn。全量门 fmt/check/test all(598/598/598/611)/build js+native/doctor 全绿。报告 reports/2026-12-29-combo-round1-report.md。

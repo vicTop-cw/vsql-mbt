@@ -21,8 +21,8 @@ OUT = os.path.join(ROOT, "out")
 README_JS = """# vsql CLI — experimental JS package
 
 无需 moon 工具链；已验证环境以验收记录为准。依赖：node >= 18。
-本包只提供 Spark/PostgreSQL 编译与静态诊断，不提供数据库连接、Spark/MySQL
-执行或 native SQLite `@run`。
+本包提供 Spark / PostgreSQL / MySQL 编译器方言与静态诊断（MySQL 为 R222 扩展实现），
+不提供数据库连接、Spark/MySQL 执行或 native SQLite `@run`。
 
 ## 自检
     node cli.js doctor
@@ -30,10 +30,11 @@ README_JS = """# vsql CLI — experimental JS package
 ## 编译注解 SQL 到方言
     node cli.js emit-sql examples/demo.vsql --dialect spark
     node cli.js emit-sql examples/demo.vsql --dialect postgres -o out.sql
+    node cli.js emit-sql examples/demo.vsql --dialect mysql
     node cli.js emit-plan examples/demo.vsql
 
 ## 子命令
-    emit-sql | emit-plan | deps | graph | lint | dialect | dialect-diff | preflight | doctor
+    emit-sql | emit-plan | emit-plan-db | deps | graph | lint | dialect | dialect-diff | preflight | doctor
 """
 
 README_LINUX = """# vsql CLI (Linux, musl + js) — p3 部署包
@@ -53,10 +54,11 @@ README_LINUX = """# vsql CLI (Linux, musl + js) — p3 部署包
 
 ## 编译注解 SQL 到方言
     sh vsql.sh emit-sql examples/demo.vsql --dialect postgres
+    sh vsql.sh emit-sql examples/demo.vsql --dialect mysql
     node cli.js emit-sql examples/demo.vsql --dialect postgres -o out.sql
 
 ## 子命令
-    emit-sql | emit-plan | deps | graph | lint | dialect | dialect-diff | preflight | doctor
+    emit-sql | emit-plan | emit-plan-db | deps | graph | lint | dialect | dialect-diff | preflight | doctor
 
 ## p3 生产集成示例
 
@@ -77,7 +79,7 @@ DEMO = (
 
 
 def read_version():
-    ver = "0.1.1"
+    ver = "0.1.6"
     with io.open(os.path.join(ROOT, "moon.mod"), encoding="utf-8") as f:
         for line in f:
             if line.startswith("version"):

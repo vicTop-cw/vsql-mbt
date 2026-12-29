@@ -6,4 +6,4 @@
 # 格式化器版本会随上游漂移;本地钩子用的是提交者本机工具链,与格式化
 # 时的版本一致,判定是确定的。CI 侧保留同名的非阻断提示步骤。
 moon fmt --check
-moon check
+moon check --deny-warn

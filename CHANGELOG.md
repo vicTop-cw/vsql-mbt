@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 巡检修复（2026-12-29，R287 / 组合链第 1 轮）
+
+- **脚本/提交钩子缺可执行位**：`.githooks/pre-commit`、`playground/build.sh`、`scripts/run_dag_check.sh`、`scripts/build-musl-static.sh` 均为 `100644`，README 让用户 `cd playground && ./build.sh` 在 Linux/macOS 会 `Permission denied`，提交钩子在 Unix 也无法被 git 调用。四文件改为 `100755`。
+- **打包内 README 方言/子命令过期**：`scripts/pack.py` 的 README_JS/README_LINUX 仍写“只提供 Spark/PostgreSQL”，未覆盖已实现的 MySQL 扩展实现，且子命令列表缺 `emit-plan-db`；fallback 版本仍 0.1.1。现对齐 v0.1.6（补 `--dialect mysql` 示例、`emit-plan-db`、fallback 0.1.6）。
+- **提交钩子未零告警门**：`.githooks/pre-commit` 只跑 `moon check`，与 AGENTS/CI 的 `moon check --deny-warn` 不一致；现改为 `--deny-warn`。
+- 验证：`moon fmt --check` / `moon check --deny-warn` / `moon test --target all`（598/598/598/611）/ `moon build --target js|native` / JS+native doctor 全绿；本轮只改脚本、钩子与文档。
+
 ## [0.1.6] - 2026-12-29
 
 ### 验收前收尾（2026-12-29，R286 / 官方验收门槛对齐）
