@@ -263,21 +263,15 @@ vsql lint <template.vsql> [-o lint.txt]
 - **覆盖范围只到 lint findings**：扫描阶段的语法错误（`E_BLOCK_UNMATCHED`、`E_LOOP_SYNTAX`、`E_VAR_*` 等）不是 lint finding，写进 `lint:` 块也不会降级——`preflight` 对「扫不过的文档」恒 exit 1（R261）。
 - **`project.yaml` 可带 UTF-8 BOM**：首行 U+FEFF 在解析前被剥离，`lint:` / `dialects:` 等区块照常生效（PowerShell 5.1 默认就写 BOM；R261）。
 
-脱敏示例——未闭合循环 + 全表扫描：
+脱敏示例——未闭合循环 + 全表扫描（`examples/demo_bad.vsql`）：
 
-输入 `/tmp/lint_demo.vsql`：
-
-```vsql
---@var dt 2026-11-28
---@loop i in 1..3
-SELECT x FROM dwh.t1;
-```
-
-输出（`lint`，exit=1）：
+输出（`lint examples/demo_bad.vsql`，exit=1）：
 
 ```text
 E:2 E_LOOP_UNCLOSED loop `i` opened at line 2 is not closed with --@endloop
 W:1 W_FULL_TABLE_SCAN statement reads a table without a partition-like predicate (dt/ds/pt)
+W:2 W_UNCOVERED_DEP table read but not covered by --@after chain: dwh.t1
+W:1 W_VAR_LINE_DEPRECATED --@var line form is deprecated; use the block form `--@var { NAME <- 'value' --}`
 ```
 
 干净模板（`lint` 一份自产自销的模板，exit=0）：
@@ -347,11 +341,14 @@ vsql preflight <template.vsql> [-o preflight.txt]
 - 这是 fist-mbt 在任务 publish / execute 前的拦截门：`ok() == false`（存在 error）→ 非 0 退出，任务被拒。
 - 与 `lint` 的区别：`preflight` 不依赖渲染成功（渲染失败也能报扫描级错误），更适合作为 CI / 编排的前置闸。
 
-脱敏示例（与 lint 相同输入 `/tmp/lint_demo.vsql`，exit=1）：
+脱敏示例（与 lint 相同输入 `examples/demo_bad.vsql`，exit=1）：
 
 ```text
 E:2 E_LOOP_UNCLOSED loop `i` opened at line 2 is not closed with --@endloop
 W:1 W_FULL_TABLE_SCAN statement reads a table without a partition-like predicate (dt/ds/pt)
+W:2 W_UNCOVERED_DEP table read but not covered by --@after chain: dwh.t1
+W:1 W_VAR_LINE_DEPRECATED --@var line form is deprecated; use the block form `--@var { NAME <- 'value' --}`
+sink: 0 / transform: 0 / dialect:
 ```
 
 ---

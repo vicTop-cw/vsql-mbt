@@ -79,7 +79,7 @@ DEMO = (
 
 
 def read_version():
-    ver = "0.1.6"
+    ver = "0.1.7"
     with io.open(os.path.join(ROOT, "moon.mod"), encoding="utf-8") as f:
         for line in f:
             if line.startswith("version"):

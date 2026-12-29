@@ -34,7 +34,7 @@ git log --since="<赛事启动日期>" --until="<验收提交日期>" \
 
 ## 验收前收尾（2026-12-29）
 
-- 目标版本：`moon.mod` / `CLI_VERSION` / tag / mooncakes 均为 **v0.1.6**（tag `v0.1.6` 指向本次验收发布提交；R282/R284/R285/R286 均在 v0.1.6）；历史 tag `v0.1.1`–`v0.1.5` 均在仓库，线上 mooncakes 本轮实测确认最新版本为 0.1.6（旧版本未逐一在线复核）。
-- 本地实测（2026-12-29）：`moon fmt --check` rc=0；`moon check --deny-warn` rc=0；`moon test --target all` = wasm 598/598、wasm-gc 598/598、js 598/598、native 611/611；`moon build --target js|native` rc=0；JS/native `doctor` all checks passed；`emit-sql` 的 Spark/PG/MySQL 与未知方言 `oracle` 非 0 退出均实测。
+- 目标版本：`moon.mod` / `CLI_VERSION` / tag / mooncakes 均为 **v0.1.7**（tag `v0.1.7` 指向本次验收发布提交；R282–R289 均在 v0.1.7）；历史 tag `v0.1.1`–`v0.1.6` 均在仓库，线上 mooncakes 本轮实测确认最新版本为 0.1.7（旧版本未逐一在线复核）。
+- 本地实测（2026-12-29）：`moon fmt --check` rc=0；`moon check --deny-warn` rc=0；`moon test --target all` = wasm 599/599、wasm-gc 599/599、js 599/599、native 612/612；`moon build --target js|native` rc=0；JS/native `doctor` all checks passed；`emit-sql` 的 Spark/PG/MySQL 与未知方言 `oracle` 非 0 退出均实测。
 - 仓库清理：仅保留 `main` 分支与单工作树，已并入的远端分支清理；`git worktree list` 只有主工作树。
 - 当次详细记录（含目标提交 SHA 与 CI run 链接）：`docs/acceptance/20261229.md`。

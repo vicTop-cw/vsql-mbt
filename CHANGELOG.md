@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-29
+
+### 巡检修复（2026-12-29，R289 / 组合链第 3 轮）
+
+- **USAGE lint/preflight 示例路径与输出过期**：`USAGE.md` §5/§8 仍引用不存在的 `/tmp/lint_demo.vsql`，且输出缺少当前会报的 `W_UNCOVERED_DEP` / `W_VAR_LINE_DEPRECATED`（preflight 还缺 `sink: 0 / transform: 0 / dialect:` 尾行）。现改用已入库的 `examples/demo_bad.vsql` 并补齐实测输出。
+- **版本发布 v0.1.7**：R287（脚本/钩子可执行位 + pack README 对齐）与 R288（whitebox 测试迁移消告警 + Unicode 分区值回归锁）随 0.1.7 发布；`moon.mod`/`CLI_VERSION`/CHANGELOG/tag/mooncakes 一致，pack fallback 同步 0.1.7。
+- 验证：`moon fmt --check`、`moon check --deny-warn`、`moon test --target all` = wasm/wasm-gc/js 599/599 + native 612/612 全绿、`moon test --target js --release` 599/599、build js+native、JS/native doctor（0.1.7）全绿；发布与消费项目验证见 `docs/acceptance/20261229.md` §6。
+
 ### 巡检修复（2026-12-29，R288 / 组合链第 2 轮）
 
 - **main 包 blackbox 测试布局告警（可维护性）**：`adapters/cli/sqlite_ffi_test.native.mbt` 以 blackbox 形态放在可执行 main 包内，`moon test` 持续告警“Main packages will stop generating blackbox tests in a future release”。现 `git mv` 为 `adapters/cli/sqlite_ffi_wbtest.native.mbt`（whitebox），13 处 `@cli.sqlite_eval`/`@cli.run_eval` 改为包内直呼 `sqlite_eval`/`run_eval`；native sqlite 测试仍全部运行，告警消失。

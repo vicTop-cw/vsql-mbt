@@ -760,3 +760,11 @@
 
 ### FIXED(2026-12-29T09:35:00Z / BUG-144)
 - evidence: `moon test --target all` = wasm 599/wasm-gc 599/js 599/native 612 全绿且输出无 blackbox 布局告警；`moon fmt --check`/`moon check --deny-warn`/build js+native/doctor 全绿。报告 reports/2026-12-29-combo-round2-report.md。
+
+## BUG-145 [2026-12-29T09:50:00Z] [medium] FIXED
+- summary: USAGE lint/preflight 示例路径 `/tmp/lint_demo.vsql` 不存在且输出过期；v0.1.6 后 main/mooncakes 漂移；ignored 本地缓存残留
+- detail: `USAGE.md` §5/§8 引用不存在的 `/tmp/lint_demo.vsql`，输出缺 `W_UNCOVERED_DEP` / `W_VAR_LINE_DEPRECATED` 与 preflight `sink: ...` 尾行；R287/R288 入库后未发布 0.1.7；`examples/realworld/scenario5-file-runtime/{_build,.mooncakes}` 与 `runtime/jvm/acceptance/{lib,build}` 残留。修：USAGE 改 `examples/demo_bad.vsql` 并补实跑输出；版本 0.1.7 全口径同步并发布（tag/mooncakes/消费验证/CI）；清理 ignored 缓存。
+- reported_by: openseek
+
+### FIXED(2026-12-29T09:50:00Z / BUG-145)
+- evidence: USAGE 输出与 `moon run ... lint/preflight examples/demo_bad.vsql` 实测逐行一致；`moon test --target all` = wasm 599/wasm-gc 599/js 599/native 612 全绿、js release 599/599、doctor 0.1.7 all checks passed；发布与消费验证见 docs/acceptance/20261229.md §6。报告 reports/2026-12-29-combo-round3-report.md。
