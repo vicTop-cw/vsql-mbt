@@ -301,3 +301,7 @@ R289 / T0r43 组合链第 3/3 轮（openseek）：寻虫发现两处收尾缺陷
 ## 2026-12-29T10:15:00Z
 
 R290 / T0r44 组合链第 1/3 轮（新一轮，openseek）：寻虫发现 `scripts/run_dag_check.sh` 注释承诺“js 后端为权威门禁”却写了裸 `moon test`，而 moon.mod `preferred_target = "wasm"` ⇒ 实际只跑 wasm（假绿风险）；以及验收计划 §五 证据仍停留 v0.1.6。修：脚本改 `moon test --target js` 并注释 preferred_target 陷阱；验收计划清单更新到 v0.1.7（runs 52495259870/52495682579、tag d88f31b、消费 0.1.7、CHANGELOG 0.1.7；黑盒 zip 保留并注本机无 python）。验证：fmt --check/check --deny-warn/test --target all（599/599/599/612）/test --target js（599）/build js 全绿。报告 reports/2026-12-29-combo-round4-report.md；BUG-146。
+
+## 2026-12-29T10:25:00Z
+
+R291 / T0r45 组合链第 2/3 轮（新一轮，openseek）：寻虫发现 `USAGE.md` §5 `lint examples/daily_etl.vsql` 示例只写 1 条 W_UNCOVERED_DEP，实跑还有 `W:1`/`W:2 W_VAR_LINE_DEPRECATED`（daily_etl 仍用行式 --@var）。修：USAGE 按实跑补齐 3 行并说明 warning 来源。验证 fmt/check/test --target js 599/599 全绿；报告 reports/2026-12-29-combo-round5-report.md；BUG-147。

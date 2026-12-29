@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 巡检修复（2026-12-29，R291 / 组合链第 2 轮）
+
+- **USAGE `lint examples/daily_etl.vsql` 示例输出过期**：文档只列 1 条 `W_UNCOVERED_DEP`，实际还输出两条 `W_VAR_LINE_DEPRECATED`（模板仍用弃用的行式 `--@var`）。现按 CLI 实跑补齐 3 行输出，并说明两路 warning 来源。
+- 验证：文档改动，`moon fmt --check`/`moon check --deny-warn`/`moon test --target js` 仍全绿；报告 `reports/2026-12-29-combo-round5-report.md`。
+
 ### 巡检修复（2026-12-29，R290 / 组合链第 1 轮）
 
 - **`scripts/run_dag_check.sh` 测试目标与注释不一致（高，假绿风险）**：脚本注释写“js 后端为权威门禁”，但实际 `moon test` 不带 `--target`；而 `moon.mod` 的 `preferred_target = "wasm"`，所以默认只跑 wasm，js 权威门禁未执行。现改为 `moon test --target js` 并在注释说明。

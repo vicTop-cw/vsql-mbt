@@ -776,3 +776,11 @@
 
 ### FIXED(2026-12-29T10:15:00Z / BUG-146)
 - evidence: 脚本第 6 行 `moon test --target js`；等价判据 `moon check --deny-warn` + `moon test --target js` 599/599 通过；全量 test --target all = 599/599/599/612 全绿。报告 reports/2026-12-29-combo-round4-report.md。
+
+## BUG-147 [2026-12-29T10:25:00Z] [medium] FIXED
+- summary: USAGE lint examples/daily_etl.vsql 示例输出过期，漏列两条 W_VAR_LINE_DEPRECATED
+- detail: `USAGE.md` §5 只展示 `W:6 W_UNCOVERED_DEP`，实跑 `lint examples/daily_etl.vsql` 还输出 `W:1` / `W:2 W_VAR_LINE_DEPRECATED`（daily_etl 仍用行式 --@var）。修：按实跑补齐 3 行并说明来源。
+- reported_by: openseek
+
+### FIXED(2026-12-29T10:25:00Z / BUG-147)
+- evidence: CLI 实跑输出与 USAGE 3 行逐行一致；fmt/check/test --target js 599/599 全绿。报告 reports/2026-12-29-combo-round5-report.md。

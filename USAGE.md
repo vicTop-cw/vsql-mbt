@@ -280,10 +280,12 @@ W:1 W_VAR_LINE_DEPRECATED --@var line form is deprecated; use the block form `--
 ok
 ```
 
-`lint examples/daily_etl.vsql`（exit=0，有 warning）：其 `--@include` 片段读 `ods.items_raw`，而文件本身没有 `--@after`，因此报一条 `W_UNCOVERED_DEP`——这是旧版段语句计数（只数 `;`）把整段归属丢掉后藏起来的真实缺口（R267）：
+`lint examples/daily_etl.vsql`（exit=0，有 warning）：其 `--@include` 片段读 `ods.items_raw`，而文件本身没有 `--@after`，因此报 `W_UNCOVERED_DEP`；同时演示模板仍用已弃用的行式 `--@var`，报两条 `W_VAR_LINE_DEPRECATED`（R267 的段归属修复让前者可见）：
 
 ```text
 W:6 W_UNCOVERED_DEP table read but not covered by --@after chain: ods.items_raw
+W:1 W_VAR_LINE_DEPRECATED --@var line form is deprecated; use the block form `--@var { NAME <- 'value' --}`
+W:2 W_VAR_LINE_DEPRECATED --@var line form is deprecated; use the block form `--@var { NAME <- 'value' --}`
 ```
 
 ---
