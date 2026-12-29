@@ -289,6 +289,18 @@ test "partition value unescapes doubled single quotes (R266)" {
 }
 
 ///|
+/// R288: the quote-unescape scan iterates Chars (not UTF-16 code units), so
+/// non-ASCII / non-BMP partition values survive intact alongside `''`.
+test "partition value unescape preserves unicode (R288)" {
+  let r = @analyze.extract_deps(
+    "INSERT OVERWRITE TABLE dwd.t PARTITION (label='中''文-é🙂') SELECT 1 FROM s;",
+  )
+  let s = r.statements[0]
+  assert_eq(s.partitions.length(), 1)
+  assert_eq(s.partitions[0].value, "中'文-é🙂")
+}
+
+///|
 /// R266: a partition-looking predicate inside a dollar-quoted literal is data.
 /// It used to suppress the real `full_table_scan` flag.
 test "dollar-quoted predicate does not hide a full table scan (R266)" {

@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 巡检修复（2026-12-29，R288 / 组合链第 2 轮）
+
+- **main 包 blackbox 测试布局告警（可维护性）**：`adapters/cli/sqlite_ffi_test.native.mbt` 以 blackbox 形态放在可执行 main 包内，`moon test` 持续告警“Main packages will stop generating blackbox tests in a future release”。现 `git mv` 为 `adapters/cli/sqlite_ffi_wbtest.native.mbt`（whitebox），13 处 `@cli.sqlite_eval`/`@cli.run_eval` 改为包内直呼 `sqlite_eval`/`run_eval`；native sqlite 测试仍全部运行，告警消失。
+- **分区值 unescape 补 Unicode 回归锁**：R286 将 `analyze/deps.mbt::strip_quotes` 改为 Char 迭代，但原 R266 测试只覆盖 ASCII `a''b`；新增 `partition value unescape preserves unicode (R288)`（`label='中''文-é🙂'` → `中'文-é🙂`）。
+- 验证：`moon fmt --check`、`moon check --deny-warn`、`moon test --target all` = wasm/wasm-gc/js 599/599 + native 612/612 全绿、build js+native、JS/native doctor 全绿；原 blackbox 布局告警不再出现。
+
 ### 巡检修复（2026-12-29，R287 / 组合链第 1 轮）
 
 - **脚本/提交钩子缺可执行位**：`.githooks/pre-commit`、`playground/build.sh`、`scripts/run_dag_check.sh`、`scripts/build-musl-static.sh` 均为 `100644`，README 让用户 `cd playground && ./build.sh` 在 Linux/macOS 会 `Permission denied`，提交钩子在 Unix 也无法被 git 调用。四文件改为 `100755`。

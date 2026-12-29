@@ -289,3 +289,7 @@ R286 / 官方验收门槛对齐（openseek，T0r40 后处理 10 项遗留）：�
 ## 2026-12-29T09:20:00Z
 
 R287 / T0r41 组合链第 1/3 轮（openseek）：寻虫发现三类“交付面”真缺陷——① `.githooks/pre-commit`、`playground/build.sh`、`scripts/run_dag_check.sh`、`scripts/build-musl-static.sh` 在 git index 里都是 `100644`（README 让用户 `./build.sh` 在 Linux/macOS 会 Permission denied；钩子在 Unix 也不会被调用）；② `scripts/pack.py` 内嵌 README 仍写“只提供 Spark/PostgreSQL”、缺 `--dialect mysql` 与 `emit-plan-db`、fallback 版本 0.1.1；③ 钩子只跑 `moon check` 不是 `--deny-warn`。修复：`git add --chmod=+x` 四文件→`100755`；pack.py README/fallback 对齐 v0.1.6；钩子改 `moon check --deny-warn`。验证：fmt --check / check --deny-warn / test --target all = 598/598/598/611 / build js+native / doctor js+native 全绿；本机 python 不可用（exit 9009），pack.py 仅字符串/常量改动未本地执行。报告 `reports/2026-12-29-combo-round1-report.md`。
+
+## 2026-12-29T09:35:00Z
+
+R288 / T0r42 组合链第 2/3 轮（openseek）：寻虫发现 main 包测试布局告警（`adapters/cli/sqlite_ffi_test.native.mbt` 以 blackbox 形态放在 executable main 包，`moon test` 持续提示未来会停生成黑盒测试）与 R286 `strip_quotes` Char 迭代缺 Unicode 回归锁。修复：`git mv` 为 `sqlite_ffi_wbtest.native.mbt`（whitebox）并把 13 处 `@cli.sqlite_eval`/`@cli.run_eval` 改包内直呼；`analyze/deps_test.mbt` 新增 `partition value unescape preserves unicode (R288)`（`中''文-é🙂` → `中'文-é🙂`）。验证：fmt --check / check --deny-warn / test --target all = wasm 599、wasm-gc 599、js 599、native 612 全绿（原 598/611 + 新锁），输出无 blackbox 布局告警；build js+native、doctor 全绿。报告 `reports/2026-12-29-combo-round2-report.md`；BUG-144 入账。

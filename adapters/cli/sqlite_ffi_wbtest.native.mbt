@@ -3,7 +3,7 @@
 
 ///|
 test "sqlite_eval: in-memory scalar query" {
-  match @cli.sqlite_eval(":memory:", "select 1+1", 1) {
+  match sqlite_eval(":memory:", "select 1+1", 1) {
     Ok(v) => assert_eq(v, "2")
     Err(e) => abort("sqlite_eval failed: \{e.message}")
   }
@@ -12,7 +12,7 @@ test "sqlite_eval: in-memory scalar query" {
 ///|
 test "sqlite_eval: multi-row join with NULL skipped" {
   match
-    @cli.sqlite_eval(
+    sqlite_eval(
       ":memory:", "select 1 as v union all select 2 union all select null", 1,
     ) {
     Ok(v) => assert_eq(v, "1,2")
@@ -22,7 +22,7 @@ test "sqlite_eval: multi-row join with NULL skipped" {
 
 ///|
 test "sqlite_eval: invalid sql -> E_RUN_CONFIG" {
-  match @cli.sqlite_eval(":memory:", "select bogus_column", 1) {
+  match sqlite_eval(":memory:", "select bogus_column", 1) {
     Err(e) => assert_eq(e.code, "E_RUN_CONFIG")
     Ok(_) => abort("expected E_RUN_CONFIG")
   }
@@ -35,7 +35,7 @@ test "run eval: non-sqlite dialect rejected (方言守卫)" {
     Err(e) => abort("scan: \{e.code}")
     Ok(d) => d
   }
-  match @cli.run_eval(d.vars[0].1, ":memory:") {
+  match run_eval(d.vars[0].1, ":memory:") {
     Err(e) => assert_eq(e.code, "E_RUN_CONFIG")
     Ok(_) => abort("expected E_RUN_CONFIG")
   }
@@ -44,7 +44,7 @@ test "run eval: non-sqlite dialect rejected (方言守卫)" {
 ///|
 test "sqlite_eval: limit 1000 rows (BUG-1 回归)" {
   let sql = "with recursive t(x) as (select 1 union all select x+1 from t where x < 1005) select x from t"
-  match @cli.sqlite_eval(":memory:", sql, 1) {
+  match sqlite_eval(":memory:", sql, 1) {
     Ok(v) => {
       // 1000 行(逗号 999 个),第 1001 行起被截断——limit 截断是合法终态
       let mut commas = 0
@@ -69,8 +69,7 @@ test "sqlite_eval: limit 1000 rows (BUG-1 回归)" {
 /// a `@run` value must be a single read statement, and the leftover statements
 /// were never validated (nor were `PRAGMA`-style side effects: see below).
 test "R274: 多语句 @run 值被拒(E_RUN_DENIED), 不再「只执行首条」" {
-  match
-    @cli.sqlite_eval(":memory:", "select 1; drop table nothing; select 2", 1) {
+  match sqlite_eval(":memory:", "select 1; drop table nothing; select 2", 1) {
     Err(e) => assert_eq(e.code, "E_RUN_DENIED")
     Ok(v) => abort("expected E_RUN_DENIED, got \{v}")
   }
@@ -84,16 +83,16 @@ test "R274: 多语句 @run 值被拒(E_RUN_DENIED), 不再「只执行首条」"
 /// executed with rc=0 on the old code. Non-read statements must now fail
 /// before sqlite is touched.
 test "R274: 非只读语句被拒(实测过的 PRAGMA 写落库)" {
-  match @cli.sqlite_eval(":memory:", "PRAGMA journal_mode = WAL", 1) {
+  match sqlite_eval(":memory:", "PRAGMA journal_mode = WAL", 1) {
     Err(e) => assert_eq(e.code, "E_RUN_DENIED")
     Ok(v) => abort("expected E_RUN_DENIED, got \{v}")
   }
   // `DELETE … RETURNING` returns one column and would have mutated rows.
-  match @cli.sqlite_eval(":memory:", "delete from t returning id", 1) {
+  match sqlite_eval(":memory:", "delete from t returning id", 1) {
     Err(e) => assert_eq(e.code, "E_RUN_DENIED")
     Ok(v) => abort("expected E_RUN_DENIED, got \{v}")
   }
-  match @cli.sqlite_eval(":memory:", "insert into t select 1 returning id", 1) {
+  match sqlite_eval(":memory:", "insert into t select 1 returning id", 1) {
     Err(e) => assert_eq(e.code, "E_RUN_DENIED")
     Ok(v) => abort("expected E_RUN_DENIED, got \{v}")
   }
@@ -105,7 +104,7 @@ test "R274: 非只读语句被拒(实测过的 PRAGMA 写落库)" {
 /// `1` — a wrong value with no diagnostic. `sqlite3_prepare_v2` executes
 /// nothing, so rejecting at that point has no side effects.
 test "R274: 多列结果被拒(§2.2 单列要求)" {
-  match @cli.sqlite_eval(":memory:", "select 1 as a, 2 as b", 1) {
+  match sqlite_eval(":memory:", "select 1 as a, 2 as b", 1) {
     Err(e) => {
       assert_eq(e.code, "E_RUN_CONFIG")
       assert_true(e.message.contains("one column"))
@@ -113,7 +112,7 @@ test "R274: 多列结果被拒(§2.2 单列要求)" {
     Ok(v) => abort("expected multi-column rejection, got \{v}")
   }
   // Single column still works (control).
-  match @cli.sqlite_eval(":memory:", "select 1 as a", 1) {
+  match sqlite_eval(":memory:", "select 1 as a", 1) {
     Ok(v) => assert_eq(v, "1")
     Err(e) => abort("single column rejected: \{e.message}")
   }
@@ -124,11 +123,11 @@ test "R274: 多列结果被拒(§2.2 单列要求)" {
 /// whitelist now judges the first **code** token, so the gate does not turn
 /// `/* note */ SELECT …` into E_RUN_DENIED.
 test "R274: 前导注释后的 SELECT 正常取值" {
-  match @cli.sqlite_eval(":memory:", "/* nightly */ select 41 + 1", 1) {
+  match sqlite_eval(":memory:", "/* nightly */ select 41 + 1", 1) {
     Ok(v) => assert_eq(v, "42")
     Err(e) => abort("leading-comment select rejected: \{e.message}")
   }
-  match @cli.sqlite_eval(":memory:", "-- daily\nselect 7", 1) {
+  match sqlite_eval(":memory:", "-- daily\nselect 7", 1) {
     Ok(v) => assert_eq(v, "7")
     Err(e) => abort("leading line comment rejected: \{e.message}")
   }

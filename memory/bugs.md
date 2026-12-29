@@ -752,3 +752,11 @@
 
 ### FIXED(2026-12-29T09:20:00Z / BUG-143)
 - evidence: git ls-files -s 四文件 100755；pack.py 含 mysql 示例与 emit-plan-db；钩子 --deny-warn。全量门 fmt/check/test all(598/598/598/611)/build js+native/doctor 全绿。报告 reports/2026-12-29-combo-round1-report.md。
+
+## BUG-144 [2026-12-29T09:35:00Z] [medium] FIXED
+- summary: main 包 blackbox 测试布局告警（未来停生成黑盒测试）；strip_quotes Char 迭代缺 Unicode 回归锁
+- detail: `adapters/cli/sqlite_ffi_test.native.mbt` 作为 blackbox 测试放在 executable main 包，`moon test` 持续告警 `Main packages will stop generating blackbox tests in a future release`；R286 把 `analyze/deps.mbt::strip_quotes` 改为 Char 迭代但仅 ASCII `a''b` 测试。修：git mv 为 `sqlite_ffi_wbtest.native.mbt`（whitebox），13 处 `@cli.sqlite_eval`/`@cli.run_eval` 改包内直呼；`analyze/deps_test.mbt` 新增 unicode 分区值回归锁（`label='中''文-é🙂'` → `中'文-é🙂`）。
+- reported_by: openseek
+
+### FIXED(2026-12-29T09:35:00Z / BUG-144)
+- evidence: `moon test --target all` = wasm 599/wasm-gc 599/js 599/native 612 全绿且输出无 blackbox 布局告警；`moon fmt --check`/`moon check --deny-warn`/build js+native/doctor 全绿。报告 reports/2026-12-29-combo-round2-report.md。
