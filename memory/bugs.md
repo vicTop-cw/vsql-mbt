@@ -784,3 +784,11 @@
 
 ### FIXED(2026-12-29T10:25:00Z / BUG-147)
 - evidence: CLI 实跑输出与 USAGE 3 行逐行一致；fmt/check/test --target js 599/599 全绿。报告 reports/2026-12-29-combo-round5-report.md。
+
+## BUG-148 [2026-12-29T10:45:00Z] [medium] FIXED
+- summary: pack.py 分发 zip 缺 Apache-2.0 LICENSE；JS zip 无 manifest/SHA256；main 与 mooncakes 0.1.7 漂移
+- detail: `scripts/pack.py::write_js_zip` 只写 cli.js/package.json/README-DEPLOY.md/examples/demo.vsql，Linux zip 同样缺 LICENSE；JS zip 无 manifest/SHA256（Linux zip 已有）。R290/R291 后 main 领先发布版。修：两个 zip 纳 LICENSE；JS zip 加 manifest.json（version/target/commit/sha256 覆盖 cli.js/package.json/README-DEPLOY.md/examples/demo.vsql/LICENSE）；README_JS 补许可证节；版本 0.1.8 全口径同步并发布。本机无 python，pack.py 未本地执行。
+- reported_by: openseek
+
+### FIXED(2026-12-29T10:45:00Z / BUG-148)
+- evidence: pack.py 改动静态核对（LICENSE/manifest/entry 哈希）；fmt/check/test --target all 599/599/599/612 全绿、js release 599/599、doctor 0.1.8；发布与消费验证见 docs/acceptance/20261229.md §6。报告 reports/2026-12-29-combo-round6-report.md。

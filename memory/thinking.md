@@ -305,3 +305,7 @@ R290 / T0r44 组合链第 1/3 轮（新一轮，openseek）：寻虫发现 `scri
 ## 2026-12-29T10:25:00Z
 
 R291 / T0r45 组合链第 2/3 轮（新一轮，openseek）：寻虫发现 `USAGE.md` §5 `lint examples/daily_etl.vsql` 示例只写 1 条 W_UNCOVERED_DEP，实跑还有 `W:1`/`W:2 W_VAR_LINE_DEPRECATED`（daily_etl 仍用行式 --@var）。修：USAGE 按实跑补齐 3 行并说明 warning 来源。验证 fmt/check/test --target js 599/599 全绿；报告 reports/2026-12-29-combo-round5-report.md；BUG-147。
+
+## 2026-12-29T10:45:00Z
+
+R292 / 第二轮组合链第 3/3 轮（openseek）：寻虫发现 `scripts/pack.py` 的 JS/Linux 分发 zip 未打入 Apache-2.0 LICENSE，JS zip 无 manifest/SHA256（Linux zip 已有）；R290/R291 后 main 又领先 mooncakes 0.1.7。修：两个 zip 加 LICENSE；JS zip 加 manifest.json（version/target=js/commit/sha256 覆盖 5 个文件）；write_js_zip(z, ver) 签名同步；README_JS 加许可证节；hashlib/subprocess 顶部 import；版本发布 0.1.8（moon.mod/CLI_VERSION/CHANGELOG [0.1.8] 归入 R290–R292/pack fallback/README/申报书/立项卡/DECEMBER_CHANGES/验收记录）。全量验证 fmt/check/test --target all = 599/599/599/612 全绿、js release 599/599、build js+native、doctor 0.1.8 全绿。注意：本轮 fist-mbt 新单（T0r46）的发布/认领 escalated snippet 被用户拒绝，未落台账；前两轮 T0r44/T0r45 已完成。本机无 python，pack.py 未本地执行。报告 reports/2026-12-29-combo-round6-report.md；BUG-148。
