@@ -34,7 +34,7 @@ git log --since="<赛事启动日期>" --until="<验收提交日期>" \
 
 ## 验收前收尾（2026-12-29）
 
-- 目标版本：`moon.mod` / `CLI_VERSION` / tag 为 **v0.1.8**（tag `v0.1.8` 指向本次验收发布提交；R282–R292 均在 v0.1.8）；历史 tag `v0.1.1`–`v0.1.7` 均在仓库。线上 mooncakes 本轮实测（`moon search vsql-mbt`）最新仍为 0.1.7：`moon publish` 的 escalated 调用被拒绝，0.1.8 尚未发布，待维护者执行。
+- 目标版本：`moon.mod` / `CLI_VERSION` / tag 为 **v0.1.8**（tag `v0.1.8` 指向本次验收发布提交；R282–R292 均在 v0.1.8）；历史 tag `v0.1.1`–`v0.1.7` 均在仓库。线上 mooncakes 2026-12-31 实测（`moon search vsql-mbt`）最新为 0.1.8：在 tag `v0.1.8` 工作树执行 `moon publish` exit 0（Server status 200 OK），发布前以 `moonc v1.0.0-rc3+59b6157b9` 复跑全量门禁全绿。
 - 本地实测（2026-12-29）：`moon fmt --check` rc=0；`moon check --deny-warn` rc=0；`moon test --target all` = wasm 599/599、wasm-gc 599/599、js 599/599、native 612/612；`moon build --target js|native` rc=0；JS/native `doctor` all checks passed；`emit-sql` 的 Spark/PG/MySQL 与未知方言 `oracle` 非 0 退出均实测。
 - 仓库清理：仅保留 `main` 分支与单工作树，已并入的远端分支清理；`git worktree list` 只有主工作树。
 - 当次详细记录（含目标提交 SHA 与 CI run 链接）：`docs/acceptance/20261229.md`。

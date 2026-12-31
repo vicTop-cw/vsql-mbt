@@ -93,7 +93,7 @@ vsql-mbt 把这些语义收敛成一层**注解 DSL**，用 MoonBit 实现一个
 
 ## 8. GitHub 仓库
 
-`https://github.com/vicTop-cw/vsql-mbt`（公开，Apache-2.0；当前 tag `v0.1.8`；mooncakes 最新已发布 v0.1.7，v0.1.8 待发布）
+`https://github.com/vicTop-cw/vsql-mbt`（公开，Apache-2.0；当前 tag `v0.1.8`；mooncakes 已发布 v0.1.8）
 
 ## 附 A：与 fist-mbt 的依赖关系
 

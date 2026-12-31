@@ -17,7 +17,7 @@
 ### 巡检修复（2026-12-29，R292 / 组合链第 3 轮）
 
 - **分发打包缺 Apache-2.0 LICENSE 且 JS zip 无 manifest/SHA256**：`scripts/pack.py` 的 JS/Linux zip 都只打入 cli.js/README/DEMO，未包含 LICENSE（与仓库 Apache-2.0 合规口径不符）；JS zip 还没有 Linux zip 已有的 manifest.json 与逐文件 SHA256。现两个 zip 均纳入 LICENSE；JS zip 新增 manifest.json（version/target/commit/sha256，覆盖 cli.js/package.json/README-DEPLOY.md/examples/demo.vsql/LICENSE）；README_JS 补许可证节。
-- **版本发布 v0.1.8**：R290（run_dag_check 显式 --target js + 验收清单 v0.1.7）、R291（USAGE daily_etl lint 输出补齐）与本轮 R292 随 0.1.8 打标（tag `v0.1.8` = `c82589e`）；`moon.mod`/`CLI_VERSION`/CHANGELOG/tag/pack fallback 一致；mooncakes 0.1.8 未发布（本轮 `moon publish` 未获批执行，线上最新仍为 0.1.7）。
+- **版本发布 v0.1.8**：R290（run_dag_check 显式 --target js + 验收清单 v0.1.7）、R291（USAGE daily_etl lint 输出补齐）与本轮 R292 随 0.1.8 打标（tag `v0.1.8` = `c82589e`）；`moon.mod`/`CLI_VERSION`/CHANGELOG/tag/pack fallback 一致；mooncakes 0.1.8 于 2026-12-31 在 tag `v0.1.8` 工作树发布（Server status 200 OK；`moon search vsql-mbt` 返回 @0.1.8；全新消费项目 `moon add ...@0.1.8` 验证通过；发布前以 `moonc v1.0.0-rc3+59b6157b9` 复跑门禁全绿）。
 - 验证：`moon fmt --check`、`moon check --deny-warn`、`moon test --target all` = wasm/wasm-gc/js 599 + native 612 全绿、`moon test --target js --release` 599/599、build js+native、JS/native doctor（0.1.8）全绿；CI run 52509874373 success、本地 workspace 消费项目和已知边界见 `docs/acceptance/20261229.md` §6。
 
 ### 巡检修复（2026-12-29，R291 / 组合链第 2 轮）

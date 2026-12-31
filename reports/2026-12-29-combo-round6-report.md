@@ -20,7 +20,7 @@
 ## 验证
 
 - `moon fmt --check`、`moon check --deny-warn`、`moon test --target all` = wasm 599 / wasm-gc 599 / js 599 / native 612 全绿；`moon test --target js --release` 599/599；build js+native；JS/native doctor（0.1.8）全绿。
-- 发布：提交 `c82589e`（tag `v0.1.8`）已推送 GitHub/GitCode（`1ec0e22..c82589e`）；GitHub Actions run `52509874373` conclusion success；本地 workspace 消费项目验证 `CONSUMER_API_OK SELECT 42;` exit 0；**mooncakes 0.1.8 未发布**（`moon publish` escalated 被拒；`moon search vsql-mbt` 实测仍为 0.1.7）。详见 `docs/acceptance/20261229.md` §6。
+- 发布：提交 `c82589e`（tag `v0.1.8`）已推送 GitHub/GitCode（`1ec0e22..c82589e`）；GitHub Actions run `52509874373` conclusion success；本地 workspace 消费项目验证 `CONSUMER_API_OK SELECT 42;` exit 0；**mooncakes 0.1.8 未发布**（`moon publish` escalated 被拒；`moon search vsql-mbt` 实测仍为 0.1.7）。（2026-12-31 补记：用户要求 moonc ≥ 1.0.0-rc3 复核后批准发布，mooncakes 0.1.8 已在 tag `v0.1.8` 工作树发布成功，见 `docs/acceptance/20261229.md` §6。）详见 `docs/acceptance/20261229.md` §6。
 - 说明：本机无 python（exit 9009），`pack.py` 改动未本地执行，仅静态编写并核对；CI 不运行 pack.py。
 
 ## 清整
