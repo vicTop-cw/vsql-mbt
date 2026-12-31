@@ -52,4 +52,5 @@ WSL Ubuntu 22.04.5（kernel 6.6.87.2-microsoft-standard-WSL2，javac 17.0.21.1�
 
 - 临时脚本与 `temp/e2e/*` 仅用于本轮验证，提交前删除；`/var/tmp/vsql-rt` 在 WSL 内可留作复跑缓存（不入仓）。
 - 记录/台账：`docs/acceptance/20261231-runtime-wsl.md`、`reports/2026-12-31-runtime-wsl-review-report.md`（本文件）、`memory/bugs.md`（BUG-149/150/151）、`memory/thinking.md`（R293）、`CHANGELOG.md`（[Unreleased]；未升版本/未发布，沿用 v0.1.8 未发布状态）。
-- fist-mbt T0r46：claim → execute → submit → verify（交付物回传五段式）。
+- 提交与 CI：`bbed5aa` 已推送 GitHub/GitCode main；GitHub Actions run `52974178128` conclusion success。
+- fist-mbt T0r46：claim → execute → run_check(passed) → submit → verify(docs_check，状态已完成；首轮因“建议入档位置”段头缺失被 docs_check 打回，补齐后通过)。

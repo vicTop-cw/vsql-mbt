@@ -43,6 +43,8 @@
 
 未验证/边界：SQL Server 未跑通；MySQL 未复跑；`SparkExec` 的 Java SparkSession 路径仍是 `TODO(W8)`（本轮验证的是 `spark-sql` CLI 子进程路径）；jar 内嵌 musl CLI 打包未做；WSL 一次性集群/驱动在 `/var/tmp/vsql-rt`，不随仓库提交。
 
+提交与 CI：修复/记录随提交 `bbed5aa` 入库并推送 GitHub/GitCode main；GitHub Actions run `52974178128` conclusion success；fist-mbt 任务 T0r46 已完成（run_check passed + docs_check 通过）。
+
 ## 4. 复跑要点
 
 - 驱动由部署侧/验收机从 Maven Central 下载（`postgresql-42.7.4.jar`、`ojdbc11-23.9.0.25.07.jar`、`mssql-jdbc-12.8.1.jre11.jar`），运行期 classpath 提供（R2：编译器永不内嵌/连接数据库）。
