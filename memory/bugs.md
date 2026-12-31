@@ -792,3 +792,27 @@
 
 ### FIXED(2026-12-29T10:45:00Z / BUG-148)
 - evidence: pack.py 改动静态核对（LICENSE/manifest/entry 哈希）；fmt/check/test --target all 599/599/599/612 全绿、js release 599/599、doctor 0.1.8；提交 c82589e + tag v0.1.8 已推送，CI run 52509874373 success；本地 workspace 消费验证 CONSUMER_API_OK SELECT 42; exit 0；mooncakes 仍为 0.1.7（publish 未获批）。见 docs/acceptance/20261229.md §6。报告 reports/2026-12-29-combo-round6-report.md。
+
+## BUG-149 [2026-12-31T13:10:00Z] [critical] FIXED
+- summary: runtime/jvm 验收源编译失败（JsonMiniTest 缺右括号 + JsonMini 包私有 + 嵌套用例数据错）
+- detail: `runtime/jvm/acceptance/JsonMiniTest.java` 6 处 `check(...)` 缺右括号（31/35/41/51/52/61），且 `JsonMini` 为包私有导致默认包测试 10 处编译错误 → `run_all.ps1` 对 `acceptance/*.java` 全量 javac 必然失败，验收整体跑不起来；修复括号后首跑又因嵌套用例把对象当数组（`{"a":{"b":[...]}}` 强转 `List`）抛 ClassCastException。修：补括号、`JsonMini` 改 `public` + `parseObject` public、用例改 `{"a":[1,2,{"c":true}]}`。说明：此前文档“3 用例通过”记录系旧状态，当前仓库 HEAD 的验收源确实编不过。
+- reported_by: openseek
+
+### FIXED(2026-12-31T13:10:00Z / BUG-149)
+- evidence: WSL Ubuntu 22.04 javac 17 全量编译 rc=0；`JsonMiniTest: pass=15 fail=0`、`PlanJsonTest: pass=26 fail=0`；`docs/acceptance/20261231-runtime-wsl.md`。
+
+## BUG-150 [2026-12-31T13:10:00Z] [medium] FIXED
+- summary: SparkExec 丢弃非数字字符串取值；evalViaCli 读 stdout 后再读 stderr 存在管道写满死锁风险
+- detail: `SparkExec.parseSparkOutput` 只接受数字/负号开头行；实测 WSL Spark 3.5.1 `spark-sql -f` stdout 为每行一个裸值（`42`/`asia`/`NULL`/`hello world`，日志走 stderr ~1.1KB），`SELECT note` 的 `acceptance` 会被当噪音丢弃，违反与 JdbcExec 同契约（单列/NULL 跳过/limit 1000/逗号拼接）。修：非空且非 `NULL` 行即数据行（去行尾 CR），并补 `SparkAcceptance` 字符串列断言；`evalViaCli` 将 stderr 重定向到临时文件后再 waitFor/读取，消除死锁风险。
+- reported_by: openseek
+
+### FIXED(2026-12-31T13:10:00Z / BUG-150)
+- evidence: WSL Spark 3.5.1 连续两跑 `eval-value=42 string=acceptance` / `SPARK_ACCEPTANCE_OK`；`docs/acceptance/20261231-runtime-wsl.md`。
+
+## BUG-151 [2026-12-31T13:10:00Z] [medium] FIXED
+- summary: Pg/MySQL 验收非幂等；SqlServer 验收忽略密码参数且脚本阻断 Windows 认证；VsqlRuntime 提示过期
+- detail: `PgAcceptance`/`MysqlAcceptance` 用 `CREATE TABLE IF NOT EXISTS` + 无条件 INSERT，二次运行 `SELECT ... ORDER BY id` 会返回 `42,42`（README 却写“先 DROP 旧表”）；`SqlServerAcceptance` 头注释写 `[sa密码]` 但代码未读参数恒走 integratedSecurity，`run_all.ps1` 密码为空直接 continue 使 Windows 认证分支不可达；`VsqlRuntime.PENDING` 仍列已实现项。修：Pg/MySQL 改 DROP+CREATE 并支持 `VSQL_PG_URL`/`VSQL_MYSQL_URL`；SqlServer 传密码走 sa SQL 认证、不传走 Windows 认证并支持 `VSQL_SQLSERVER_URL`，脚本两分支均可走；Oracle 支持 `VSQL_ORACLE_URL`；`VsqlRuntime.PENDING` 改剩余 W8 项并更新类注释。
+- reported_by: openseek
+
+### FIXED(2026-12-31T13:10:00Z / BUG-151)
+- evidence: WSL PG 14.25 连续两跑 `PG_ACCEPTANCE_OK`（幂等）；主机 PG 18.1 `PG_ACCEPTANCE_OK`；主机 Oracle @1521 `ORACLE_ACCEPTANCE_OK`；端到端 `VsqlRuntime --cli --file --exec-url` → `exec[1]> 42` exit 0。SQL Server 仅端口可达（sa 登录失败）未验证、MySQL 本机无服务未复跑，记录见 `docs/acceptance/20261231-runtime-wsl.md`。

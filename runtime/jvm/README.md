@@ -1,6 +1,6 @@
 # vsql jvm-runtime(W8)
 
-> **本期验收状态（2026-12-29）**：本目录是**实验性骨架**，不在 README / `docs/competition/项目申报书.md` 的本期基础验收承诺内；下方未勾选项（JDBC 真跑验收、musl mbt CLI 内嵌 jar 打包）与 `SparkExec` 的 `TODO(W8)` 保留为后续工作，不作为本期交付声明。
+> **本期验收状态（2026-12-29，2026-12-31 复核）**：本目录是**实验性骨架**，不在 README / `docs/competition/项目申报书.md` 的本期基础验收承诺内；2026-12-31 在 WSL 对本机真实数据库复跑：PostgreSQL 14/18、Oracle、Spark CLI 验收通过，SQL Server 仅端口可达（sa 登录失败），MySQL 本机无服务未复跑；musl mbt CLI 内嵌 jar 打包与 `SparkExec` 的 Java `TODO(W8)` 保留为后续工作。详见 `docs/acceptance/20261231-runtime-wsl.md`。
 >
 > 消费 plan 契约的 JVM 执行载体(AGENTS.md §3:runtime/jvm 内嵌 musl mbt CLI + JDBC 执行核,一核三发行)。本仓**只产出 plan**;本模块只**消费** plan——不实现编译器。
 
@@ -46,5 +46,7 @@ java -jar vsql-runtime.jar --plan plan.json --config runtime.yaml
 - [x] JDBC 执行核骨架(JdbcExec:单列白名单/NULL 跳过/limit 1000/逗号拼接,与 sqlite 桥同契约;驱动 classpath 部署侧提供)
 - [x] 方言 URL 构建器(DialectUrls:pg/mysql/oracle 一核三发行)
 - [x] musl mbt CLI 子进程接线(PlanEmitter:emit-plan 端到端真跑)
-- [ ] JDBC 真跑验收(需部署侧驱动;W8 每方言 3 用例)
+- [x] JDBC 真跑验收(部署侧驱动 classpath;2026-12-31 WSL 实测: PostgreSQL 14/18 ×3 用例、Oracle ×3 用例、Spark CLI ×3 用例通过；SQL Server 端口可达但 sa 登录失败未验证；MySQL 本机无服务未复跑)
+- [x] 验收程序自检(JsonMiniTest 15/15、PlanJsonTest 26/26)与端到端 PlanEmitter → plan.json → JdbcExec(PostgreSQL `exec[1]> 42`)真跑
 - [ ] musl mbt CLI 二进制内嵌 jar 打包
+- [ ] `SparkExec` Java SparkSession 路径（`TODO(W8)`；当前验证的是 `spark-sql` CLI 子进程路径）

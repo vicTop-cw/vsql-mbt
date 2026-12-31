@@ -20,7 +20,10 @@ public class SparkAcceptance {
     // 用例3 查询取值(JdbcExec 契约)
     String v = SparkExec.eval(null, "SELECT id FROM vsql_spark_accept WHERE id = 42");
     if (!"42".equals(v)) throw new IllegalStateException("eval=" + v);
-    System.out.println("eval-value=" + v);
+    // 字符串列同样要按契约取到（旧 parseSparkOutput 只认数字开头行会丢字符串值）
+    String s = SparkExec.eval(null, "SELECT note FROM vsql_spark_accept WHERE id = 42");
+    if (!"acceptance".equals(s)) throw new IllegalStateException("string eval=" + s);
+    System.out.println("eval-value=" + v + " string=" + s);
     System.out.println("SPARK_ACCEPTANCE_OK (3 cases: DDL/DML/eval)");
   }
 }

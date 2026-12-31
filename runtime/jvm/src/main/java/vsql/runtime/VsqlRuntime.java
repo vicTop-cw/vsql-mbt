@@ -11,18 +11,20 @@ import java.util.Map;
  * vsql — the compiler ships as the embedded musl mbt CLI; the runtime only
  * reads its plan.json and drives the JDBC execution core (R1/R2).
  *
- * <p>Skeleton (W8, incremental): the JSON parsing and the JDBC core land in
- * follow-up increments; this entry currently loads the plan file and reports
- * basic statistics via {@link PlanStats}.</p>
+ * <p>Experimental runtime carrier (not part of the compiler acceptance
+ * commitment). Current entry: loads plan.json and reports statistics via
+ * {@link PlanStats}/{@link PlanJson}; optionally emits plan.json through
+ * {@link PlanEmitter} ({@code --cli ... --file ...}) and executes plan
+ * statements through {@link JdbcExec} ({@code --exec-url ...}). Real-database
+ * verification record: {@code docs/acceptance/20261231-runtime-wsl.md}.</p>
  */
 public final class VsqlRuntime {
 
-    /** Planned increments before the W8 acceptance (3 cases per dialect). */
+    /** Remaining W8 increments (see runtime/jvm/README.md). */
     private static final String[] PENDING = {
-        "plan.json minimal parse (segments / statements / deps)",
-        "JDBC execution core (pg / mysql / oracle one-core-three-distributions)",
-        "embedded musl mbt CLI subprocess wiring",
-        "3 golden cases per dialect",
+        "embedded musl mbt CLI binary packaged inside the jar (mvn package)",
+        "SparkExec Java SparkSession path (deploy-side spark-sql classpath)",
+        "MySQL target acceptance re-run (no MySQL server in the current environment)",
     };
 
     private VsqlRuntime() {
@@ -121,7 +123,7 @@ public final class VsqlRuntime {
         for (Map.Entry<String, String> e : DialectUrls.coverage().entrySet()) {
             System.out.println("  " + e.getKey() + " -> " + e.getValue());
         }
-        System.out.println("NOTE: execution core is a skeleton — pending increments:");
+        System.out.println("NOTE: remaining W8 increments:");
         for (String p : PENDING) {
             System.out.println("  - " + p);
         }

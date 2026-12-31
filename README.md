@@ -148,7 +148,7 @@ graph TD
 
 - MCP、playground、dot 输出和 task-executor：作为附加能力展示，未在本轮逐项复验。
 - native SQLite `@run`：有 FFI 与回归；JS/WASM 不支持。
-- `runtime/jvm/` 与 `runtime/jvm/acceptance/`：JDBC/Spark 的独立 runtime 和验收程序，不是统一 CLI 的多数据库执行能力；历史本地真跑记录不代表所有环境可复现，JVM 入口仍有 skeleton 提示。
+- `runtime/jvm/` 与 `runtime/jvm/acceptance/`：JDBC/Spark 的独立 runtime 和验收程序，不是统一 CLI 的多数据库执行能力；2026-12-31 在 WSL 对真实数据库复跑（PostgreSQL 14/18、Oracle、Spark CLI 通过；SQL Server 仅端口可达；MySQL 本机无服务未复跑），详见 `docs/acceptance/20261231-runtime-wsl.md`；剩余 W8 项（musl CLI 内嵌 jar、SparkExec Java SparkSession 路径）仍在 `runtime/jvm/README.md` 明示。
 - Linux musl 静态二进制、CentOS 7/p3 普通账号、Node 环境、Java 8/Spark 2.4.3 兼容、通用黑盒 zip：实验或后续工作，未完成本轮验收。
 - 不承诺完整 Spark SQL AST、任意 SQL 无损迁移、调度编排或生产落地。
 

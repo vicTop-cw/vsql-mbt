@@ -98,18 +98,18 @@ foreach ($dia in $dialects) {
             java -cp $cp MysqlAcceptance
         }
         "sqlserver" {
-            # sa 密码由参数传入(无默认值); Windows 认证路径见 SqlServerAcceptance 头注释
-            if ($SqlServerPassword -eq "") {
-                Write-Host "sqlserver: -SqlServerPassword <sa-password> required (or use Windows auth)" -ForegroundColor Yellow
-                continue
-            }
+            # 传 -SqlServerPassword → SQL 认证(sa); 不传 → Windows 认证(头注释)。
             # Windows 认证: DLL 版本名须匹配驱动版本(mssql-jdbc_auth-<ver>.x64.dll)
             $authDll = Join-Path $lib "mssql-jdbc_auth-12.8.1.x64.dll"
             if (!(Test-Path $authDll)) {
                 $authSrc = Join-Path $lib "mssql-jdbc_auth-x64.dll"
                 if (Test-Path $authSrc) { Copy-Item $authSrc $authDll }
             }
-            java "-Djava.library.path=$lib" -cp "$build;$lib\mssql-jdbc.jar" SqlServerAcceptance $SqlServerPassword
+            if ($SqlServerPassword -ne "") {
+                java -cp "$build;$lib\mssql-jdbc.jar" SqlServerAcceptance $SqlServerPassword
+            } else {
+                java "-Djava.library.path=$lib" -cp "$build;$lib\mssql-jdbc.jar" SqlServerAcceptance
+            }
         }
         "spark" {
             # Spark 走 spark-sql CLI 子进程(不是 JDBC);CLI 路径可由 -SparkCli 指定

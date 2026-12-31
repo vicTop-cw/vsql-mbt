@@ -63,18 +63,23 @@ public final class SparkExec {
 
     /** Internal: run one statement through {@code spark-sql -f <script>}. */
     private static String evalViaCli(String sql) {
+        java.io.File script = null;
+        java.io.File errFile = null;
         try {
             // 用 -f 脚本文件(非 -e/stdin): 消除 REPL 提示符污染, 输出纯净
-            java.io.File script = java.io.File.createTempFile("vsql-spark-", ".sql");
+            script = java.io.File.createTempFile("vsql-spark-", ".sql");
             script.deleteOnExit();
             java.nio.file.Files.writeString(script.toPath(), sql + "\n");
+            // stderr 重定向到临时文件: 避免子进程日志写满管道而父进程阻塞读 stdout 的死锁
+            errFile = java.io.File.createTempFile("vsql-spark-err-", ".log");
+            errFile.deleteOnExit();
             Process p = new ProcessBuilder(
                 sparkCli, "-f", script.getAbsolutePath()
-            ).redirectErrorStream(false).start();
+            ).redirectError(errFile).start();
             String out = new String(p.getInputStream().readAllBytes());
             int code = p.waitFor();
             if (code != 0) {
-                String err = new String(p.getErrorStream().readAllBytes());
+                String err = new String(java.nio.file.Files.readAllBytes(errFile.toPath()));
                 throw new RuntimeException("spark-sql exit=" + code + ": " + err.trim());
             }
             return parseSparkOutput(out);
@@ -90,31 +95,28 @@ public final class SparkExec {
      * Parse spark-sql CLI output to the JdbcExec.eval contract:
      * single-column value, NULL skipped, comma-joined, limit 1000.
      *
-     * <p>spark-sql CLI 输出形态（-f 脚本模式，无 REPL 提示符）：
+     * <p>spark-sql CLI 输出形态（-f 脚本模式，无 REPL 提示符，日志走 stderr）：
      * <ul>
      *   <li>DDL/DML（无 SELECT）：无数据行输出 → 返回空串</li>
-     *   <li>SELECT：裸值行（如 {@code 42}），NULL 行输出空</li>
-     *   <li>噪音行（spark-sql 横幅/日志）以非数字开头，跳过</li>
+     *   <li>SELECT：stdout 每行一个裸值（数字/字符串/日期均可，如 {@code 42}、
+     *       {@code asia}、{@code 2026-12-31}），NULL 行输出 {@code NULL}</li>
      * </ul>
-     * 判定规则：行 trim 后非空、非 {@code NULL}、首字符为数字或负号 → 数据行。</p>
+     * 判定规则：去除行尾 CR 后非空且不等于 {@code NULL} 的行即数据行。
+     * （旧实现只接受数字/负号开头的行，会丢弃字符串/日期值——R293 修复。）</p>
      */
     static String parseSparkOutput(String out) {
         String[] lines = out.split("\n");
         StringBuilder sb = new StringBuilder();
         int dataRows = 0;
         for (String raw : lines) {
-            String line = raw.trim();
-            if (line.isEmpty()) {
+            String line = raw.endsWith("\r")
+                ? raw.substring(0, raw.length() - 1) : raw;
+            if (line.trim().isEmpty()) {
                 continue;
             }
-            // NULL 行: spark-sql 输出 "NULL" 或空
+            // NULL 行: spark-sql 输出 "NULL"
             if (line.equals("NULL")) {
                 continue; // NULL skipped (JdbcExec contract)
-            }
-            // 数据行判定: 首字符为数字或负号(排除横幅/日志/REPL 提示)
-            char first = line.charAt(0);
-            if (!Character.isDigit(first) && first != '-') {
-                continue; // 噪音行
             }
             if (dataRows >= LIMIT_ROWS) {
                 break; // limit 1000

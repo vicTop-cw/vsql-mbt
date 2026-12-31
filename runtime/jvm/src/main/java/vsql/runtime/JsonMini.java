@@ -12,7 +12,7 @@ import java.util.Map;
  * array → {@code List<Object>}, string → {@code String}, number →
  * {@code Double}, boolean → {@code Boolean}, null → {@code null}.</p>
  */
-final class JsonMini {
+public final class JsonMini {
 
     private final String s;
     private int i;
@@ -23,7 +23,7 @@ final class JsonMini {
 
     /** Parses a JSON document; returns Map/List/String/Double/Boolean/null. */
     @SuppressWarnings("unchecked")
-    static Map<String, Object> parseObject(String text) {
+    public static Map<String, Object> parseObject(String text) {
         JsonMini p = new JsonMini(text);
         p.ws();
         Object v = p.value();

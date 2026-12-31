@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 巡检修复（2026-12-31，R293 / runtime 真库复核）
+
+- **runtime/jvm 验收源编译失败（阻断）**：`runtime/jvm/acceptance/JsonMiniTest.java` 6 处 `check(...)` 缺右括号，且 `JsonMini` 为包私有导致 10 处编译错误 → `run_all.ps1` 全量 javac 必然失败；修括号、`JsonMini` 改 `public`、修正嵌套用例 JSON 形状。修复后 `JsonMiniTest` 15/15、`PlanJsonTest` 26/26 全绿。
+- **SparkExec 丢弃字符串取值 + stderr 管道死锁风险**：`parseSparkOutput` 只接受数字/负号开头行，实测 `spark-sql -f` stdout 为裸值行（`42`/`asia`/`NULL`/`hello world`），字符串值被当噪音丢弃；现改“非空且非 NULL 行即数据行”，`SparkAcceptance` 补字符串列断言；`evalViaCli` 把 stderr 重定向到临时文件避免管道写满死锁。
+- **Pg/MySQL 验收非幂等；SqlServer 忽略密码参数且脚本阻断 Windows 认证**：`PgAcceptance`/`MysqlAcceptance` 改为 `DROP TABLE IF EXISTS` + `CREATE TABLE` 并支持 `VSQL_PG_URL`/`VSQL_MYSQL_URL`；`SqlServerAcceptance` 传密码走 sa SQL 认证、不传走 integratedSecurity（支持 `VSQL_SQLSERVER_URL`），`run_all.ps1` 两分支均可走；`OracleAcceptance` 支持 `VSQL_ORACLE_URL`。
+- **VsqlRuntime 提示过期**：`PENDING` 改为剩余 W8 项（musl CLI 内嵌 jar、SparkExec Java SparkSession 路径、MySQL 复跑）并更新类注释。
+- 验证（WSL Ubuntu 22.04 + 主机数据库）：javac 17 编译通过；JsonMiniTest 15/15、PlanJsonTest 26/26；PostgreSQL 14.25（WSL 一次性集群 @5433，×2 幂等）与 18.1（主机 @5432）`PG_ACCEPTANCE_OK`；Oracle（主机 @1521 FREEPDB1）`ORACLE_ACCEPTANCE_OK`；Spark 3.5.1 CLI（×2 含字符串断言）`SPARK_ACCEPTANCE_OK`；端到端 `VsqlRuntime --cli(真实 cli.js 包装) --file --exec-url` → `exec[1]> 42` exit 0；SQL Server 端口可达但 sa 登录失败未验证，MySQL 本机无服务未复跑。记录：`docs/acceptance/20261231-runtime-wsl.md`。
+
 ## [0.1.8] - 2026-12-29
 
 ### 巡检修复（2026-12-29，R292 / 组合链第 3 轮）

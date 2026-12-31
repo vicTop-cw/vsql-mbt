@@ -28,11 +28,13 @@ pwsh -File run_all.ps1 -Dialect oracle,pg,mysql,sqlserver,spark `
 
 | 目标 | 环境 | 认证 | URL | 状态 |
 |---|---|---|---|---|
-| PostgreSQL | 便携版 16.4(zonky)@5433 | 密码 | `jdbc:postgresql://host:port/db` | 3 用例通过 |
-| MySQL | 便携版 8.0.43 @3307 | 密码 | `jdbc:mysql://host:port/db` | 3 用例通过 |
-| Oracle | 23ai Free @1521 | 密码(orapwd 重置) | `jdbc:oracle:thin:@//host:port/FREEPDB1` | 3 用例通过 |
-| SQL Server | 2025 Express @1433 | Windows 认证 + auth DLL | `jdbc:sqlserver://host:1433` | 3 用例通过 |
-| Spark | WSL Spark 3.5.1(`spark-sql` CLI) | 无(本地) | `spark-sql -e <sql>` | 3 用例通过 |
+| PostgreSQL | 便携版 16.4(zonky)@5433；2026-12-31 WSL 复跑：WSL 14.25@5433 与主机 18.1@5432 | 密码（`VSQL_PG_URL` 可覆写） | `jdbc:postgresql://host:port/db` | 3 用例通过（2026-12-31 两个实例均复跑通过，WSL 连续两跑幂等） |
+| MySQL | 便携版 8.0.43 @3307 | 密码（`VSQL_MYSQL_URL` 可覆写） | `jdbc:mysql://host:port/db` | 历史 3 用例通过；**2026-12-31 本机无 MySQL 服务，未复跑** |
+| Oracle | 23ai Free @1521 | 密码(orapwd 重置；`VSQL_ORACLE_URL` 可覆写) | `jdbc:oracle:thin:@//host:port/FREEPDB1` | 3 用例通过（2026-12-31 WSL 复跑通过） |
+| SQL Server | 2025 Express @1433 | 密码→SQL 认证(sa)；不传→Windows 认证 + auth DLL（`VSQL_SQLSERVER_URL` 可覆写） | `jdbc:sqlserver://host:1433` | 历史 3 用例通过；**2026-12-31 仅端口可达，sa 登录失败（无可用口令），未验证** |
+| Spark | WSL Spark 3.5.1(`spark-sql` CLI) | 无(本地) | `spark-sql -f <script>` | 3 用例通过（2026-12-31 WSL 连续两跑通过，含字符串列取值断言） |
+
+> **2026-12-31 复核（详见 `docs/acceptance/20261231-runtime-wsl.md`）**：验收源此前存在阻断级编译错误（`JsonMiniTest.java` 缺右括号、`JsonMini` 包私有）与测试数据错误，`run_all.ps1` 全量 javac 实际跑不起来；本轮修复后 `JsonMiniTest` 15/15、`PlanJsonTest` 26/26 全绿，并修正了 `SparkExec` 丢弃字符串取值、`PgAcceptance`/`MysqlAcceptance` 非幂等、`SqlServerAcceptance` 忽略密码参数与脚本阻断 Windows 认证等问题。
 
 ### PostgreSQL(便携版)
 

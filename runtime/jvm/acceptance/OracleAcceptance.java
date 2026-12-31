@@ -12,7 +12,12 @@ class OracleAcceptance {
     props.put("user", "sys");
     props.put("password", sysPassword);
     props.put("internal_logon", "SYSDBA");
-    Connection c = DriverManager.getConnection("jdbc:oracle:thin:@//localhost:1521/FREEPDB1", props);
+    // 部署侧可覆写 URL: VSQL_ORACLE_URL；缺省沿用本机 FREEPDB1 约定
+    String url = System.getenv("VSQL_ORACLE_URL");
+    if (url == null || url.isEmpty()) {
+      url = "jdbc:oracle:thin:@//localhost:1521/FREEPDB1";
+    }
+    Connection c = DriverManager.getConnection(url, props);
     // 用例1 DDL(先删旧表保证幂等)
     try (var st = c.createStatement()) {
       try {
